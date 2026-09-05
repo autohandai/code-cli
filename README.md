@@ -151,6 +151,18 @@ autohand -p "fix the TypeScript errors" -y
 autohand -p "refactor the auth module" --auto-commit
 ```
 
+## Hosted Developer Chat
+
+Open hosted developer chat with your existing Autohand browser account:
+
+```bash
+autohand web
+autohand web --account <account-id>
+autohand web --no-open
+```
+
+The command opens [Autohand Dev](https://dev.autohand.ai/new) and never puts CLI credentials in the URL. You can also visit [autohand.ai/new](https://autohand.ai/new) directly without installing the CLI. Repository sandboxes use your account's GitHub connector from Console.
+
 ## Editor Extensions
 
 Use Autohand Code CLI directly in your favorite editor:

@@ -87,6 +87,7 @@ import { registerCloudOptions, validateCloudOptions } from './startup/cloudOptio
 import { attachHerdrIntegration, type HerdrIntegration } from './integrations/herdr/index.js';
 import { probeMcpServersWithManager, registerDoctorCommand } from './startup/doctorCommand.js';
 import type { ReviewCliExecution } from './review/reviewCliRuntime.js';
+import { registerWebCommand } from './commands/web.js';
 import { formatDeprecatedBrowserOptionWarning } from './browser/compatibility.js';
 import {
   normalizeContextCompactOption,
@@ -435,6 +436,7 @@ function commandPathOf(command: Command): string[] {
   return parts;
 }
 registerBrowserCommand(program);
+registerWebCommand(program);
 registerBrowserOptions(program);
 registerCloudOptions(program);
 registerComputerCommand(program);
