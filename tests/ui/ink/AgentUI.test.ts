@@ -1502,6 +1502,15 @@ describe('AgentUI layout stability', () => {
     );
   });
 
+  it('shows the Autohand usage meter right after the provider', () => {
+    expect(
+      getComposerHelpLine(false, 'Autohand (Pro) (Autohand AI, moa)', '70% context left', '? shortcuts · / commands', undefined, '7d 75%')
+    ).toBe('Autohand (Pro) (Autohand AI, moa) · 7d 75% · 70% context left · ? shortcuts · / commands');
+    expect(
+      getComposerHelpLine(false, 'Autohand (Pro) (Autohand AI, moa)', '70% context left', '? shortcuts · / commands', undefined, undefined)
+    ).toBe('Autohand (Pro) (Autohand AI, moa) · 70% context left · ? shortcuts · / commands');
+  });
+
   it('shows provider and model before context in help line', () => {
     expect(
       getComposerHelpLine(false, 'autohand (OpenAI, gpt-4o)', '70% context left', '? shortcuts · / commands')

@@ -161,6 +161,9 @@ export const AUTOHAND_FILES = {
   /** Last successful CLI announcements payload and local dismissals */
   announcementsCache: path.join(AUTOHAND_HOME, 'announcements.json'),
 
+  /** Which Autohand AI usage thresholds were already announced, per quota window */
+  usageNotices: path.join(AUTOHAND_HOME, 'usage-notices.json'),
+
   /** Whether the hidden `~axo` mascot is out; kept out of synced config on purpose */
   axoState: path.join(AUTOHAND_HOME, 'axo.json'),
 } as const;

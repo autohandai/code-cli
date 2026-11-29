@@ -33,9 +33,19 @@ import { entitlementToken, getAuthClient, selectedAccountId } from '../auth/inde
 import {
   formatComposerPlanLabel,
   formatUpgradeHint,
+  nextPlanTier,
   planSummaryFromEntitlement,
   type PlanSummary,
 } from '../billing/planSummary.js';
+import {
+  UsageNoticeTracker,
+  configuredTimeZone,
+  formatUsageBadge,
+  mostUsedWindow,
+  readUsage,
+  type UsageNotice,
+} from '../billing/usageNotice.js';
+import type { AccountQuota } from '../auth/AuthClient.js';
 
 /** Slow on purpose: the plan changes rarely and this must not add load. */
 const ACCOUNT_PLAN_REFRESH_MS = 30_000;
@@ -260,6 +270,7 @@ import {
   initializeAgentUI,
   initializeAgentUIManager,
   initAgentFallbackSpinner,
+  syncAgentAnnouncementLine,
   consumeAgentInkSubmittedInstructionEcho,
   isAgentUsingTerminalRegionsForActiveTurn,
   notifyAgentUser,
@@ -480,6 +491,11 @@ export class AutohandAgent {
   private lastPaymentNotice: string | null = null;
   private accountPlanRefresh?: Promise<void>;
   private accountPlanTimer?: ReturnType<typeof setInterval>;
+  /** Autohand AI quota warnings: announced once per window, shown on the announcement line. */
+  private usageNoticeTracker?: UsageNoticeTracker;
+  private usageNotice?: UsageNotice;
+  /** Footer meter for the busiest quota window, e.g. '7d 75%'. */
+  private usageBadge?: string;
   private activeAgentHeartbeat: ActiveAgentHeartbeat | null = null;
   private peerRuntime?: AgentPeerRuntime;
   private instructionAdmission?: Promise<void>;
@@ -1732,7 +1748,7 @@ export class AutohandAgent {
    */
   refreshAccountPlan(): Promise<void> {
     if (!usesAutohandAICloud(this.runtime.config, this.activeProvider)) {
-      const hadPlan = Boolean(this.accountPlan);
+      const hadPlan = Boolean(this.accountPlan) || Boolean(this.usageBadge) || Boolean(this.usageNotice);
       this.accountPlan = null;
       this.lastPaymentNotice = null;
       if (hadPlan) this.syncProviderModelStatusLine();
@@ -1764,6 +1780,7 @@ export class AutohandAgent {
         if (!this.runtime.isRpcMode) this.notifyUser(content);
       }
       this.lastPaymentNotice = noticeId;
+      await this.applyAccountQuota(entitlement.quota, entitlement.tier);
       await this.alignCloudModelWithTier(entitlement.tier);
       const changed =
         next?.tier !== this.accountPlan?.tier ||
@@ -1776,6 +1793,31 @@ export class AutohandAgent {
     } catch {
       // Leave the last known plan in place rather than blanking the status line.
     }
+  }
+
+  /**
+   * Turn the quota from the entitlement into the footer meter and, when a window
+   * crosses 75, 90, 95 or 100 percent, an announcement-line warning. Each
+   * threshold is announced once per window (shared across sessions); a warning
+   * on screen stays until dismissed with Ctrl+X or until its window resets.
+   */
+  private async applyAccountQuota(quota: AccountQuota | undefined, tier: string): Promise<void> {
+    const badge = formatUsageBadge(mostUsedWindow(readUsage(quota)));
+    let notice = this.usageNotice && UsageNoticeTracker.stillApplies(this.usageNotice, quota)
+      ? this.usageNotice
+      : undefined;
+    this.usageNoticeTracker ??= new UsageNoticeTracker();
+    const fresh = await this.usageNoticeTracker.evaluate(quota, {
+      timeZone: configuredTimeZone(),
+      managedPlan: nextPlanTier(tier) === null,
+    });
+    if (fresh) notice = fresh;
+    const badgeChanged = badge !== this.usageBadge;
+    const noticeChanged = notice?.id !== this.usageNotice?.id;
+    this.usageBadge = badge;
+    this.usageNotice = notice;
+    if (badgeChanged) this.ui?.setUsageLabel?.(badge);
+    if (noticeChanged) syncAgentAnnouncementLine(this);
   }
 
   /**
@@ -1815,6 +1857,14 @@ export class AutohandAgent {
     if (!autohandCloud && this.inkRenderer?.getState?.()?.tip?.kind === 'upgrade') {
       this.ui?.setTip?.(undefined);
     }
+    if (!autohandCloud) {
+      this.usageBadge = undefined;
+      if (this.usageNotice) {
+        this.usageNotice = undefined;
+        syncAgentAnnouncementLine(this);
+      }
+    }
+    this.ui?.setUsageLabel?.(autohandCloud ? this.usageBadge : undefined);
     const providerSettings = getProviderConfig(this.runtime.config, provider);
     const model = this.runtime.options.model ?? providerSettings?.model ?? 'unconfigured';
     const providerLabel =
@@ -2139,6 +2189,8 @@ export class AutohandAgent {
       });
       if (usesAutohandAICloud(this.runtime.config, this.activeProvider)) {
         this.ui?.setTip?.({ kind: 'upgrade', text: formatUpgradeHint(this.accountPlan) });
+        // Pick up the exhausted window now so the footer and the 100% notice agree with the error.
+        void this.refreshAccountPlan();
       }
     }
   }

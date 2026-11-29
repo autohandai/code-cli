@@ -23,6 +23,8 @@ export interface UIManager {
   setWorking(working: boolean, message?: string): void;
   setProviderModel?(provider: string, model: string): void;
   setPlanLabel?(planLabel: string | undefined): void;
+  /** Autohand AI quota meter beside the plan, e.g. '7d 75%'; undefined hides it. */
+  setUsageLabel?(usageLabel: string | undefined): void;
   setTip?(tip: TipLineState | undefined): void;
   setFinalResponse(response: string): void;
   addUserMessage(text: string): void;

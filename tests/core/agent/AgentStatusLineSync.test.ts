@@ -20,8 +20,10 @@ describe('AutohandAgent status-line synchronization', () => {
     const ui = {
       setProviderModel: vi.fn(),
       setPlanLabel: vi.fn(),
+      setUsageLabel: vi.fn(),
       setTip: vi.fn(),
     };
+    const setAnnouncement = vi.fn();
     const workspaceRoot = `${homedir()}/Documents/autohand/demo/temp`;
     const agent = Object.assign(Object.create(AutohandAgent.prototype), {
       activeProvider: provider,
@@ -44,6 +46,8 @@ describe('AutohandAgent status-line synchronization', () => {
       ui,
       inkRenderer: {
         setConfiguredLineExtensions,
+        setAnnouncement,
+        isRunning: () => true,
         getState: () => ({ tip: { kind: 'upgrade', text: 'Autohand quota exhausted' } }),
       },
       statusLineGitLabelCache: {
@@ -57,6 +61,8 @@ describe('AutohandAgent status-line synchronization', () => {
       },
       filesModifiedThisSession: true,
       accountPlan: { tier: 'max', label: 'Max', interval: 'month' },
+      usageBadge: '7d 75%',
+      usageNotice: { id: 'usage:week:2026-11-28T09:00:00.000Z:75', text: "You've used 75% of your weekly limit", tone: 'warning', threshold: 75, windowKey: 'week', resetAt: '2026-11-28T09:00:00.000Z' },
       peerAwareness: {
         getPeers: () => [],
       },
@@ -73,6 +79,14 @@ describe('AutohandAgent status-line synchronization', () => {
     ]);
     expect(extension?.status?.segments?.map((segment) => segment.id) ?? []).not.toContain('plan');
     expect(ui.setPlanLabel).toHaveBeenCalledWith(provider === 'autohandai' ? 'Max' : undefined);
+    expect(ui.setUsageLabel).toHaveBeenCalledWith(provider === 'autohandai' ? '7d 75%' : undefined);
+    if (provider === 'autohandai') {
+      expect((agent as unknown as { usageNotice?: unknown }).usageNotice).toBeDefined();
+    } else {
+      // Another provider has no Autohand quota, so its warning must not linger.
+      expect((agent as unknown as { usageNotice?: unknown }).usageNotice).toBeUndefined();
+      expect(setAnnouncement).toHaveBeenLastCalledWith(undefined);
+    }
     if (provider === 'autohandai') expect(ui.setTip).not.toHaveBeenCalled();
     else expect(ui.setTip).toHaveBeenCalledWith(undefined);
   });

@@ -1432,6 +1432,10 @@ export class InkRenderer {
     this.updateState({ planLabel });
   }
 
+  setUsageLabel(usageLabel: string | undefined): void {
+    this.updateState({ usageLabel });
+  }
+
   setAnnouncement(announcement: AnnouncementLineState | undefined): void {
     this.updateState({ announcement });
   }

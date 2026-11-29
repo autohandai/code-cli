@@ -65,6 +65,7 @@ export class InkUIManager extends BaseUIManager implements UIManager {
   private inputWaiter: ((input: string) => void) | null = null;
   private providerModel: { provider: string; model: string } | null = null;
   private planLabel: string | undefined;
+  private usageLabel: string | undefined;
 
   constructor(options: InkUIManagerOptions) {
     super();
@@ -95,6 +96,7 @@ export class InkUIManager extends BaseUIManager implements UIManager {
       this.inkRenderer.setProviderModel(this.providerModel.provider, this.providerModel.model);
     }
     this.inkRenderer.setPlanLabel(this.planLabel);
+    this.inkRenderer.setUsageLabel(this.usageLabel);
     this.inkRenderer.start();
   }
 
@@ -132,6 +134,11 @@ export class InkUIManager extends BaseUIManager implements UIManager {
   setPlanLabel(planLabel: string | undefined): void {
     this.planLabel = planLabel;
     this.inkRenderer?.setPlanLabel(planLabel);
+  }
+
+  setUsageLabel(usageLabel: string | undefined): void {
+    this.usageLabel = usageLabel;
+    this.inkRenderer?.setUsageLabel(usageLabel);
   }
 
   setTip(tip: TipLineState | undefined): void {

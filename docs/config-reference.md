@@ -3509,6 +3509,8 @@ Node builds install an environment proxy dispatcher at startup when `HTTPS_PROXY
 
 Published CLI announcements are mandatory per-item notices rather than a configurable channel. The highest-priority active item appears above the composer and cached notices may also appear in the interactive launch output. Press `Ctrl+X` to dismiss the visible item or use `/whatsnew` to review all active items. `--offline` skips announcement network requests while continuing to render the last successful cache.
 
+On the Autohand AI provider, the same line also warns about your account's quota. When a quota window (5-hour, 24-hour, weekly or monthly) reaches 75%, 90%, 95% or 100% of its limit, the line shows how much is used or left, when the window resets in your time zone (`TZ` when set, otherwise the system zone), and `/upgrade` (or `/usage` on team and enterprise plans). For example: `You've used 75% of your weekly limit · resets Nov 28 at 10pm (Pacific/Auckland) · /upgrade for more usage`. 75% is shown in the warning colour and 90% and above in the error colour. Each threshold is announced once per window, across all sessions, and recorded in `~/.autohand/usage-notices.json`; a new window starts the count again. `Ctrl+X` dismisses the warning. From 50% the footer also shows the busiest window beside the provider, for example `7d 75%`. The numbers come from the account entitlement the CLI already refreshes every 30 seconds and at the start of each turn; other providers show neither the warning nor the meter.
+
 ## System Prompt Customization
 
 Autohand allows you to customize the system prompt used by the AI agent. This is useful for specialized workflows, custom instructions, or integration with other systems.

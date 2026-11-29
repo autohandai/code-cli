@@ -88,6 +88,8 @@ export interface MockAuthServer {
 
 export interface MockAuthServerOptions {
   paymentBlocked?: () => boolean;
+  /** Replaces entitlement.quota in GET /me, read on every request so a test can move usage. */
+  quota?: () => unknown;
   authorizeAfterPolls?: number;
   deviceAuthSchemaVersion?: 1 | 2;
 }
@@ -1117,7 +1119,7 @@ export async function createMockAuthServer(
             perSeat: false,
             models: ['fantail', 'moa'],
           },
-          quota: {
+          quota: options.quota ? options.quota() : {
             available: true,
             window5h: {
               used: 12,

@@ -13,6 +13,8 @@ export interface AnnouncementLineProps {
   hint: string;
   visible: boolean;
   columns: number;
+  /** Server announcements use the accent; usage warnings use warning or error. */
+  tone?: 'accent' | 'warning' | 'error';
 }
 
 const MINIMUM_HINT_COLUMNS = 40;
@@ -61,6 +63,7 @@ function AnnouncementLineComponent({
   hint,
   visible,
   columns,
+  tone = 'accent',
 }: AnnouncementLineProps): React.ReactNode {
   const { theme } = useTheme();
 
@@ -78,7 +81,7 @@ function AnnouncementLineComponent({
 
   return (
     <Box width={normalizedColumns} justifyContent={showHint ? 'space-between' : 'flex-start'}>
-      <Text>{theme.fg('accent', content)}</Text>
+      <Text>{theme.fg(tone, content)}</Text>
       {showHint ? <Text>{theme.fg('muted', hint)}</Text> : null}
     </Box>
   );

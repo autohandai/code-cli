@@ -187,6 +187,7 @@ Starting or resuming a goal uses the configured
 - [x] `/experiments` is the interactive TUI surface for experiment changes
 - [x] Remote feature flags are cached in `~/.autohand/feature-flags.json` and refreshed after their API TTL expires
 - [x] `cli_usage_v2` is enabled by default and powers `/usage`, `/usage weekly`, and `/usage monthly`
+- [x] Autohand AI quota warnings on the announcement line at 75%, 90%, 95% and 100% of any quota window, once per window, with the reset time in your zone and a `7d 75%` style meter in the footer from 50%
 - [x] `experimental_browser_tools_v2` is disabled by default and requires a CLI restart; after an extension capability handshake it adds snapshot refs, typed waits, verified actions, and dedicated form tools
 - [x] `automatic_specialists` is enabled by default and requires a CLI restart after an override; it resolves explicit specialist-team requests before the lead turn, renders the roster, aggregates catalog approval, and returns structured results for synthesis
 

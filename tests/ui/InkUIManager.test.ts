@@ -18,6 +18,7 @@ function createRenderer() {
     setWorking: vi.fn(),
     setProviderModel: vi.fn(),
     setPlanLabel: vi.fn(),
+    setUsageLabel: vi.fn(),
     setFinalResponse: vi.fn(),
     addUserMessage: vi.fn(),
     addToolOutput: vi.fn(),
@@ -44,6 +45,7 @@ describe('InkUIManager', () => {
 
     manager.setProviderModel('openrouter', 'anthropic/claude-sonnet-4.5');
     manager.setPlanLabel('Pro');
+    manager.setUsageLabel('7d 75%');
     await manager.start();
     await manager.start();
 
@@ -57,6 +59,10 @@ describe('InkUIManager', () => {
     );
     expect(renderer.setPlanLabel).toHaveBeenCalledWith('Pro');
     expect(renderer.setPlanLabel.mock.invocationCallOrder[0]).toBeLessThan(
+      renderer.start.mock.invocationCallOrder[0]
+    );
+    expect(renderer.setUsageLabel).toHaveBeenCalledWith('7d 75%');
+    expect(renderer.setUsageLabel.mock.invocationCallOrder[0]).toBeLessThan(
       renderer.start.mock.invocationCallOrder[0]
     );
     expect(renderer.start).toHaveBeenCalledTimes(1);

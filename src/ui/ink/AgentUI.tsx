@@ -147,6 +147,7 @@ export interface AnnouncementLineState {
   text: string;
   hint: string;
   visible: boolean;
+  tone?: 'accent' | 'warning' | 'error';
 }
 
 /** A tip rotating beside the idle composer, or an upgrade hint pinned under the status line. */
@@ -221,6 +222,8 @@ export interface AgentUIState {
   model?: string;
   /** Account plan label shown next to the autohand name (e.g. 'Free', 'Pro', 'Max'). */
   planLabel?: string;
+  /** Autohand AI quota meter for the busiest window, e.g. '7d 75%'. */
+  usageLabel?: string;
   /** Optional extension points for the fixed status/help lines. */
   lineExtensions?: AgentUILineExtensions;
   /** Built-in status-line settings rendered separately from extension-provided line extensions. */
@@ -757,13 +760,15 @@ export function getComposerHelpLine(
   providerDisplay: string,
   contextDisplay: string | ContextTokenDisplay,
   commandHint: string,
-  lineExtension?: LineExtension
+  lineExtension?: LineExtension,
+  usageLabel?: string,
 ): string {
   const contextText = typeof contextDisplay === 'string'
     ? contextDisplay
     : formatContextTokenDisplay(contextDisplay);
   const defaultSegments: LineSegment[] = [
     { id: 'provider', text: providerDisplay },
+    { id: 'usage', text: usageLabel ?? '' },
     { id: 'context', text: contextText },
     { id: 'command-hint', text: commandHint },
   ];
@@ -2936,6 +2941,7 @@ export function AgentUI({
         provider={state.provider}
         model={state.model}
         planLabel={state.planLabel}
+        usageLabel={state.usageLabel}
         lineExtensions={effectiveLineExtensions}
         configuredLineExtensions={effectiveConfiguredLineExtensions}
         runtimeLineExtensions={effectiveRuntimeLineExtensions}
@@ -3633,6 +3639,7 @@ interface HelpLineSectionProps {
   provider?: string;
   model?: string;
   planLabel?: string;
+  usageLabel?: string;
   lineExtension?: LineExtension;
   interactionMode?: InteractionMode;
   showModeLabel?: boolean;
@@ -3647,6 +3654,7 @@ const HelpLineSection = memo(function HelpLineSection({
   provider,
   model,
   planLabel,
+  usageLabel,
   lineExtension,
   interactionMode = 'default',
   showModeLabel = true,
@@ -3693,7 +3701,7 @@ const HelpLineSection = memo(function HelpLineSection({
           </Text>
         ) : (
           <Text color={colors.dim}>
-            {getComposerHelpLine(isWorking, providerDisplay, contextDisplay, t('ui.commandHint'), lineExtension)}
+            {getComposerHelpLine(isWorking, providerDisplay, contextDisplay, t('ui.commandHint'), lineExtension, usageLabel)}
           </Text>
         )}
       </Box>
@@ -3712,6 +3720,7 @@ const HelpLineSection = memo(function HelpLineSection({
          prev.provider === next.provider &&
          prev.model === next.model &&
          prev.planLabel === next.planLabel &&
+         prev.usageLabel === next.usageLabel &&
          prev.interactionMode === next.interactionMode &&
          prev.showModeLabel === next.showModeLabel &&
          prev.width === next.width &&
@@ -3853,6 +3862,7 @@ interface FixedBottomProps {
   provider?: string;
   model?: string;
   planLabel?: string;
+  usageLabel?: string;
   lineExtensions?: AgentUILineExtensions;
   configuredLineExtensions?: AgentUILineExtensions;
   runtimeLineExtensions?: AgentUILineExtensions;
@@ -3973,6 +3983,7 @@ const FixedBottom = memo(function FixedBottom({
   provider,
   model,
   planLabel,
+  usageLabel,
   lineExtensions,
   configuredLineExtensions,
   runtimeLineExtensions,
@@ -4017,6 +4028,7 @@ const FixedBottom = memo(function FixedBottom({
               hint={announcement.hint}
               visible={announcement.visible}
               columns={terminalColumns}
+              {...(announcement.tone ? { tone: announcement.tone } : {})}
             />
           ) : null}
           <StatusSection
@@ -4092,6 +4104,7 @@ const FixedBottom = memo(function FixedBottom({
         provider={provider}
         model={model}
         planLabel={planLabel}
+        usageLabel={usageLabel}
         interactionMode={interactionMode}
         showModeLabel={showModeLabel}
         width={inputWidth}

@@ -42,6 +42,8 @@ import { parsePeerInput, type PeerInstructionMetadata } from '../../ui/peerMenti
 import type { PeerClient } from '../../session/peers/PeerMessaging.js';
 import { withCommandCoordination } from '../../session/peers/CommandCoordinationGate.js';
 
+import type { UsageNotice } from '../../billing/usageNotice.js';
+
 export interface AgentUIRuntimeHost {
   [key: string]: any;
 }
@@ -218,6 +220,18 @@ export interface ShellCommandResult {
 }
 
 export function getAgentAnnouncementLine(host: AgentUIRuntimeHost): AnnouncementLineState | undefined {
+  // An Autohand AI usage warning is about this account right now, so it takes the
+  // line ahead of a product announcement until it is dismissed or no longer true.
+  const usageNotice = host.usageNotice as UsageNotice | undefined;
+  if (usageNotice) {
+    return {
+      id: usageNotice.id,
+      text: usageNotice.text,
+      hint: t('announcements.lineHint'),
+      visible: true,
+      tone: usageNotice.tone,
+    };
+  }
   const announcement = host.announcementManager?.getTop?.();
   if (!announcement) {
     return undefined;
@@ -237,7 +251,7 @@ export function syncAgentAnnouncementLine(host: AgentUIRuntimeHost): void {
   const activeAnnouncement = host.announcementManager?.getTop?.();
   const announcement = getAgentAnnouncementLine(host);
   host.inkRenderer.setAnnouncement?.(announcement);
-  if (announcement && activeAnnouncement && host.inkRenderer.isRunning?.()) {
+  if (announcement && activeAnnouncement && announcement.id === activeAnnouncement.id && host.inkRenderer.isRunning?.()) {
     void host.announcementManager?.markSeen?.(
       announcement.id,
       activeAnnouncement.lineLastStep,
@@ -279,6 +293,11 @@ export function initializeAgentUIManager(host: AgentUIRuntimeHost): void {
           handleAgentCtrlCExitRequest(host);
         },
         onDismissAnnouncement: (id: string) => {
+          if (host.usageNotice?.id === id) {
+            host.usageNotice = undefined;
+            syncAgentAnnouncementLine(host);
+            return;
+          }
           void host.announcementManager?.dismiss?.(id);
         },
         onFeedbackSurveyAnswer: (id: string, key: string) => {

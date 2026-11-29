@@ -40,8 +40,21 @@ describe('AnnouncementLine', () => {
       'utf8',
     );
 
-    expect(source).toContain("theme.fg('accent', content)");
+    expect(source).toContain('theme.fg(tone, content)');
+    expect(source).toContain("tone = 'accent'");
     expect(source).toContain("theme.fg('muted', hint)");
+  });
+
+  it('renders a usage warning in its tone with the same dismissal hint', () => {
+    const { lastFrame } = renderLine({
+      text: "You've used 75% of your weekly limit · resets Nov 28 at 10pm (Pacific/Auckland) · /upgrade for more usage",
+      hint: '^X hide  /whatsnew',
+      visible: true,
+      columns: 160,
+      tone: 'warning',
+    });
+    expect(lastFrame()).toContain("You've used 75% of your weekly limit");
+    expect(lastFrame()).toContain('^X hide');
   });
 
   it('is memoized so the bottom region can re-render on every spinner tick', () => {
