@@ -41,6 +41,8 @@ export interface MessageTargetSources {
   peers?: readonly ActiveAgentRecord[];
   /** Whether this session runs authenticated peer messaging (`sessions.communication.enabled`). */
   peerMessagingEnabled?: boolean;
+  /** Runs that are lanes, addressed by the lane's name instead of the agent's. */
+  lanes?: ReadonlyArray<{ id: string; name: string }>;
 }
 
 export const PEER_MESSAGING_DISABLED = 'Peer messaging is off. Remove sessions.communication.enabled = false in both sessions and restart them.';
@@ -107,15 +109,17 @@ function uniqueAliases(targets: Array<Omit<MessageTarget, 'alias'> & { base: str
 
 /** Every actor the user could address, in the order the picker shows them. */
 export function buildMessageTargets(sources: MessageTargetSources): MessageTarget[] {
+  const laneNames = new Map((sources.lanes ?? []).map((lane) => [lane.id, lane.name]));
   const runs = (sources.runs ?? [])
     .filter((run) => run.source !== 'squad')
     .map((run) => {
       const reason = runUnavailableReason(run);
+      const laneName = laneNames.get(run.id);
       return {
         kind: 'run' as const,
         id: run.id,
-        base: slugify(run.name),
-        label: run.name,
+        base: slugify(laneName ?? run.name),
+        label: laneName ? `lane ${laneName}` : run.name,
         detail: excerpt([run.agentType, run.task].filter(Boolean).join(' · ')),
         messageable: reason === undefined,
         ...(reason ? { reason } : {}),

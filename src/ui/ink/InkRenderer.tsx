@@ -57,6 +57,7 @@ import type { InteractionMode } from '../../core/agent/InteractionModeController
 import type { TeamActivitySnapshot } from '../../core/teams/types.js';
 import type { AgentRunsSnapshot, AgentRunSource } from '../../core/agents/AgentRunStore.js';
 import type { Lane } from '../../core/lanes/LaneManager.js';
+import type { LaneViewState } from '../../core/lanes/laneRuntime.js';
 import type { GoalSessionSnapshot } from '../../goals/types.js';
 import type { TaskListPosition } from '../../types.js';
 import type { PeerDescriptor, PeerReceipt, PeerScope } from '../../session/peers/PeerProtocol.js';
@@ -136,6 +137,9 @@ export interface InkRendererOptions {
   onEditGoalObjective?: (request: GoalEditRequest) => void | Promise<void>;
   onCancelAgentRun?: (id: string) => void | Promise<unknown>;
   onMessageAgentRun?: (id: string, text: string) => Promise<boolean>;
+  /** Show a lane in place of main, or main again with null. */
+  onSelectLane?: (id: string | null) => void;
+  onCancelLane?: (id: string) => void;
   /** Draws the next tip `accept` allows; tips rotate beside the composer while no turn runs. */
   tipProvider?: (accept: (tip: string) => boolean) => string | undefined;
 }
@@ -267,6 +271,8 @@ interface AgentUIWrapperProps {
   onCloseAgentRunsPanel: () => void;
   onCancelAgentRun?: (id: string) => void | Promise<unknown>;
   onMessageAgentRun?: (id: string, text: string) => Promise<boolean>;
+  onSelectLane?: (id: string | null) => void;
+  onCancelLane?: (id: string) => void;
   onToggleGoalPanel: () => void;
   onEditGoalObjective?: (request: GoalEditRequest) => void | Promise<void>;
   onInputChange: (input: string, metadata?: PeerInstructionMetadata) => void;
@@ -314,6 +320,8 @@ const AgentUIWrapper = forwardRef<AgentUIWrapperHandle, AgentUIWrapperProps>(
       onCloseAgentRunsPanel,
       onCancelAgentRun,
       onMessageAgentRun,
+      onSelectLane,
+      onCancelLane,
       onToggleGoalPanel,
       onEditGoalObjective,
       onInputChange,
@@ -382,6 +390,8 @@ const AgentUIWrapper = forwardRef<AgentUIWrapperHandle, AgentUIWrapperProps>(
         onCloseAgentRunsPanel={onCloseAgentRunsPanel}
         onCancelAgentRun={onCancelAgentRun}
         onMessageAgentRun={onMessageAgentRun}
+        onSelectLane={onSelectLane}
+        onCancelLane={onCancelLane}
         onToggleGoalPanel={onToggleGoalPanel}
         onEditGoalObjective={onEditGoalObjective}
         onInputChange={handleInputChange}
@@ -651,6 +661,8 @@ export class InkRenderer {
             onCloseAgentRunsPanel={() => this.setAgentRunsPanelVisible(false)}
             onCancelAgentRun={this.options.onCancelAgentRun}
             onMessageAgentRun={this.options.onMessageAgentRun}
+            onSelectLane={this.options.onSelectLane}
+            onCancelLane={this.options.onCancelLane}
             onToggleGoalPanel={() => this.toggleGoalPanel()}
             onEditGoalObjective={this.options.onEditGoalObjective}
             onInputChange={this.handleInputChange}
@@ -1520,6 +1532,11 @@ export class InkRenderer {
   /** Lanes listed underneath the composer; an empty list removes the section. */
   setLanes(lanes: Lane[]): void {
     this.updateState({ lanes: lanes.length > 0 ? lanes : undefined });
+  }
+
+  /** The lane shown in place of main; null returns to main. */
+  setLaneView(view: LaneViewState | null): void {
+    this.updateState({ laneView: view ?? undefined });
   }
 
   setAgentRunsPanelVisible(visible: boolean, source?: AgentRunSource): void {

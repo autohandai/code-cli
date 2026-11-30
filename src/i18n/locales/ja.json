@@ -2032,7 +2032,9 @@
     "mobile": "このセッションを Autohand モバイルアプリ（iOS または Android）とペアリング",
     "ios": "iOS とのペアリング用に /mobile を開く",
     "android": "Android とのペアリング用に /mobile を開く",
-    "devices": "このセッションとペアリングしたスマートフォンを確認、またはペアリングを解除"
+    "devices": "このセッションとペアリングしたスマートフォンを確認、またはペアリングを解除",
+    "lanes": "バックグラウンドのレーンを一覧表示 (cli_lanes 実験機能)",
+    "lane": "名前を指定してレーンを表示、`/lane main` でメインに戻る"
   },
   "traces": {
     "consent": {

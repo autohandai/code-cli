@@ -194,6 +194,8 @@ export interface SlashCommandContext {
     onMobileConnected?: (message: string) => void;
     /** Surface revocation of the active mobile relay pairing. */
     onMobileDisconnected?: (message: string) => void;
+    /** Background lanes, for /lanes and /lane. */
+    lanes?: import('../commands/lanes.js').LanesCommandContext;
     /** The phone pairing of this session, for /devices. */
     mobileDevices?: {
       connection: () => MobileConnection | null;

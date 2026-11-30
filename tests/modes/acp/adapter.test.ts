@@ -131,9 +131,11 @@ import { ApiError } from "../../../src/providers/errors.js";
 // Module mocks
 // ---------------------------------------------------------------------------
 
+const agentConstruction = vi.hoisted(() => ({ runtimes: [] as unknown[] }));
 vi.mock("../../../src/core/agent.js", () => ({
   AutohandAgent: class {
-    constructor() {
+    constructor(_provider: unknown, _files: unknown, runtime: unknown) {
+      agentConstruction.runtimes.push(runtime);
       return mockAgent;
     }
   },
@@ -517,6 +519,86 @@ describe("AutohandAcpAdapter", () => {
   // -------------------------------------------------------------------------
   // newSession()
   // -------------------------------------------------------------------------
+
+  describe("lanes", () => {
+    type LaneListener = (lane: Record<string, unknown>, event: Record<string, unknown>) => void;
+    const lane = { id: "subagent-lane-1", name: "fix-it", description: "Fix it", agentName: "implementer", status: "running", startedAt: 0 };
+    let listener: LaneListener | null;
+    let laneRuntime: {
+      list: ReturnType<typeof vi.fn>; find: ReturnType<typeof vi.fn>; events: ReturnType<typeof vi.fn>;
+      subscribe: ReturnType<typeof vi.fn>; message: ReturnType<typeof vi.fn>; cancel: ReturnType<typeof vi.fn>;
+    };
+    let sessionId: string;
+
+    beforeEach(async () => {
+      listener = null;
+      laneRuntime = {
+        list: vi.fn().mockReturnValue([lane]),
+        find: vi.fn((reference: string) => (reference === "fix-it" || reference === lane.id ? lane : undefined)),
+        events: vi.fn().mockReturnValue([{ seq: 1, at: 0, kind: "opened", text: "Fix it" }]),
+        subscribe: vi.fn((next: LaneListener) => { listener = next; return () => { listener = null; }; }),
+        message: vi.fn().mockResolvedValue({ ok: true, receipt: "Message sent to lane fix-it." }),
+        cancel: vi.fn().mockResolvedValue({ ok: true, receipt: "Cancelling lane fix-it." }),
+      };
+      (mockAgent as Record<string, unknown>).getLaneRuntime = vi.fn().mockReturnValue(laneRuntime);
+      agentConstruction.runtimes.length = 0;
+      await adapter.initialize(makeInitRequest());
+      sessionId = (await adapter.newSession(makeNewSessionRequest())).sessionId;
+    });
+
+    afterEach(() => {
+      delete (mockAgent as Record<string, unknown>).getLaneRuntime;
+    });
+
+    it("marks the session as an ACP session so lanes can run in it", () => {
+      expect(agentConstruction.runtimes.at(-1)).toMatchObject({ isRpcMode: true, isAcpMode: true });
+    });
+
+    it("lists the session's lanes", async () => {
+      await expect(adapter.extMethod("_autohand/lanes/list", { sessionId })).resolves.toEqual({ lanes: [lane] });
+    });
+
+    it("returns one lane with its transcript so far", async () => {
+      await expect(adapter.extMethod("_autohand/lanes/get", { sessionId, lane: "fix-it" })).resolves.toEqual({
+        lane, events: [{ seq: 1, at: 0, kind: "opened", text: "Fix it" }],
+      });
+      await expect(adapter.extMethod("_autohand/lanes/get", { sessionId, lane: "missing" })).rejects.toThrow(/No lane named "missing"/);
+    });
+
+    it("sends a message to a lane and cancels one", async () => {
+      await expect(adapter.extMethod("_autohand/lanes/message", { sessionId, lane: "fix-it", message: "use the accent" }))
+        .resolves.toEqual({ ok: true, receipt: "Message sent to lane fix-it." });
+      expect(laneRuntime.message).toHaveBeenCalledWith("fix-it", "use the accent");
+      await expect(adapter.extMethod("_autohand/lanes/cancel", { sessionId, lane: "fix-it" }))
+        .resolves.toEqual({ ok: true, receipt: "Cancelling lane fix-it." });
+      expect(laneRuntime.cancel).toHaveBeenCalledWith("fix-it");
+    });
+
+    it("streams each lane event to the client as a lane update", () => {
+      expect(listener).toBeTypeOf("function");
+      listener!(lane, { seq: 2, at: 1, kind: "to_main", text: "Which colour?" });
+      expect(connection.extNotification).toHaveBeenCalledWith("_autohand/lanes/update", {
+        sessionId, lane, event: { seq: 2, at: 1, kind: "to_main", text: "Which colour?" },
+      });
+    });
+
+    it("stops streaming when the session ends", async () => {
+      await adapter.shutdown("exit");
+      expect(listener).toBeNull();
+    });
+
+    it("rejects bad requests with clear errors", async () => {
+      await expect(adapter.extMethod("_autohand/lanes/list", { sessionId: "nope" })).rejects.toThrow(/session/i);
+      await expect(adapter.extMethod("_autohand/lanes/message", { sessionId, lane: "fix-it" })).rejects.toThrow(/message/);
+      await expect(adapter.extMethod("_autohand/lanes/cancel", { sessionId })).rejects.toThrow(/lane/);
+      await expect(adapter.extMethod("_autohand/unknown", { sessionId })).rejects.toThrow();
+    });
+
+    it("says lanes are unavailable when the session has none", async () => {
+      (mockAgent as Record<string, unknown>).getLaneRuntime = vi.fn().mockReturnValue(undefined);
+      await expect(adapter.extMethod("_autohand/lanes/list", { sessionId })).rejects.toThrow(/cli_lanes/);
+    });
+  });
 
   describe("hook lifecycle", () => {
     let executeHooks: ReturnType<typeof vi.fn>;

@@ -43,6 +43,9 @@ import { AgentRunsPanel } from './AgentRunsPanel.js';
 import type { AgentRunsSnapshot, AgentRunSource } from '../../core/agents/AgentRunStore.js';
 import type { Lane } from '../../core/lanes/LaneManager.js';
 import { LanesList, lanesRowBudget } from './LanesList.js';
+import { LaneView, laneViewRowBudget } from './LaneView.js';
+import { useLaneNavigation, type LaneNavigation } from './useLaneNavigation.js';
+import type { LaneViewState } from '../../core/lanes/laneRuntime.js';
 import type { TeamActivitySnapshot } from '../../core/teams/types.js';
 import { GoalPanel, getEditableGoalItems, goalTargetKey, type GoalEditRequest } from './GoalPanel.js';
 import type { GoalSessionSnapshot } from '../../goals/types.js';
@@ -254,6 +257,8 @@ export interface AgentUIState {
   agentRunsSource?: AgentRunSource;
   /** Background lanes of the `cli_lanes` experiment, listed underneath the composer. */
   lanes?: Lane[];
+  /** The lane shown in place of main, with its transcript so far. */
+  laneView?: LaneViewState;
   /** Live persistent goal state for the current session. */
   goalActivity?: GoalSessionSnapshot;
   /** Whether the expanded persistent goals view is visible. */
@@ -309,6 +314,10 @@ export interface AgentUIProps {
   onCloseAgentRunsPanel?: () => void;
   onCancelAgentRun?: (id: string) => void | Promise<unknown>;
   onMessageAgentRun?: (id: string, text: string) => Promise<boolean>;
+  /** Show a lane in place of main (`null` returns to main). Lanes are not selectable without it. */
+  onSelectLane?: (id: string | null) => void;
+  /** Cancel a lane from its view. */
+  onCancelLane?: (id: string) => void;
   /** Toggle the expanded persistent goals view. */
   onToggleGoalPanel?: () => void;
   /** Persist a composer edit for an active or queued goal. */
@@ -855,6 +864,8 @@ export function AgentUI({
   onToggleTeamPanel,
   onCloseAgentRunsPanel,
   onCancelAgentRun,
+  onSelectLane,
+  onCancelLane,
   onMessageAgentRun,
   onToggleGoalPanel,
   onEditGoalObjective,
@@ -982,6 +993,9 @@ export function AgentUI({
   const composerLayoutRef = useRef<ComposerOutputLayout | null>(null);
   const liveCommandLayoutsRef = useRef(new Map<string, OutputLayout>());
   const goalRowLayoutsRef = useRef(new Map<string, OutputLayout>());
+  const laneNavigation = useLaneNavigation({ lanes: state.lanes, viewing: state.laneView?.lane, onSelectLane, onCancelLane });
+  const laneNavigationRef = useRef<LaneNavigation>(laneNavigation);
+  laneNavigationRef.current = laneNavigation;
   const pendingMouseClickRef = useRef<{ input: SgrMouseInput; at: number } | null>(null);
   const handleComposerLayoutChange = useCallback((layout: ComposerOutputLayout | null) => {
     composerLayoutRef.current = layout;
@@ -1820,6 +1834,10 @@ export function AgentUI({
           return;
         }
 
+        if (laneNavigationRef.current.handleClick(target => resolveMouseTargetClick(pendingClick.input, terminalCursor, layout, target))) {
+          return;
+        }
+
         // Clicks outside a measured target stay inert: expanding output from
         // anywhere made every click in the transcript unusable for selection.
         const clickedCell = resolveComposerClickPosition(pendingClick.input, terminalCursor, layout);
@@ -1913,6 +1931,20 @@ export function AgentUI({
       planModeManager.handleShiftTab();
       setInteractionMode(planModeManager.isEnabled() ? 'plan' : 'default');
       return;
+    }
+
+    // Lanes: select one from the list, and Esc / Ctrl+C act on the lane in view.
+    {
+      const menusOpen = slashVisibleRef.current || skillVisibleRef.current || targetVisibleRef.current || fileMentionVisibleRef.current;
+      const composerIdle = !menusOpen && textBufferRef.current.getText().length === 0
+        && editingQueueIndexRef.current === null && editingGoalRef.current === null;
+      const arrowsFree = queueSelectionIndexRef.current === null && goalSelectionIndexRef.current === null
+        && !(goalPanelVisibleRef.current && goalItemsRef.current.length > 0)
+        && !(isWorkingRef.current && enableQueueInputRef.current && queuedInstructionsRef.current.length > 0);
+      if (laneNavigationRef.current.handleKey(char, key, { composerIdle, arrowsFree })) {
+        setCtrlCCount(0);
+        return;
+      }
     }
 
     // Handle escape - cancel current operation
@@ -2930,6 +2962,11 @@ export function AgentUI({
         }
         activityItems={state.activityItems ?? []}
         lanes={state.lanes}
+        laneView={state.laneView}
+        laneFocusIndex={laneNavigation.focusedIndex}
+        laneCancelArmed={laneNavigation.cancelArmed}
+        onLaneRowLayoutChange={laneNavigation.onRowLayoutChange}
+        placeholderText={state.laneView ? `→ ${state.laneView.lane.name}  message this lane · Esc for main` : undefined}
         teamActivity={state.teamActivity}
         teamPanelVisible={state.teamPanelVisible}
         goalActivity={state.goalActivity}
@@ -3850,6 +3887,10 @@ interface FixedBottomProps {
   completionStats: { elapsed: string; tokens: string; status?: TurnCompletionStatus } | null;
   activityItems?: ActivityItem[];
   lanes?: Lane[];
+  laneView?: LaneViewState;
+  laneFocusIndex?: number | null;
+  laneCancelArmed?: boolean;
+  onLaneRowLayoutChange?: (rowId: string, layout: OutputLayout | null) => void;
   teamActivity?: TeamActivitySnapshot;
   teamPanelVisible: boolean;
   goalActivity?: GoalSessionSnapshot;
@@ -3971,6 +4012,10 @@ const FixedBottom = memo(function FixedBottom({
   completionStats,
   activityItems = [],
   lanes,
+  laneView,
+  laneFocusIndex,
+  laneCancelArmed = false,
+  onLaneRowLayoutChange,
   teamActivity,
   teamPanelVisible,
   goalActivity,
@@ -4087,6 +4132,7 @@ const FixedBottom = memo(function FixedBottom({
         <ShortcutsHelpPanel visible={showShortcuts && !isWorking} keybindings={keybindings} columns={terminalColumns} fullScreen={fullScreen} />
       </Box>
       {goalEditUnavailable ? <Box flexShrink={0}><Text color={colors.warning}>Goal is unavailable. Draft kept; Esc cancels.</Text></Box> : null}
+      {laneView ? <LaneView view={laneView} width={inputWidth} maxRows={laneViewRowBudget(terminalRows)} cancelArmed={laneCancelArmed} /> : null}
       <InputLineWrapper
         maxRows={fullScreen ? Math.max(1, Math.min(4, Math.floor((terminalRows ?? 24) / 4))) : undefined}
         enableQueueInput={enableQueueInput}
@@ -4119,7 +4165,10 @@ const FixedBottom = memo(function FixedBottom({
           runtimeLineExtensions?.help,
         )}
       />
-      {lanes?.length ? <LanesList lanes={lanes} width={inputWidth} maxRows={lanesRowBudget(terminalRows)} /> : null}
+      {lanes?.length ? (
+        <LanesList lanes={lanes} width={inputWidth} maxRows={lanesRowBudget(terminalRows)}
+          focusedIndex={laneFocusIndex} viewingId={laneView?.lane.id} onRowLayoutChange={onLaneRowLayoutChange} />
+      ) : null}
       {!fullScreen && menus}
       <CtrlCWarning ctrlCCount={ctrlCCount} />
       {!fullScreen && <FooterClearance />}

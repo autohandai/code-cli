@@ -15,8 +15,8 @@
    11. subagent-message          0          0       When a message is queued for a subagent
    12. subagent-cancel-requested 0          0       When cancellation is requested for a subagent
    13. subagent-stop             0          0       When a subagent finishes
-   14. computer-use-start        0          0       When the first authorized Computer Use action
-   15. computer-use-progress     0          0       When a Computer Use action starts or settles
-   ↓ 48 more below
+   14. lane-open                 0          0       When a background lane starts (cli_lanes)
+   15. lane-message              0          0       When a message goes from main to a lane, or f
+   ↓ 52 more below
 
  ↑/↓ navigate · Enter describe a hook · Esc close · /hooks manage for existing hooks

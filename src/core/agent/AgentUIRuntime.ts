@@ -9,6 +9,7 @@ import { isAxoInput } from '../../ui/axo/axoCommand.js';
 import { resolveMouseComposerCursor } from '../../ui/mouseReporting.js';
 import { shouldUseFullScreen } from '../../ui/terminal/alternateScreen.js';
 import { composerPeerTargets, deliverAgentTargetMessage, listAgentMessageTargets } from './AgentMessageTargets.js';
+import { isLeadingTargetInput } from '../../ui/messageTargets.js';
 import { isPeerCommunicationAvailable } from '../../session/peers/PeerSettings.js';
 import os from 'node:os';
 import ora from 'ora';
@@ -164,6 +165,8 @@ function isConcurrentSafeSlashCommand(text: string): boolean {
   return /^\/deep-(?:research|search)\s+status\s*$/i.test(trimmed)
     || /^\/(?:agents|squad)\s+view\s*$/i.test(trimmed)
     || /^\/ps\s*$/i.test(trimmed)
+    || /^\/lanes\s*$/i.test(trimmed)
+    || /^\/lane(?:\s+\S+)?\s*$/i.test(trimmed)
     || /^\/stop(?:\s+\S+)?\s*$/i.test(trimmed);
 }
 
@@ -365,6 +368,12 @@ export function initializeAgentUIManager(host: AgentUIRuntimeHost): void {
         },
         onCancelAgentRun: (id) => host.agentRunStore?.requestCancel(id),
         onMessageAgentRun: (id, text) => host.agentRunStore?.sendMessage(id, text) ?? Promise.resolve(false),
+        onSelectLane: (id: string | null) => { host.laneRuntime?.view(id); },
+        onCancelLane: (id: string) => {
+          void host.laneRuntime?.cancel(id).then((delivery: { ok: boolean; receipt: string } | undefined) => {
+            if (delivery && !delivery.ok) host.inkRenderer?.addNotification?.(delivery.receipt);
+          });
+        },
         messageTargetsProvider: () => listAgentMessageTargets(host),
         skillsProvider: () =>
           host.skillsRegistry.listSkills().map((skill: { name: string; description?: string; isActive: boolean; source: string }) => ({
@@ -668,9 +677,22 @@ function trySteerAgentActiveInstruction(host: AgentUIRuntimeHost, text: string):
     return true;
 }
 
+/** Input that keeps its main-conversation meaning while a lane is in view. */
+function isMainOnlyLaneInput(text: string): boolean {
+    const trimmed = text.trim();
+    return trimmed.startsWith('/') || isShellCommand(trimmed) || isLeadingTargetInput(trimmed);
+}
+
 export async function handleAgentInkSubmittedInstruction(host: AgentUIRuntimeHost, text: string, metadata?: PeerInstructionMetadata): Promise<void> {
     // `~axo` is the composer's easter egg; the UI handles it, and it never reaches the model.
     if (isAxoInput(text)) return;
+    // While a lane is in view the composer talks to that lane; commands, `!` and `:alias` keep their meaning.
+    const viewedLane = host.laneRuntime?.viewing?.();
+    if (viewedLane && !isMainOnlyLaneInput(text)) {
+      const delivery = await host.laneRuntime.message(viewedLane.id, text);
+      if (!delivery.ok) host.inkRenderer?.addNotification?.(delivery.receipt);
+      return;
+    }
     // ":alias message" goes straight to that agent, even mid-turn, and never
     // to the model. Local runs and teammates resolve first; any other alias
     // falls through to the peer service.

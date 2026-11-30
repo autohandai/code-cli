@@ -5,6 +5,8 @@
  */
 import { randomUUID } from 'node:crypto';
 import type { AgentRunsSnapshot } from '../agents/AgentRunStore.js';
+import type { RunScopedTool } from '../agents/SubAgent.js';
+import type { ToolDefinition } from '../toolManager.js';
 import type { ToolActionOutcome } from '../../types.js';
 import { defineStateMachine, StateMachine } from '../../utils/stateMachine.js';
 import { MAX_ACTIVE_LANES, MAX_RETAINED_LANES } from './feature.js';
@@ -36,6 +38,46 @@ export interface Lane {
   startedAt: number;
   finishedAt?: number;
   totalTokens?: number;
+  /** Messages the lane sent to main that the user has not yet seen in the lane's view; absent when none. */
+  unread?: number;
+}
+
+export type LaneEventKind =
+  | 'opened' | 'thinking' | 'assistant' | 'tool' | 'tool_result' | 'instruction'
+  | 'to_lane' | 'to_main' | 'cancel_requested' | 'settled';
+
+/** One entry of a lane's own transcript, as its view and protocol clients see it. */
+export interface LaneEvent {
+  seq: number;
+  at: number;
+  kind: LaneEventKind;
+  text: string;
+}
+
+/** What a delegated run reports as it works; mirrors `SubAgentProgress`. */
+export interface LaneProgress {
+  status: 'thinking' | 'tool' | 'assistant' | 'instruction';
+  tool?: string;
+  output?: string;
+  text?: string;
+}
+
+export type LaneMessageDirection = 'to_lane' | 'to_main';
+
+/** Moments hooks and protocol clients are told about. */
+export interface LaneLifecycleEvent {
+  type: 'open' | 'message' | 'cancel-requested' | 'stop';
+  lane: Lane;
+  message?: string;
+  direction?: LaneMessageDirection;
+}
+
+export type { RunScopedTool };
+
+export interface LaneDelivery {
+  ok: boolean;
+  receipt: string;
+  lane?: Lane;
 }
 
 /** The `delegate_task` arguments a lane is opened from; the model supplies them, so nothing is trusted. */
@@ -53,6 +95,7 @@ export interface LaneTaskOptions {
   signal?: AbortSignal;
   maxIterations?: number;
   researchOnly?: boolean;
+  runTools?: RunScopedTool[];
 }
 
 export interface LaneManagerOptions {
@@ -61,6 +104,12 @@ export interface LaneManagerOptions {
   runs: { subscribe(listener: (snapshot: AgentRunsSnapshot) => void): unknown };
   onChange: (lanes: Lane[]) => void;
   onSettled: (lane: Lane, outcome: ToolActionOutcome) => void;
+  /** Queues a message for the lane's run; false when the run cannot take it. */
+  deliver?: (id: string, message: string) => Promise<boolean>;
+  /** Asks the lane's run to stop; false when it cannot be cancelled. */
+  cancelRun?: (id: string) => Promise<boolean>;
+  onLifecycle?: (event: LaneLifecycleEvent) => void;
+  onMessageToMain?: (lane: Lane, message: string) => void;
   /** Session lifetime: lanes outlive the turn that opened them, never the session. */
   signal?: AbortSignal;
   now?: () => number;
@@ -70,6 +119,27 @@ export interface LaneManagerOptions {
 const MAX_NAME_LENGTH = 32;
 const MAX_DESCRIPTION_LENGTH = 80;
 const MAX_REPORT_OUTPUT_LENGTH = 12_000;
+const MAX_MESSAGE_LENGTH = 8_000;
+
+/** Entries kept per lane; the oldest go first. */
+export const MAX_LANE_EVENTS = 500;
+/** Characters kept per entry, so one large tool result cannot fill the log. */
+export const MAX_LANE_EVENT_TEXT = 4_000;
+
+export const MESSAGE_MAIN_TOOL_NAME = 'message_main';
+
+/** A lane's only way to reach the user while it works. Lane runs alone get it. */
+export const MESSAGE_MAIN_TOOL: ToolDefinition = {
+  name: MESSAGE_MAIN_TOOL_NAME,
+  description: 'Send a short message to the user in the main conversation: a question you need answered to continue, or a progress note worth their attention. A reply, if any, arrives later as a user message. Do not use it for your final result; finish normally instead.',
+  parameters: {
+    type: 'object',
+    properties: {
+      message: { type: 'string', description: 'Plain text, at most 8000 characters.' },
+    },
+    required: ['message'],
+  },
+};
 
 const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
 
@@ -110,11 +180,33 @@ function validation(error: string): ToolActionOutcome {
   return { success: false, kind: 'validation', error };
 }
 
-/** Lanes are a named view over delegated agent runs: this owns the names, the list and the hand-back. */
+function bounded(value: string): string {
+  return value.length > MAX_LANE_EVENT_TEXT ? `${value.slice(0, MAX_LANE_EVENT_TEXT - 1)}…` : value;
+}
+
+function settledText(lane: Lane, outcome: ToolActionOutcome): string {
+  const detail = outcome.success ? outcome.output?.trim() ?? '' : outcome.error;
+  return [`Lane ${lane.status}.`, detail].filter(Boolean).join('\n');
+}
+
+function withoutUnread(lane: Lane): Lane {
+  const copy = { ...lane };
+  delete copy.unread;
+  return copy;
+}
+
+/**
+ * Lanes are a named view over delegated agent runs: this owns the names, the list,
+ * each lane's bounded transcript, the messages between a lane and main, and the hand-back.
+ */
 export class LaneManager {
   private readonly lanes = new Map<string, Lane>();
+  private readonly logs = new Map<string, LaneEvent[]>();
+  private readonly listeners = new Set<(lane: Lane, event: LaneEvent) => void>();
   private readonly now: () => number;
   private readonly createId: () => string;
+  private sequence = 0;
+  private viewedId: string | undefined;
 
   constructor(private readonly options: LaneManagerOptions) {
     this.now = options.now ?? Date.now;
@@ -142,19 +234,23 @@ export class LaneManager {
     }
 
     for (const lane of this.lanes.values()) {
-      if (lane.name === name) this.lanes.delete(lane.id);
+      if (lane.name === name) this.forget(lane.id);
     }
     const lane: Lane = {
       id: this.createId(), name, description: toLaneDescription(text(request.lane_description), task),
       agentName, status: 'running', startedAt: this.now(),
     };
     this.lanes.set(lane.id, lane);
+    this.logs.set(lane.id, []);
     this.evict();
     this.publish();
+    this.record(lane.id, 'opened', task);
+    this.options.onLifecycle?.({ type: 'open', lane: { ...lane } });
 
     void this.options.runTask(agentName, task, {
       subagentId: lane.id, signal: this.options.signal,
       maxIterations: request.maxIterations, researchOnly: request.research_only,
+      runTools: [{ definition: MESSAGE_MAIN_TOOL, handle: args => Promise.resolve(this.postToMain(lane.id, args.message)) }],
     }).catch((error: unknown): ToolActionOutcome => ({
       success: false, kind: 'operational', error: error instanceof Error ? error.message : String(error),
     })).then(outcome => this.settle(lane.id, outcome));
@@ -169,6 +265,104 @@ export class LaneManager {
     return [...this.lanes.values()].map(lane => ({ ...lane }));
   }
 
+  /** A lane by run id or name; names match case-insensitively. */
+  find(reference: string): Lane | undefined {
+    const trimmed = reference.trim();
+    const lane = this.lanes.get(trimmed)
+      ?? [...this.lanes.values()].find(candidate => candidate.name === trimmed.toLowerCase());
+    return lane ? { ...lane } : undefined;
+  }
+
+  events(id: string): LaneEvent[] {
+    return (this.logs.get(id) ?? []).map(event => ({ ...event }));
+  }
+
+  subscribe(listener: (lane: Lane, event: LaneEvent) => void): () => void {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  }
+
+  /** Turns a run's progress report into log entries; consecutive "thinking" reports collapse into one. */
+  recordProgress(id: string, progress: LaneProgress): void {
+    if (!this.lanes.has(id)) return;
+    if (progress.status === 'thinking') {
+      if (this.logs.get(id)?.at(-1)?.kind !== 'thinking') this.record(id, 'thinking', 'Thinking');
+      return;
+    }
+    if (progress.status === 'tool') {
+      const tool = progress.tool?.trim() || 'tool';
+      if (progress.output === undefined) this.record(id, 'tool', tool);
+      else this.record(id, 'tool_result', `${tool}\n${progress.output}`);
+      return;
+    }
+    const content = progress.text?.trim();
+    if (content) this.record(id, progress.status, content);
+  }
+
+  /** The lane the user is looking at; viewing it marks its messages read. `null` returns to main. */
+  view(reference: string | null): Lane | undefined {
+    if (reference === null) {
+      this.viewedId = undefined;
+      return undefined;
+    }
+    const lane = this.find(reference);
+    if (!lane) return undefined;
+    this.viewedId = lane.id;
+    if (lane.unread) {
+      this.lanes.set(lane.id, withoutUnread(this.lanes.get(lane.id)!));
+      this.publish();
+    }
+    return this.find(lane.id);
+  }
+
+  viewing(): Lane | undefined {
+    return this.viewedId ? this.find(this.viewedId) : undefined;
+  }
+
+  /** Sends the user's message into a running lane; the lane reads it at its next model request. */
+  async message(reference: string, message: string): Promise<LaneDelivery> {
+    const lane = this.find(reference);
+    if (!lane) return { ok: false, receipt: `No lane named "${reference.trim()}".` };
+    const content = message.trim();
+    if (!content) return { ok: false, lane, receipt: `Write the message for lane ${lane.name} first.` };
+    if (content.length > MAX_MESSAGE_LENGTH) return { ok: false, lane, receipt: `That message is too long for lane ${lane.name}.` };
+    if (lane.status !== 'running') {
+      return { ok: false, lane, receipt: `Lane ${lane.name} has finished (${lane.status}), so it can't take messages. Open a new lane to continue its work.` };
+    }
+    const queued = await (this.options.deliver?.(lane.id, content) ?? Promise.resolve(false));
+    if (!queued) return { ok: false, lane, receipt: `Lane ${lane.name} could not take the message; it may be stopping.` };
+    this.record(lane.id, 'to_lane', content);
+    this.options.onLifecycle?.({ type: 'message', lane, message: content, direction: 'to_lane' });
+    return { ok: true, lane, receipt: `Message sent to lane ${lane.name}; it reads it at its next step.` };
+  }
+
+  /** What a lane's `message_main` tool does. */
+  postToMain(id: string, value: unknown): ToolActionOutcome {
+    const lane = this.lanes.get(id);
+    if (!lane) return validation('This lane is no longer listed.');
+    const content = text(value);
+    if (!content) return validation('message_main needs a non-empty message.');
+    if (content.length > MAX_MESSAGE_LENGTH) return validation(`message_main accepts at most ${MAX_MESSAGE_LENGTH} characters.`);
+    const updated = this.viewedId === id ? lane : { ...lane, unread: (lane.unread ?? 0) + 1 };
+    this.lanes.set(id, updated);
+    this.record(id, 'to_main', content);
+    this.publish();
+    this.options.onMessageToMain?.({ ...updated }, content);
+    this.options.onLifecycle?.({ type: 'message', lane: { ...updated }, message: content, direction: 'to_main' });
+    return { success: true, output: 'Delivered to the main conversation. Carry on; a reply, if any, arrives as a later user message.' };
+  }
+
+  async cancel(reference: string): Promise<LaneDelivery> {
+    const lane = this.find(reference);
+    if (!lane) return { ok: false, receipt: `No lane named "${reference.trim()}".` };
+    if (lane.status !== 'running') return { ok: false, lane, receipt: `Lane ${lane.name} has already finished (${lane.status}).` };
+    const requested = await (this.options.cancelRun?.(lane.id) ?? Promise.resolve(false));
+    if (!requested) return { ok: false, lane, receipt: `Lane ${lane.name} cannot be cancelled right now.` };
+    this.record(lane.id, 'cancel_requested', 'Cancellation requested.');
+    this.options.onLifecycle?.({ type: 'cancel-requested', lane });
+    return { ok: true, lane, receipt: `Cancelling lane ${lane.name}.` };
+  }
+
   /** Republish after the experiment is toggled so the list follows the flag. */
   refresh(): void {
     this.publish();
@@ -181,6 +375,8 @@ export class LaneManager {
     const settled: Lane = { ...lane, status, finishedAt: this.now() };
     this.lanes.set(id, settled);
     this.publish();
+    this.record(id, 'settled', settledText(settled, outcome));
+    this.options.onLifecycle?.({ type: 'stop', lane: { ...settled } });
     this.options.onSettled({ ...settled }, outcome);
   }
 
@@ -199,7 +395,29 @@ export class LaneManager {
   private evict(): void {
     for (const lane of this.lanes.values()) {
       if (this.lanes.size <= MAX_RETAINED_LANES) return;
-      if (lane.status !== 'running') this.lanes.delete(lane.id);
+      if (lane.status !== 'running') this.forget(lane.id);
+    }
+  }
+
+  private forget(id: string): void {
+    this.lanes.delete(id);
+    this.logs.delete(id);
+    if (this.viewedId === id) this.viewedId = undefined;
+  }
+
+  private record(id: string, kind: LaneEventKind, content: string): void {
+    const log = this.logs.get(id);
+    const lane = this.lanes.get(id);
+    if (!log || !lane) return;
+    const event: LaneEvent = { seq: ++this.sequence, at: this.now(), kind, text: bounded(content) };
+    log.push(event);
+    if (log.length > MAX_LANE_EVENTS) log.splice(0, log.length - MAX_LANE_EVENTS);
+    for (const listener of this.listeners) {
+      try {
+        listener({ ...lane }, { ...event });
+      } catch {
+        // A view or protocol client must never break the lane it watches.
+      }
     }
   }
 

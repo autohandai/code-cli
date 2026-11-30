@@ -134,6 +134,7 @@ import {
   type PermissionPromptResult,
 } from '../permissions/types.js';
 import { HookManager } from './HookManager.js';
+import type { LaneRuntime } from './lanes/laneRuntime.js';
 import { TeamManager } from './teams/TeamManager.js';
 import type { AgentRunStore } from './agents/AgentRunStore.js';
 import type { SessionThreadBudget } from './agents/SessionThreadBudget.js';
@@ -476,6 +477,8 @@ export class AutohandAgent {
   private versionCheckResult?: VersionCheckResult;
   private teamManager!: TeamManager;
   private agentRunStore!: AgentRunStore;
+  /** Set by the dependency composer; present whether or not `cli_lanes` is on. */
+  private laneRuntime?: LaneRuntime;
   private sessionThreadBudget!: SessionThreadBudget;
   private repeatManager!: RepeatManager;
   private shutdownPromise: Promise<void> | null = null;
@@ -2318,6 +2321,11 @@ export class AutohandAgent {
    */
   getHookManager(): HookManager {
     return this.hookManager;
+  }
+
+  /** Background lanes of the `cli_lanes` experiment, for protocol adapters. */
+  getLaneRuntime(): LaneRuntime | undefined {
+    return this.laneRuntime;
   }
 
   /**

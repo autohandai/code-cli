@@ -2032,7 +2032,9 @@
     "mobile": "pair this session with the Autohand mobile app (iOS or Android)",
     "ios": "open /mobile for iOS pairing",
     "android": "open /mobile for Android pairing",
-    "devices": "view the phone paired with this session, or unpair it"
+    "devices": "view the phone paired with this session, or unpair it",
+    "lanes": "list background lanes (cli_lanes experiment)",
+    "lane": "view a background lane by name, or `/lane main` to return"
   },
   "traces": {
     "consent": {

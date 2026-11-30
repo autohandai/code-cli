@@ -906,6 +906,10 @@ export type HookEvent =
   | 'subagent-message'
   | 'subagent-cancel-requested'
   | 'subagent-stop'     // Subagent (Task tool) finished
+  | 'lane-open'         // A background lane started (cli_lanes)
+  | 'lane-message'      // A message went from main to a lane or from a lane to main
+  | 'lane-cancel-requested'
+  | 'lane-stop'         // A lane finished: completed, partial, failed or cancelled
   | 'computer-use-start'
   | 'computer-use-progress'
   | 'computer-use-error'
@@ -1987,6 +1991,8 @@ export type AgentAction =
   | ({ type: 'list_peers' } & import('./session/peers/PeerDirectory.js').PeerListQuery)
   | { type: 'send_peer_message'; to: string; content: string; topic?: string; replyTo?: string }
   | { type: 'peer_messages'; after?: string; from?: string; replyTo?: string; messageId?: string; waitMs?: number }
+  /** A lane's message to the user in the main conversation; only lane runs are given this tool. */
+  | { type: 'message_main'; message: string }
   | ({ type: 'coordinate_resource' } & import('./session/peers/ResourceCoordinator.js').ResourceOperation)
   | { type: 'skill'; command: 'list' | 'search' | 'info' | 'activate' | 'deactivate'; name?: string }
   | { type: 'sleep'; seconds: number; reason?: string }
@@ -2271,6 +2277,8 @@ export interface AgentRuntime {
   inkRenderer?: InkRendererInterface;
   /** True when running in RPC mode (stdout must be JSON-RPC only) */
   isRpcMode?: boolean;
+  /** True for an ACP session (with isRpcMode): the client can show and steer background lanes. */
+  isAcpMode?: boolean;
   /** True when running one-shot command mode via --prompt/positional prompt */
   isCommandMode?: boolean;
   /** True when final command output is emitted by a transport writer. */

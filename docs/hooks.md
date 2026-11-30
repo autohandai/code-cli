@@ -186,6 +186,10 @@ Native ACP clients receive hook events as `autohand.hook.*` notifications, inclu
 | `subagent-message` | When a message is queued for a worker | run identity, queued message |
 | `subagent-cancel-requested` | When a worker stop is requested | run identity, status |
 | `subagent-stop` | When a worker completes, fails, or is cancelled | run identity, status, success, duration, error |
+| `lane-open` | When a background lane starts (`cli_lanes`) | lane id, name, description, agent, status, elapsed, session id |
+| `lane-message` | When a message goes from main to a lane, or from a lane to main | lane identity, message, direction |
+| `lane-cancel-requested` | When a lane's cancellation is requested | lane identity, status |
+| `lane-stop` | When a lane completes, stops partway, fails, or is cancelled | lane identity, final status, elapsed, tokens |
 | `computer-use-start` | Before the first authorized managed Computer Use action in a turn | run ID, tool name, tool-call ID, args |
 | `computer-use-progress` | When each native action starts or settles | run ID, action label, status, tool-call ID, success, duration |
 | `computer-use-error` | After a native action fails, excluding cancellation and unverified delivery | run ID, action label, failed status, tool-call ID, error, duration |
@@ -378,6 +382,7 @@ What the matcher matches against depends on the event type:
 | `session-start` | Session type (startup/resume/clear) |
 | `session-end` | End reason (quit/clear/exit/error) |
 | `subagent-start`, `subagent-progress`, `subagent-message`, `subagent-cancel-requested`, `subagent-stop` | Subagent type |
+| `lane-open`, `lane-message`, `lane-cancel-requested`, `lane-stop` | Lane name |
 | `automode:*` | Event-specific auto-mode prompt, iteration, or reason |
 | `review:*` | Event-specific review path, scope, instructions, or error |
 | `team-created`, `team-shutdown` | Team name |
@@ -526,6 +531,15 @@ echo "Tool: $TOOL_NAME with args: $TOOL_ARGS"
   "subagent_success": null,
   "subagent_error": null,
   "subagent_duration": null,
+  "lane_id": null,
+  "lane_name": null,
+  "lane_description": null,
+  "lane_agent": null,
+  "lane_status": null,
+  "lane_elapsed_ms": null,
+  "lane_tokens": null,
+  "lane_message": null,
+  "lane_message_direction": null,
   "permission_type": null,
   "notification_type": null,
   "notification_message": null,
@@ -695,6 +709,15 @@ When your hook command executes, these environment variables are available:
 | `HOOK_SUBAGENT_SUCCESS` | "true" or "false" | subagent-stop |
 | `HOOK_SUBAGENT_ERROR` | Error message if failed | subagent-stop |
 | `HOOK_SUBAGENT_DURATION` | Duration in ms | subagent-stop |
+| `HOOK_LANE_ID` | Lane id (also its agent run id) | lane events |
+| `HOOK_LANE_NAME` | Lane name, for example `selection-highlight` | lane events |
+| `HOOK_LANE_DESCRIPTION` | One-line lane description | lane events |
+| `HOOK_LANE_AGENT` | Agent the lane runs as | lane events |
+| `HOOK_LANE_STATUS` | `running`, `completed`, `partial`, `failed` or `cancelled` | lane events |
+| `HOOK_LANE_ELAPSED_MS` | Time since the lane opened, or its total run time once stopped | lane events |
+| `HOOK_LANE_TOKENS` | Tokens the lane has used, once known | lane events |
+| `HOOK_LANE_MESSAGE` | The message | lane-message |
+| `HOOK_LANE_MESSAGE_DIRECTION` | `to_lane` (from you in main) or `to_main` (from the lane) | lane-message |
 | `HOOK_PERMISSION_TYPE` | Permission type being requested, or the refusing decision (`deny_once`, `deny_session`, ...) | permission-request, permission-denied |
 | `HOOK_NOTIFICATION_TYPE` | Type of notification | notification |
 | `HOOK_NOTIFICATION_MSG` | Notification message | notification |
@@ -838,6 +861,54 @@ For example, add this hook definition to the configuration's `hooks.hooks` array
   "event": "subagent-stop",
   "command": "echo \"Subagent $HOOK_SUBAGENT_NAME ($HOOK_SUBAGENT_TYPE): $HOOK_SUBAGENT_SUCCESS in ${HOOK_SUBAGENT_DURATION}ms\" >> ~/.autohand/subagents.log",
   "description": "Track subagent performance"
+}
+```
+
+### Lane hooks
+
+[Lanes](cli-lanes.md) (the `cli_lanes` experiment) fire four events of their own,
+alongside the `subagent-*` events of the agent run underneath:
+
+| Event | Fires | Extra fields |
+|-------|-------|--------------|
+| `lane-open` | When the lane starts | — |
+| `lane-message` | When you send a lane a message, or the lane sends main one with `message_main` | `lane_message`, `lane_message_direction` (`to_lane` or `to_main`) |
+| `lane-cancel-requested` | When the lane's cancellation is accepted | — |
+| `lane-stop` | Once, when the lane ends | `lane_status` is `completed`, `partial`, `failed` or `cancelled` |
+
+Every lane event carries `session_id` (the main session), `lane_id`, `lane_name`,
+`lane_description`, `lane_agent`, `lane_status`, `lane_elapsed_ms` and, once
+the lane has made a model request, `lane_tokens`. The matcher is tested against
+the lane name. Lane hooks are notifications: they cannot block or stop a lane,
+returned control fields are ignored, and a failing hook never affects the lane.
+They fire only while `cli_lanes` is on.
+
+Example stdin for a lane asking main a question:
+
+```json
+{
+  "hook_event_name": "lane-message",
+  "session_id": "6f0c…",
+  "lane_id": "subagent-2c41…",
+  "lane_name": "selection-highlight",
+  "lane_description": "Fix invisible selection highlight",
+  "lane_agent": "implementer",
+  "lane_status": "running",
+  "lane_elapsed_ms": 126000,
+  "lane_tokens": 93100,
+  "lane_message": "Should the highlight follow the accent colour?",
+  "lane_message_direction": "to_main"
+}
+```
+
+For example, keep a log of what lanes ask you. The message comes from a model, so
+pass it as data (quoted variables or stdin), never as part of a script:
+
+```json
+{
+  "event": "lane-message",
+  "command": "[ \"$HOOK_LANE_MESSAGE_DIRECTION\" = to_main ] && printf '%s: %s\\n' \"$HOOK_LANE_NAME\" \"$HOOK_LANE_MESSAGE\" >> ~/.autohand/lane-questions.log",
+  "description": "Log questions lanes send to main"
 }
 ```
 

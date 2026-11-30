@@ -283,7 +283,19 @@ interface AcpSessionEntry {
   readonly configOptions: SessionConfigOption[];
   readonly lifecycle: AcpSessionLifecycle;
   stopForwardingHooks?: () => void;
+  stopForwardingLanes?: () => void;
 }
+
+/** Namespaced ACP extension methods for background lanes (`cli_lanes`). */
+export const ACP_LANE_METHODS = {
+  LIST: '_autohand/lanes/list',
+  GET: '_autohand/lanes/get',
+  MESSAGE: '_autohand/lanes/message',
+  CANCEL: '_autohand/lanes/cancel',
+} as const;
+
+/** Sent for every new entry in a lane's transcript, the lane's state included. */
+export const ACP_LANE_UPDATE_NOTIFICATION = '_autohand/lanes/update';
 
 /**
  * AutohandAcpAdapter implements the ACP Agent interface.
@@ -533,6 +545,7 @@ export class AutohandAcpAdapter implements Agent {
         contextCompact: true, // Default enabled; ACP config can toggle via applyAcpConfigOption
       },
       isRpcMode: true,
+      isAcpMode: true,
     };
 
     const provider = ProviderFactory.create(config);
@@ -577,6 +590,9 @@ export class AutohandAcpAdapter implements Agent {
     };
     this.sessions.set(managedSessionId, entry);
     entry.stopForwardingHooks = this.forwardHookLifecycle(managedSessionId, agent);
+    entry.stopForwardingLanes = agent.getLaneRuntime?.()?.subscribe((lane, event) => {
+      void this.emitHookSafe(ACP_LANE_UPDATE_NOTIFICATION, { sessionId: managedSessionId, lane, event });
+    });
     entry.configOptions.push(...buildConfigOptions(config, await this.availableModelIds(config)));
 
     agent.setOutputListener((event: AgentOutputEvent) => {
@@ -1495,10 +1511,44 @@ export class AutohandAcpAdapter implements Agent {
     return unsubscribe;
   }
 
+  /**
+   * Autohand extension methods. Lanes have no ACP-standard equivalent, so a client
+   * lists, reads, messages and cancels them here and receives `_autohand/lanes/update`.
+   */
+  async extMethod(method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const lanes = Object.values(ACP_LANE_METHODS) as string[];
+    if (!lanes.includes(method)) throw RequestError.methodNotFound(method);
+
+    const sessionId = typeof params.sessionId === 'string' ? params.sessionId : '';
+    const entry = this.sessions.get(sessionId);
+    if (!entry) throw RequestError.invalidParams({ sessionId }, 'Session not found');
+    const runtime = entry.agent.getLaneRuntime?.();
+    if (!runtime) throw RequestError.invalidParams(undefined, 'Lanes are unavailable in this session; turn on the cli_lanes experiment');
+    if (method === ACP_LANE_METHODS.LIST) return { lanes: runtime.list() };
+
+    const reference = typeof params.lane === 'string' ? params.lane.trim() : '';
+    if (!reference) throw RequestError.invalidParams(undefined, 'lane (a lane name or id) is required');
+    if (method === ACP_LANE_METHODS.GET) {
+      const lane = runtime.find(reference);
+      if (!lane) throw RequestError.invalidParams({ lane: reference }, `No lane named "${reference}"`);
+      return { lane, events: runtime.events(lane.id) };
+    }
+    if (method === ACP_LANE_METHODS.MESSAGE) {
+      const message = typeof params.message === 'string' ? params.message : '';
+      if (!message.trim()) throw RequestError.invalidParams(undefined, 'message is required');
+      const delivery = await runtime.message(reference, message);
+      return { ok: delivery.ok, receipt: delivery.receipt };
+    }
+    const delivery = await runtime.cancel(reference);
+    return { ok: delivery.ok, receipt: delivery.receipt };
+  }
+
   private retireSession(entry: AcpSessionEntry): void {
     entry.lifecycle.close();
     entry.stopForwardingHooks?.();
     entry.stopForwardingHooks = undefined;
+    entry.stopForwardingLanes?.();
+    entry.stopForwardingLanes = undefined;
   }
 
   private forgetSession(sessionId: string): void {

@@ -72,6 +72,8 @@ The `/settings` command opens an interactive settings editor directly in the ter
 | `/memories` | Turn memory use and generation on or off, or reset local memories |
 | `/mobile` | Pair this session with the Autohand mobile app (`/mobile ios`, `/mobile android`; `/go` is the earlier name) |
 | `/devices` | Show the phone paired with this session; `/devices unpair` disconnects it |
+| `/lanes` | List background lanes with their state, time, tokens and unread messages (`cli_lanes` experiment) |
+| `/lane` | Open a lane by name to watch and message it; `/lane main` returns ([Lanes](cli-lanes.md#selecting-a-lane)) |
 | `/changelog` | Show what changed in recent releases |
 | `/init` | Create `AGENTS.md` file |
 | `/agents` | Watch active Autohand sessions |

@@ -407,6 +407,12 @@ export class SlashCommandHandler {
           const { devices } = await import('../commands/devices.js');
           return devices(this.ctx.mobileDevices ?? {}, args);
         }
+        case '/lanes':
+        case '/lane': {
+          const { lanes, lane } = await import('../commands/lanes.js');
+          const context = this.ctx.lanes ?? { enabled: () => false, list: () => [], viewing: () => undefined, view: () => undefined };
+          return command === '/lanes' ? lanes(context) : lane(context, args);
+        }
         case '/mobile':
         case '/go': {
           const { go } = await import('../commands/go.js');

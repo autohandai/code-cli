@@ -68,7 +68,7 @@ import type { CapabilityUsageInput } from '../../memory/types.js';
 import { FeedbackManager } from '../../feedback/FeedbackManager.js';
 import { FeedbackSurveyController } from './FeedbackSurveyController.js';
 import { CODE_MODE_TOOL_NAME, codeModeToolDefinitions, runCodeModeScript, syncCodeModeTool } from './CodeModeRunner.js';
-import { createLaneRuntime, type LaneRuntimeHost } from '../lanes/laneRuntime.js';
+import { areLanesAvailable, createLaneRuntime, type LaneRuntimeHost } from '../lanes/laneRuntime.js';
 import { TelemetryManager } from '../../telemetry/TelemetryManager.js';
 import { SkillsRegistry } from '../../skills/SkillsRegistry.js';
 import { isAdaptiveSkillsEnabled } from '../../skills/feature.js';
@@ -1076,6 +1076,7 @@ export function initializeAgentDependencies(
         await host.agentRunStore.waitForLifecycle(context.subagentId);
       },
       onSubagentProgress: async (context) => {
+        host.laneRuntime?.recordProgress(context.subagentId, context);
         host.agentRunStore.progress(context.subagentId, {
           status: 'running', activity: context.tool ?? 'Thinking', usage: context.usage,
           ...(context.output === undefined ? {} : { output: context.output }),
@@ -2520,6 +2521,12 @@ export function initializeAgentDependencies(
       onMobileDisconnected: (message: string) => {
         host.setMobileConnected?.(false);
         host.notifyUser?.(message);
+      },
+      lanes: {
+        enabled: () => areLanesAvailable(runtime),
+        list: () => host.laneRuntime?.list() ?? [],
+        viewing: () => host.laneRuntime?.viewing(),
+        view: (reference: string | null) => host.laneRuntime?.view(reference),
       },
       mobileDevices: {
         connection: () => mobileRelayController?.connection() ?? null,

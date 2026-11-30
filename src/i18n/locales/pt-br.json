@@ -2032,7 +2032,9 @@
     "mobile": "parear esta sessão com o app móvel da Autohand (iOS ou Android)",
     "ios": "abrir /mobile para parear com iOS",
     "android": "abrir /mobile para parear com Android",
-    "devices": "ver o celular pareado com esta sessão ou despareá-lo"
+    "devices": "ver o celular pareado com esta sessão ou despareá-lo",
+    "lanes": "listar as lanes em segundo plano (experimento cli_lanes)",
+    "lane": "ver uma lane pelo nome, ou `/lane main` para voltar"
   },
   "traces": {
     "consent": {

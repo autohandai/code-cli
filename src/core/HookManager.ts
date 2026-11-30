@@ -107,6 +107,22 @@ export interface HookContext {
   subagentActivity?: string;
   subagentMessage?: string;
 
+  // Lane hooks (cli_lanes)
+  /** Lane run id, the same id its agent run has */
+  laneId?: string;
+  laneName?: string;
+  laneDescription?: string;
+  /** Agent the lane runs as */
+  laneAgent?: string;
+  /** running, completed, partial, failed or cancelled */
+  laneStatus?: string;
+  laneElapsedMs?: number;
+  laneTokens?: number;
+  /** The message, for lane-message */
+  laneMessage?: string;
+  /** to_lane (from the user in main) or to_main (from the lane), for lane-message */
+  laneMessageDirection?: 'to_lane' | 'to_main';
+
   // Permission hooks
   /** Permission type (for permission-request) */
   permissionType?: string;
@@ -617,6 +633,12 @@ export class HookManager {
       case 'subagent-stop':
         value = context.subagentType ?? '';
         break;
+      case 'lane-open':
+      case 'lane-message':
+      case 'lane-cancel-requested':
+      case 'lane-stop':
+        value = context.laneName ?? '';
+        break;
       case 'automode:start':
       case 'automode:iteration':
       case 'automode:checkpoint':
@@ -781,6 +803,17 @@ export class HookManager {
     if (context.subagentDuration !== undefined) env.HOOK_SUBAGENT_DURATION = String(context.subagentDuration);
     if (context.subagentError !== undefined) env.HOOK_SUBAGENT_ERROR = context.subagentError.slice(0, 4_000);
 
+    // Lane hooks
+    if (context.laneId) env.HOOK_LANE_ID = context.laneId;
+    if (context.laneName) env.HOOK_LANE_NAME = context.laneName;
+    if (context.laneDescription) env.HOOK_LANE_DESCRIPTION = context.laneDescription;
+    if (context.laneAgent) env.HOOK_LANE_AGENT = context.laneAgent;
+    if (context.laneStatus) env.HOOK_LANE_STATUS = context.laneStatus;
+    if (context.laneElapsedMs !== undefined) env.HOOK_LANE_ELAPSED_MS = String(context.laneElapsedMs);
+    if (context.laneTokens !== undefined) env.HOOK_LANE_TOKENS = String(context.laneTokens);
+    if (context.laneMessage !== undefined) env.HOOK_LANE_MESSAGE = context.laneMessage.slice(0, 8_000);
+    if (context.laneMessageDirection) env.HOOK_LANE_MESSAGE_DIRECTION = context.laneMessageDirection;
+
     // Permission hooks
     if (context.permissionType) env.HOOK_PERMISSION_TYPE = context.permissionType;
 
@@ -923,6 +956,16 @@ export class HookManager {
       subagent_task: context.subagentTask,
       subagent_activity: context.subagentActivity,
       subagent_message: context.subagentMessage,
+      // Lane context
+      lane_id: context.laneId,
+      lane_name: context.laneName,
+      lane_description: context.laneDescription,
+      lane_agent: context.laneAgent,
+      lane_status: context.laneStatus,
+      lane_elapsed_ms: context.laneElapsedMs,
+      lane_tokens: context.laneTokens,
+      lane_message: context.laneMessage,
+      lane_message_direction: context.laneMessageDirection,
       // Permission context
       permission_type: context.permissionType,
       // Notification context

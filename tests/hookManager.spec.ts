@@ -214,6 +214,32 @@ describe('HookManager', () => {
       expect(child?.stdin?.write).toHaveBeenCalledWith(expect.stringContaining('"subagent_task":"Inspect code"'));
     });
 
+    it('passes lane events their lane, state, timing, tokens and message, matched on the lane name', async () => {
+      const events = ['lane-open', 'lane-message', 'lane-cancel-requested', 'lane-stop'] as const;
+      for (const event of events) await manager.addHook({ event, command: 'true', matcher: '^selection-highlight$' });
+      expect(manager.getSummary()).toMatchObject(Object.fromEntries(events.map(event => [event, { total: 1, enabled: 1 }])));
+      await manager.executeHooks('lane-message', { laneName: 'other-lane' });
+      expect(spawn).not.toHaveBeenCalled();
+
+      await manager.executeHooks('lane-message', {
+        sessionId: 'session-1', laneId: 'subagent-1', laneName: 'selection-highlight',
+        laneDescription: 'Fix invisible selection highlight', laneAgent: 'implementer', laneStatus: 'running',
+        laneElapsedMs: 65_000, laneTokens: 1200, laneMessage: 'Which colour?', laneMessageDirection: 'to_main',
+      });
+      expect(spawn).toHaveBeenCalledWith('true', [], expect.objectContaining({ env: expect.objectContaining({
+        HOOK_SESSION_ID: 'session-1', HOOK_LANE_ID: 'subagent-1', HOOK_LANE_NAME: 'selection-highlight',
+        HOOK_LANE_DESCRIPTION: 'Fix invisible selection highlight', HOOK_LANE_AGENT: 'implementer',
+        HOOK_LANE_STATUS: 'running', HOOK_LANE_ELAPSED_MS: '65000', HOOK_LANE_TOKENS: '1200',
+        HOOK_LANE_MESSAGE: 'Which colour?', HOOK_LANE_MESSAGE_DIRECTION: 'to_main',
+      }) }));
+      const written = String(vi.mocked(spawn).mock.results.at(-1)?.value?.stdin?.write.mock.calls[0]?.[0]);
+      expect(JSON.parse(written)).toMatchObject({
+        hook_event_name: 'lane-message', session_id: 'session-1', lane_id: 'subagent-1', lane_name: 'selection-highlight',
+        lane_description: 'Fix invisible selection highlight', lane_agent: 'implementer', lane_status: 'running',
+        lane_elapsed_ms: 65_000, lane_tokens: 1200, lane_message: 'Which colour?', lane_message_direction: 'to_main',
+      });
+    });
+
     it('tells tool hooks which script made a nested call, and nothing extra for a direct call', async () => {
       await manager.addHook({ event: 'pre-tool', command: 'true' });
 

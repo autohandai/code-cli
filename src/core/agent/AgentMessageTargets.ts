@@ -18,6 +18,11 @@ export interface MessageTargetHost {
   teamManager?: { getTeam(): { members: TeamMember[] } | null; sendMessageTo(to: string, from: string, content: string): void } | null;
   peerAwareness?: { getPeers(): ActiveAgentRecord[] } | null;
   peerMessaging?: { policy: { enabled: boolean } } | null;
+  /** Lanes take messages through their runtime, so the lane logs and reports them. */
+  laneRuntime?: {
+    list(): ReadonlyArray<{ id: string; name: string }>;
+    message(reference: string, message: string): Promise<{ ok: boolean; receipt: string }>;
+  } | null;
 }
 
 export interface TargetMessageDelivery {
@@ -32,6 +37,7 @@ export function listAgentMessageTargets(host: MessageTargetHost): MessageTarget[
     teammates: host.teamManager?.getTeam()?.members ?? [],
     peers: host.peerAwareness?.getPeers() ?? [],
     peerMessagingEnabled: host.peerMessaging?.policy.enabled === true,
+    lanes: host.laneRuntime?.list() ?? [],
   });
 }
 
@@ -63,6 +69,10 @@ export async function deliverAgentTargetMessage(host: MessageTargetHost, text: s
   }
   if (!message) {
     return { ok: false, target, receipt: `Add the message after :${target.alias}.` };
+  }
+  if (target.kind === 'run' && host.laneRuntime?.list().some((lane) => lane.id === target.id)) {
+    const delivery = await host.laneRuntime.message(target.id, message);
+    return { ok: delivery.ok, target, receipt: delivery.receipt };
   }
   if (target.kind === 'run') {
     const queued = await host.agentRunStore?.sendMessage(target.id, message);

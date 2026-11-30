@@ -77,6 +77,7 @@ const TOOL_CATEGORIES: Record<string, ToolCategory> = {
   list_peers: 'read',
   send_peer_message: 'write',
   peer_messages: 'read',
+  message_main: 'meta',
   coordinate_resource: 'write',
   ask_followup_question: 'meta',
   find_agent_skills: 'meta',
@@ -434,6 +435,7 @@ const RELEVANCE_CATEGORIES: Record<string, RelevanceCategory> = {
   list_peers: 'always',
   send_peer_message: 'always',
   peer_messages: 'always',
+  message_main: 'always',
   coordinate_resource: 'always',
   // Always include
   read_file: 'always',

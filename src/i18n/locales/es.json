@@ -2032,7 +2032,9 @@
     "mobile": "vincular esta sesión con la app móvil de Autohand (iOS o Android)",
     "ios": "abrir /mobile para vincular con iOS",
     "android": "abrir /mobile para vincular con Android",
-    "devices": "ver el móvil vinculado a esta sesión o desvincularlo"
+    "devices": "ver el móvil vinculado a esta sesión o desvincularlo",
+    "lanes": "listar los carriles en segundo plano (experimento cli_lanes)",
+    "lane": "ver un carril por su nombre, o `/lane main` para volver"
   },
   "traces": {
     "consent": {

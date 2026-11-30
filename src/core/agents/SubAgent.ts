@@ -36,7 +36,7 @@ import {
     type DelegatorOptions,
 } from './AgentDelegator.js';
 import type { ThreadBudget } from './SessionThreadBudget.js';
-import type { ClientContext, LLMMessage, LLMResponse, LLMUsage, LoadedConfig, PromptCacheDirective, ProviderName, ToolCallRequest } from '../../types.js';
+import type { ClientContext, LLMMessage, LLMResponse, LLMUsage, LoadedConfig, PromptCacheDirective, ProviderName, ToolActionOutcome, ToolCallRequest } from '../../types.js';
 import { isGoalFeatureEnabled } from '../../goals/feature.js';
 import { ReactionParser } from '../agent/ReactionParser.js';
 import type { PeerClient, PeerEvent } from '../../session/peers/PeerMessaging.js';
@@ -109,12 +109,22 @@ export interface SubAgentOptions {
     resolveSubagentAssignment?: SubagentAssignmentResolver;
     /** Propagate isolated provider creation through nested delegation. */
     createSubagentProvider?: SubagentProviderFactory;
+    /** Tools that exist for this run alone, such as a lane's `message_main`; not inherited by nested runs. */
+    runTools?: readonly RunScopedTool[];
+}
+
+/** A tool advertised to one run and handled by its owner instead of the shared executor. */
+export interface RunScopedTool {
+    definition: ToolDefinition;
+    handle: (args: Record<string, unknown>) => Promise<ToolActionOutcome>;
 }
 
 export interface SubAgentProgress {
-    status: 'thinking' | 'tool';
+    /** `assistant` carries what the model said; `instruction` a steering message the run just read. */
+    status: 'thinking' | 'tool' | 'assistant' | 'instruction';
     tool?: string;
     output?: string;
+    text?: string;
     usage?: LLMUsage;
 }
 
@@ -267,10 +277,19 @@ export class SubAgent {
             transport = options.authorization?.permissionManager?.filterAdvertisedTools(transport) ?? transport;
             definitions = uniqueToolDefinitions([...definitions, ...transport]);
         }
+        // Run-scoped tools are the owner's own channel (a lane's line back to main), so no scope narrows them.
+        const runTools = new Map((options.runTools ?? []).map(tool => [tool.definition.name, tool]));
+        if (runTools.size > 0) {
+            definitions = uniqueToolDefinitions([...definitions, ...[...runTools.values()].map(tool => tool.definition)]);
+        }
 
         this.toolManager = new ToolManager({
             isToolWithheld: toolName => isMemoryReadToolWithheld(toolName, options.featureConfig),
             executor: async (action, context) => {
+                const runTool = runTools.get(action.type);
+                if (runTool) {
+                    return runTool.handle(action as unknown as Record<string, unknown>);
+                }
                 if (action.type === CODE_MODE_TOOL_NAME) {
                     return runCodeModeScript(this.toolManager, {
                         script: action.script, timeoutMs: action.timeout_ms,
@@ -544,6 +563,8 @@ export class SubAgent {
             }
             await this.options.onProgress?.({ status: 'thinking', usage: this.getUsage() });
             options.signal?.throwIfAborted();
+            const said = completion.content?.trim();
+            if (said) await this.options.onProgress?.({ status: 'assistant', text: said, usage: this.getUsage() });
 
             // Prefer native tool calls if available
             const payload = this.reactionParser.parseAssistantResponse(completion);
@@ -753,7 +774,10 @@ export class SubAgent {
 
     private consumePendingInstructions(): boolean {
         const instructions = (this.options.getPendingInstructions?.() ?? []).filter(instruction => instruction.trim());
-        for (const content of instructions) this.conversation.addMessage({ role: 'user', content });
+        for (const content of instructions) {
+            this.conversation.addMessage({ role: 'user', content });
+            void Promise.resolve(this.options.onProgress?.({ status: 'instruction', text: content.trim() })).catch(() => {});
+        }
         return instructions.length > 0;
     }
 

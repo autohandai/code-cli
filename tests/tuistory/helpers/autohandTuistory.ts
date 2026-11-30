@@ -353,7 +353,11 @@ export async function createMockAutohandAINativeToolServer(): Promise<MockNative
 
 export async function createMockAutohandAINativeSequenceServer(
   turns: MockNativeAssistantTurn[],
-  options: { models?: readonly string[] } = {},
+  options: {
+    models?: readonly string[];
+    /** Picks the reply from the request itself; `undefined` falls back to the next turn in sequence. */
+    route?: (body: JsonRecord, requests: readonly JsonRecord[]) => MockNativeAssistantTurn | undefined;
+  } = {},
 ): Promise<MockNativeToolServer> {
   const requests: JsonRecord[] = [];
   const server = createServer(async (request, response) => {
@@ -375,7 +379,8 @@ export async function createMockAutohandAINativeSequenceServer(
     const body = recordOrEmpty(JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown);
     requests.push(body);
 
-    const turn = turns[Math.min(requests.length - 1, turns.length - 1)]
+    const turn = options.route?.(body, requests)
+      ?? turns[Math.min(requests.length - 1, turns.length - 1)]
       ?? { content: '' };
     const responseGate = turn.responseGate;
     if (responseGate) {

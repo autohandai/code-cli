@@ -9,7 +9,7 @@ import type { SubAgentSkillsRegistry } from './subAgentSkills.js';
 import type { RunBudgetGate } from '../agent/RunBudget.js';
 import { randomUUID } from 'node:crypto';
 import { AgentRegistry, type AgentDefinition } from './AgentRegistry.js';
-import { SubAgent, type SubAgentOptions, type SubAgentProgress } from './SubAgent.js';
+import { SubAgent, type RunScopedTool, type SubAgentOptions, type SubAgentProgress } from './SubAgent.js';
 import type { LLMProvider } from '../../providers/LLMProvider.js';
 import { ActionExecutor } from '../actionExecutor.js';
 import type { ClientContext, LLMUsage, LoadedConfig, ToolActionOutcome } from '../../types.js';
@@ -32,6 +32,8 @@ export interface DelegationExecutionOptions {
     signal?: AbortSignal;
     maxIterations?: number;
     researchOnly?: boolean;
+    /** Tools for this run only, such as a lane's `message_main`; nested runs do not inherit them. */
+    runTools?: readonly RunScopedTool[];
 }
 
 export interface ParallelDelegationTask {
@@ -281,6 +283,7 @@ export class AgentDelegator {
                         recordPeerContext: messages => peerRun!.messaging.recordContext(messages),
                     } : {}),
                     getPendingInstructions: () => pendingInstructions.splice(0),
+                    ...(options.runTools?.length ? { runTools: options.runTools } : {}),
                     ...(assignment ? { model: assignment.model } : {}),
                     onProgress: progress => this.notifyObserver(this.options.onSubagentProgress, { ...startContext, ...progress }),
                 },

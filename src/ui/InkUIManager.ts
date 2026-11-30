@@ -55,6 +55,8 @@ export interface InkUIManagerOptions {
   onEditGoalObjective?: (request: GoalEditRequest) => void | Promise<void>;
   onCancelAgentRun?: (id: string) => void | Promise<unknown>;
   onMessageAgentRun?: (id: string, text: string) => Promise<boolean>;
+  onSelectLane?: (id: string | null) => void;
+  onCancelLane?: (id: string) => void;
   tipProvider?: (accept: (tip: string) => boolean) => string | undefined;
   rendererFactory?: (options: InkRendererOptions) => InkRenderer;
 }
