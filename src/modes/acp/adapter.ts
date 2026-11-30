@@ -1254,7 +1254,7 @@ export class AutohandAcpAdapter implements Agent {
 
   // The current SDK dispatches the former session/set_model RPC through its extension hook.
   async extMethod(method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
-    if (method !== 'session/set_model') throw RequestError.methodNotFound(method);
+    if (method !== 'session/set_model') return this.laneExtMethod(method, params);
     if (typeof params?.sessionId !== 'string' || typeof params.modelId !== 'string') {
       throw RequestError.invalidParams({ message: 'Expected sessionId and modelId strings' });
     }
@@ -1515,7 +1515,7 @@ export class AutohandAcpAdapter implements Agent {
    * Autohand extension methods. Lanes have no ACP-standard equivalent, so a client
    * lists, reads, messages and cancels them here and receives `_autohand/lanes/update`.
    */
-  async extMethod(method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
+  private async laneExtMethod(method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
     const lanes = Object.values(ACP_LANE_METHODS) as string[];
     if (!lanes.includes(method)) throw RequestError.methodNotFound(method);
 
