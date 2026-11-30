@@ -44,6 +44,16 @@ export interface OpenAIImageContent {
   };
 }
 
+/** Stands in for an image that could not be sent, so the model and the user know it is missing. */
+export interface OpenAITextContent {
+  type: 'text';
+  text: string;
+}
+
+function formatByteSize(bytes: number): string {
+  return bytes >= 1024 * 1024 ? `${(bytes / (1024 * 1024)).toFixed(1)} MB` : `${Math.round(bytes / 1024)} KB`;
+}
+
 /**
  * Manages image attachments for multimodal LLM sessions.
  * Tracks images sequentially as [Image #1], [Image #2], etc.
@@ -146,35 +156,37 @@ export class ImageManager {
   /**
    * Convert all images to OpenAI vision API format.
    * Images exceeding the target size are properly compressed (not truncated).
+   * An image that fits is sent unchanged. One that has to be shrunk but cannot be (for example
+   * where sharp's native module is unavailable, as in compiled binaries) is replaced by a text
+   * note, so a single attachment never fails the whole request.
    * @param tokenLimit - Optional token budget for image compression
-   * @returns Array of OpenAI image content objects
+   * @returns Image parts, with a text note in place of any image that could not be sent
    */
-  async toOpenAIFormat(tokenLimit?: number): Promise<OpenAIImageContent[]> {
+  async toOpenAIFormat(tokenLimit?: number): Promise<Array<OpenAIImageContent | OpenAITextContent>> {
     const allImages = this.getAll();
-    const results: OpenAIImageContent[] = [];
+    const results: Array<OpenAIImageContent | OpenAITextContent> = [];
+    const budgetBytes = tokenLimit ? Math.floor(Math.floor(tokenLimit / 0.125) * 0.75) : ImageManager.MAX_IMAGE_SIZE;
 
     for (const img of allImages) {
       let base64Data: string;
 
-      // If we have a token limit, compress the image to fit
-      if (tokenLimit) {
-        const compressed = await compressImageBufferWithTargetLimit(
-          img.data,
-          tokenLimit,
-          img.mimeType,
-        );
-        base64Data = compressed.base64;
+      if (img.data.length <= budgetBytes) {
+        base64Data = img.data.toString('base64');
       } else {
-        // For images stored above the raw target size, compress them
-        if (img.data.length > ImageManager.MAX_IMAGE_SIZE) {
+        try {
           const compressed = await compressImageBufferWithTargetLimit(
             img.data,
-            Math.floor(IMAGE_TARGET_RAW_SIZE),
+            tokenLimit ?? Math.floor(IMAGE_TARGET_RAW_SIZE),
             img.mimeType,
           );
           base64Data = compressed.base64;
-        } else {
-          base64Data = img.data.toString('base64');
+        } catch {
+          const name = img.filename ? ` ${img.filename}` : '';
+          results.push({
+            type: 'text',
+            text: `[Image #${img.id}${name} (${formatByteSize(img.data.length)}) was not sent: it is larger than the model accepts and could not be reduced. Attach a smaller image.]`,
+          });
+          continue;
         }
       }
 
