@@ -35,6 +35,26 @@ import {
   buildNpxIsolatedCacheEnv,
 } from './commandNormalization.js';
 
+/** A server's state without any of its configuration beyond how it is reached. */
+export interface McpServerSummary {
+  name: string;
+  status: McpServerStatus | 'connecting';
+  toolCount: number;
+  transport: McpServerConfig['transport'] | null;
+  managedConnectorId: string | null;
+}
+
+function summarizeServer(config: McpServerConfig, status: McpServerSummary['status'], toolCount: number): McpServerSummary {
+  const managedConnectorId = (config as { managedConnectorId?: unknown }).managedConnectorId;
+  return {
+    name: config.name,
+    status,
+    toolCount,
+    transport: config.transport,
+    managedConnectorId: typeof managedConnectorId === 'string' ? managedConnectorId : null,
+  };
+}
+
 export type McpServerSettlementResult = McpServerStatus | 'missing' | 'timeout' | 'aborted';
 
 // ============================================================================
@@ -980,6 +1000,27 @@ export class McpClientManager {
   private connections = new Map<string, McpConnection>();
   private connectionAttempts = new Map<string, McpConnectAttempt>();
   private disconnectAllPromise: Promise<void> | null = null;
+  private stateListeners = new Set<() => void>();
+
+  /**
+   * Called after any server is added, removed, starts connecting or changes
+   * status. Listeners read the new state themselves; one that throws never
+   * affects a connection.
+   */
+  onStateChange(listener: () => void): () => void {
+    this.stateListeners.add(listener);
+    return () => { this.stateListeners.delete(listener); };
+  }
+
+  private notifyStateChange(): void {
+    for (const listener of [...this.stateListeners]) {
+      try {
+        listener();
+      } catch {
+        // A status observer must never break MCP connections.
+      }
+    }
+  }
 
   // ============================================================================
   // Static Helper Methods
@@ -1044,6 +1085,7 @@ export class McpClientManager {
             tools: [],
             error: error instanceof Error ? error.message : String(error),
           });
+          this.notifyStateChange();
         }
       });
 
@@ -1067,9 +1109,11 @@ export class McpClientManager {
 
     const attempt = new McpConnectAttempt((current) => this.performConnect(config, current));
     this.connectionAttempts.set(config.name, attempt);
+    this.notifyStateChange();
     return attempt.settled.finally(() => {
       if (this.connectionAttempts.get(config.name) === attempt) {
         this.connectionAttempts.delete(config.name);
+        this.notifyStateChange();
       }
     });
   }
@@ -1184,7 +1228,7 @@ export class McpClientManager {
       this.connections.delete(serverName);
     }
 
-    this.servers.delete(serverName);
+    if (this.servers.delete(serverName)) this.notifyStateChange();
   }
 
   /**
@@ -1197,6 +1241,7 @@ export class McpClientManager {
     const attempts = [...this.connectionAttempts.values()];
     this.connections.clear();
     this.servers.clear();
+    this.notifyStateChange();
     const closing = Promise.all([
       ...connections.map((connection) => connection.stop().catch(() => {})),
       ...attempts.map((attempt) => attempt.cancel()),
@@ -1381,6 +1426,26 @@ export class McpClientManager {
    * Lists all known servers with their connection status and tool count.
    * @returns Array of server status objects
    */
+  /**
+   * Every server this manager knows, as the phone may see it: name, state,
+   * tool count, transport and managed connector id. Nothing else of the
+   * configuration (command, arguments, URL, headers, environment) or of an
+   * error is included. A server whose first connection is still under way
+   * is `connecting`.
+   */
+  listServerSummaries(): McpServerSummary[] {
+    const summaries = new Map<string, McpServerSummary>();
+    for (const state of this.servers.values()) {
+      summaries.set(state.config.name, summarizeServer(state.config, state.status, state.tools.length));
+    }
+    for (const name of this.connectionAttempts.keys()) {
+      if (!summaries.has(name)) {
+        summaries.set(name, { name, status: 'connecting', toolCount: 0, transport: null, managedConnectorId: null });
+      }
+    }
+    return [...summaries.values()];
+  }
+
   listServers(): Array<{ name: string; status: McpServerStatus; toolCount: number; error?: string }> {
     return Array.from(this.servers.values()).map((state) => ({
       name: state.config.name,
@@ -1508,6 +1573,7 @@ export class McpClientManager {
       if (state) {
         state.status = 'error';
         state.error = err.message;
+        this.notifyStateChange();
       }
     });
 
@@ -1610,6 +1676,7 @@ export class McpClientManager {
         state.error = typeof code === 'number'
           ? `MCP server process exited with code ${code}`
           : 'MCP server disconnected unexpectedly';
+        this.notifyStateChange();
       }
     });
 
