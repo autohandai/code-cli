@@ -82,6 +82,7 @@ import { CommunitySkillsCache } from '../../skills/CommunitySkillsCache.js';
 import { GitHubRegistryFetcher } from '../../skills/GitHubRegistryFetcher.js';
 import { fetchRegistryWithFallback, installSkillWithSecurity } from '../../skills/communityInstaller.js';
 import { McpClientManager } from '../../mcp/McpClientManager.js';
+import { mobileMcpServersSource } from '../../mobile/MobileMcpServers.js';
 import { compactComputerUseResult, COMPUTER_USE_TOOL_PREFIX } from '../../computer/computerUseOutput.js';
 import { ComputerUseLifecycle } from '../../computer/ComputerUseLifecycle.js';
 import { isComputerUseMcpServer, resolveRuntimeMcpServers } from '../../computer/cuaDriver.js';
@@ -2510,6 +2511,13 @@ export function initializeAgentDependencies(
       ) => {
         enqueueClaimedMobileInstructionWithImages(host, instruction, images, mobileTurn);
       },
+      mobileMcpServers: mobileMcpServersSource({
+        manager: {
+          listServerSummaries: () => host.mcpManager?.listServerSummaries?.() ?? [],
+          onStateChange: (listener: () => void) => host.mcpManager?.onStateChange?.(listener) ?? (() => {}),
+        },
+        configured: () => host.runtimeMcpServers,
+      }),
       onMobileRelayReady: (relay: MobileRelayController) => {
         mobileRelayController = relay;
         configureMobileRelayController(host, relay);
