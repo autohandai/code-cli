@@ -1062,6 +1062,31 @@ describe('InstructionRunner command mode UI', () => {
     expect(host.stopUI).toHaveBeenCalledWith(true);
   });
 
+  it('ends a session retry that stops on a loop guard without a failure report (#771)', async () => {
+    const host = createHost();
+    host.runtime = { ...host.runtime, options: {}, isCommandMode: false };
+    const outage = new Error('Service temporarily unavailable');
+    const guard = new Error('Tool-free recovery limit exceeded');
+    guard.name = 'LoopAbortedError';
+    host.isRetryableSessionError = vi.fn((error: Error) => error === outage);
+    host.runReactLoop = vi.fn()
+      .mockRejectedValueOnce(outage)
+      .mockRejectedValueOnce(guard);
+
+    await expect(new InstructionRunner(host).run('finish the task')).resolves.toBe(false);
+
+    expect(host.runReactLoop).toHaveBeenCalledTimes(2);
+    expect(host.submitSessionFailureBugReport).not.toHaveBeenCalledWith(guard, expect.anything(), expect.anything(), expect.objectContaining({ autoReport: true }));
+    expect(host.emitOutput).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'error' }));
+    expect(host.stopUI).not.toHaveBeenCalledWith(true, 'Session failed');
+    expect(host.scheduleTurnMemoryReflection).toHaveBeenCalledWith({
+      status: 'failed',
+      category: 'loop-guard',
+      reason: 'Tool-free recovery limit exceeded',
+    });
+    expect(host.sessionRetryCount).toBe(0);
+  });
+
   it('marks a deep research turn incomplete when the report contract is unmet', async () => {
     const workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'autohand-instruction-deep-research-'));
     try {

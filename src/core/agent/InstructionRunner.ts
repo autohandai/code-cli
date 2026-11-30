@@ -775,10 +775,13 @@ export class InstructionRunner {
       // Loop guard aborts are handled gracefully inside runReactLoop
       // (fallback message already emitted to the user). Skip retries and
       // error UI so we don't double-print failure messages.
-      if (error instanceof Error && error.name === 'LoopAbortedError') {
-        recordReflectionFailure('loop-guard', error.message);
+      const endOnLoopGuard = (abort: Error): void => {
+        recordReflectionFailure('loop-guard', abort.message);
         host.stopUI(true);
         host.clearActivityForCompletedTurn?.();
+      };
+      if (error instanceof Error && error.name === 'LoopAbortedError') {
+        endOnLoopGuard(error);
         // Fall through to finally with success = false
       } else {
         // Session failure retry logic
@@ -849,6 +852,15 @@ export class InstructionRunner {
           } catch (retryError) {
             err = retryError instanceof Error ? retryError : new Error(String(retryError));
           }
+        }
+
+        // A retry that ends on a loop guard has already told the user why it stopped;
+        // it is a deliberate stop, not a session failure to report or re-announce.
+        if (err.name === 'LoopAbortedError') {
+          host.sessionRetryCount = 0;
+          endOnLoopGuard(err);
+          success = await finalizeResearchForTurn(success);
+          return success;
         }
 
         // Reset retry counter on non-retryable errors or max retries exceeded
