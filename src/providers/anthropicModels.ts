@@ -14,8 +14,8 @@
 
 import type { ReasoningEffort } from "../types.js";
 
-/** Effort levels Anthropic accepts, superset of Autohand's `ReasoningEffort`. */
-export type AnthropicEffort = Exclude<ReasoningEffort, "none">;
+/** Effort levels supported by the direct Anthropic integration. */
+export type AnthropicEffort = Exclude<ReasoningEffort, "none" | "max">;
 
 /**
  * Collapse vendor prefixes, Vertex `@version` suffixes, and dotted minor
@@ -70,7 +70,7 @@ export function resolveAnthropicEffort(
   modelKey: string,
   reasoningEffort: ReasoningEffort | undefined,
 ): AnthropicEffort | undefined {
-  if (!reasoningEffort || reasoningEffort === "none") {
+  if (!reasoningEffort || reasoningEffort === "none" || reasoningEffort === "max") {
     return undefined;
   }
   if (EFFORT_WITH_XHIGH.test(modelKey)) {

@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { REASONING_EFFORTS } from '../../types.js';
 import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
@@ -40,7 +41,7 @@ export const BUILTIN_AGENT_NAMES = [
 ] as const;
 
 // Schema for Agent Configuration
-export const AGENT_REASONING_LEVELS = ['none', 'low', 'medium', 'high', 'xhigh'] as const;
+export const AGENT_REASONING_LEVELS = REASONING_EFFORTS;
 
 export const AgentConfigSchema = z.object({
     description: z.string(),

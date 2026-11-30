@@ -2,7 +2,8 @@ import { executeWorkflowGoal, withWorkflowGoalConfig } from './workflowGoal.js';
 import { parseWorkflowExecution } from './workflowExecution.js';
 import { parseWorkflowSkillHooks } from './workflowHooks.js';
 import { isPeerCommunicationAvailable } from '../../session/peers/PeerSettings.js';
-import { getAutohandAIAvailableModelOptions } from "../../providers/AutohandAIProvider.js";
+import { getAutohandAIModel, resolveModelEffort } from "../../providers/modelCatalog.js";
+import { getAutohandAIAvailableModelOptions, usesAutohandAICloud } from "../../providers/AutohandAIProvider.js";
 /**
  * ACP Adapter
  * Core adapter implementing the ACP Agent interface in-process.
@@ -76,6 +77,7 @@ import {
   type AcpCommand,
   type AcpSessionState,
   buildConfigOptions,
+  buildReasoningOption,
   parseAvailableModels,
   resolveDefaultMode,
   resolveDefaultModel,
@@ -113,7 +115,7 @@ interface LegacySetSessionModelRequest {
   modelId: string;
 }
 
-type LegacySetSessionModelResponse = Record<string, never>;
+type LegacySetSessionModelResponse = { configOptions?: SessionConfigOption[] };
 type ResponseWithLegacyModels<T> = T & { models: LegacySessionModelState };
 
 const AUTOHAND_ACP_AUTH_METHODS: NonNullable<InitializeResponse['authMethods']> = [
@@ -375,11 +377,16 @@ export class AutohandAcpAdapter implements Agent {
   }
 
   private updateModelConfigOption(sessionId: string, modelId: string): void {
-    const option = this.sessions
-      .get(sessionId)
-      ?.configOptions.find((entry) => entry.id === 'model');
-    if (option?.type === 'select') {
-      option.currentValue = modelId;
+    const entry = this.sessions.get(sessionId);
+    if (!entry) return;
+    const options = entry.configOptions;
+    const option = options.find(option => option.id === 'model');
+    if (option?.type === 'select') option.currentValue = modelId;
+    if (usesAutohandAICloud(entry.config, entry.config.provider)) {
+      const reasoning = buildReasoningOption(getAutohandAIModel(modelId), entry.config.autohandai?.reasoningEffort);
+      const index = options.findIndex(option => option.id === 'reasoning_effort');
+      if (index >= 0) options.splice(index, 1);
+      if (reasoning) options.splice(1, 0, reasoning);
     }
   }
 
@@ -411,8 +418,8 @@ export class AutohandAcpAdapter implements Agent {
     }
 
     session.modelId = modelId;
-    this.updateModelConfigOption(sessionId, modelId);
     agent.applyAcpModel(modelId);
+    this.updateModelConfigOption(sessionId, modelId);
     process.stderr.write(`[ACP] Session ${sessionId} model set to: ${modelId}\n`);
   }
 
@@ -505,6 +512,12 @@ export class AutohandAcpAdapter implements Agent {
     const modeId = resolveDefaultMode(config);
     const modelId = resolveDefaultModel(config);
 
+    // The session reports this model as current, so clients will not select it again.
+    if (config.provider === 'autohandai' && config.autohandai?.plan === 'local') config.autohandai.model = modelId;
+    if (!existingSessionId && config.autohandai && usesAutohandAICloud(config, config.provider)) {
+      config.autohandai.reasoningEffort = resolveModelEffort(getAutohandAIModel(modelId), config.autohandai.reasoningEffort);
+    }
+
     const runtime: AgentRuntime = {
       config,
       workspaceRoot,
@@ -557,7 +570,7 @@ export class AutohandAcpAdapter implements Agent {
     const entry: AcpSessionEntry = {
       state,
       agent,
-      config,
+      get config() { return runtime.config; },
       permissionBridge: permBridge,
       configOptions: [],
       lifecycle: new AcpSessionLifecycle(state.abortController),
@@ -753,8 +766,8 @@ export class AutohandAcpAdapter implements Agent {
 
       if (loadedSession.metadata.model) {
         state.modelId = loadedSession.metadata.model;
-        this.updateModelConfigOption(sessionId, state.modelId);
         agent.applyAcpModel(state.modelId);
+        this.updateModelConfigOption(sessionId, state.modelId);
       }
 
       return { config, state, messages };
@@ -1223,11 +1236,22 @@ export class AutohandAcpAdapter implements Agent {
   // ACP Agent Interface: unstable_setSessionModel
   // ==========================================================================
 
+  // The current SDK dispatches the former session/set_model RPC through its extension hook.
+  async extMethod(method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    if (method !== 'session/set_model') throw RequestError.methodNotFound(method);
+    if (typeof params?.sessionId !== 'string' || typeof params.modelId !== 'string') {
+      throw RequestError.invalidParams({ message: 'Expected sessionId and modelId strings' });
+    }
+    return this.unstable_setSessionModel({ sessionId: params.sessionId, modelId: params.modelId });
+  }
+
   async unstable_setSessionModel(
     params: LegacySetSessionModelRequest,
   ): Promise<LegacySetSessionModelResponse> {
     await this.applySessionModel(params.sessionId, params.modelId);
-    return {};
+    const entry = this.sessions.get(params.sessionId);
+    return entry && usesAutohandAICloud(entry.config, entry.config.provider)
+      ? { configOptions: this.cloneConfigOptions(entry.configOptions) } : {};
   }
 
   async setSessionConfigOption(
@@ -1256,7 +1280,7 @@ export class AutohandAcpAdapter implements Agent {
         }
       }
     }
-    if (typeof params.value === 'string' && !validValues.includes(params.value)) {
+    if ((typeof params.value === 'string' || params.configId === 'reasoning_effort') && !validValues.includes(String(params.value))) {
       throw RequestError.invalidParams({
         message: `Invalid value "${params.value}" for config option "${params.configId}"`,
       });

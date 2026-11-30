@@ -22,7 +22,7 @@ export interface LLMProviderCapabilities {
  * Base interface for all LLM providers
  */
 export interface LLMProvider {
-    setReasoningEffort?(effort: ReasoningEffort): void;
+    setReasoningEffort?(effort: ReasoningEffort | undefined): void;
     /**
      * Get the provider name
      */

@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { REASONING_EFFORTS } from "../types.js";
 import { createHash, randomUUID } from "node:crypto";
 import { access, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
@@ -106,6 +107,15 @@ function validateCost(value: unknown): boolean {
     && isFiniteNonNegative(value.cacheWrite);
 }
 
+function validateReasoningMetadata(model: Record<string, unknown>): boolean {
+  const isEffort = (value: unknown) => REASONING_EFFORTS.some(effort => effort === value);
+  const { reasoningEffort, reasoningEfforts } = model;
+  return (reasoningEffort === undefined || isEffort(reasoningEffort))
+    && (reasoningEfforts === undefined || (Array.isArray(reasoningEfforts)
+      && reasoningEfforts.every(isEffort)
+      && (reasoningEffort === undefined || reasoningEfforts.includes(reasoningEffort))));
+}
+
 function validateModel(providerId: string, modelId: string, value: unknown): boolean {
   return isRecord(value)
     && value.id === modelId
@@ -117,6 +127,7 @@ function validateModel(providerId: string, modelId: string, value: unknown): boo
     && typeof value.baseUrl === "string"
     && value.baseUrl.trim().length > 0
     && typeof value.reasoning === "boolean"
+    && (providerId !== "autohandai" || validateReasoningMetadata(value))
     && Array.isArray(value.input)
     && value.input.length > 0
     && value.input.every((input) => input === "text" || input === "image")

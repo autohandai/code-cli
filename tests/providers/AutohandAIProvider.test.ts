@@ -82,8 +82,27 @@ describe("AutohandAIProvider", () => {
     provider.setReasoningEffort("xhigh");
     await provider.complete({messages:[{role:"user",content:"Test"}]});
     const body=JSON.parse(String(fetchMock.mock.calls[0]?.[1].body));
+    expect(body.reasoning_effort).toBe("xhigh");
     expect(body.extra_body.chat_template_kwargs.reasoning_effort).toBe("xhigh");
     expect(settings.reasoningEffort).toBe("high");
+  });
+
+  it.each([
+    ["gpt-6-sol", undefined, "low"], ["gpt-6-sol", "xhigh", "xhigh"],
+    ["fantail", "low", undefined], ["gpt-6-sol", "max", undefined],
+    ["deepseek-v4-flash", "none", "none"], ["muse-wonder-1.0", "max", "max"],
+    ["moa", "low", undefined],
+  ] as const)("validates effort for request model %s and override %s", async (model, reasoningEffort, expected) => {
+    const fetchMock = vi.fn().mockResolvedValue(Response.json({
+      choices: [{ message: { content: "Done" }, finish_reason: "stop" }],
+    }));
+    globalThis.fetch = fetchMock;
+    const provider = new AutohandAIProvider({ plan: "cloud", model: "auto", apiKey: "test", reasoningEffort: "low" });
+    await provider.complete({ model, reasoningEffort, messages: [{ role: "user", content: "Test" }],
+      chatTemplateKwargs: { enable_thinking: true, reasoning_effort: "medium" } });
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(body.reasoning_effort).toBe(expected);
+    expect(body.extra_body.chat_template_kwargs).toEqual({ enable_thinking: true });
   });
 
   it("does not offer paid models when discovery fails or the account has no allowed models", async () => {

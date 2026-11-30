@@ -9,7 +9,7 @@ async function waitForScreen(session: Session, expected: string): Promise<void> 
   await session.text({ timeout: 20_000, waitFor: text => text.includes(expected) });
 }
 
-export async function selectMaximumMoaReasoning(session: Session): Promise<string> {
+export async function selectReasoningEffort(session: Session, shortcut: string): Promise<string> {
   await waitForScreen(session, '❯');
   await session.type('/model');
   await waitForScreen(session, '/model');
@@ -18,8 +18,8 @@ export async function selectMaximumMoaReasoning(session: Session): Promise<strin
   await session.press('1');
   await waitForScreen(session, 'Select a model');
   await session.press('enter');
-  await waitForScreen(session, 'Choose Moa thinking effort');
-  await session.press('3');
+  await waitForScreen(session, 'Select reasoning effort level');
+  await session.type(shortcut);
   await waitForScreen(session, 'Autohand AI settings updated successfully!');
   await waitForScreen(session, '❯');
   return session.readAll();

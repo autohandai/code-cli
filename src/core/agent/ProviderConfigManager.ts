@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { promptAutohandAIReasoningEffort } from "../../ui/autohandAIReasoningPicker.js";
 import chalk from "chalk";
 import { t } from "../../i18n/index.js";
 import {
@@ -53,6 +54,9 @@ import { saveConfig, getProviderConfig } from "../../config.js";
 import { getContextWindow } from "../context/tokenizer.js";
 import {
   getProviderDefaultModel,
+  getAutohandAIModel,
+  validModelEffort,
+  resolveModelEffort,
   getProviderModelIds,
   getProviderModelOptions,
   getProviderRuntimeDefaultModel,
@@ -783,7 +787,7 @@ export class ProviderConfigManager {
       console.log(chalk.yellow("\n" + unsupportedReason));
       return;
     }
-    const reasoningEffort = model === "moa" ? await this.promptAutohandAIMoaReasoningEffort() : undefined;
+    const reasoningEffort = await this.promptAutohandAIReasoningEffort(model);
     const contextWindow = getAutohandAICloudModelContextWindow(model);
     if (accountToken) {
       this.runtime.config.autohandai = {
@@ -3596,8 +3600,8 @@ export class ProviderConfigManager {
           ? this.runtime.config.openai?.reasoningEffort
           : customSettings?.reasoningEffort,
       );
-    } else if (provider === "autohandai" && newModel === "moa" && (action === "model" || action === "both")) {
-      reasoningEffort = await this.promptAutohandAIMoaReasoningEffort();
+    } else if (provider === "autohandai" && (action === "model" || action === "both")) {
+      reasoningEffort = await this.promptAutohandAIReasoningEffort(newModel);
     }
 
     const contextWindow = provider === "autohandai"
@@ -3841,43 +3845,16 @@ export class ProviderConfigManager {
     return result.value as ReasoningEffort;
   }
 
-  /**
-   * Prompt user to select Moa thinking effort level.
-   */
-  private async promptAutohandAIMoaReasoningEffort(): Promise<ReasoningEffort | undefined> {
-    const options: ModalOption[] = [
-      {
-        label: "medium",
-        value: "medium",
-        description: "Balanced thinking for everyday coding",
-      },
-      {
-        label: "high",
-        value: "high",
-        description: "Deeper reasoning for complex changes",
-      },
-      {
-        label: "xhigh",
-        value: "xhigh",
-        description: "Maximum thinking depth for difficult work",
-      },
-    ];
-
-    const result = await showModal({
-      title: t("providers.autohandaiPlan.selectMoaEffort"),
-      options,
-      initialIndex: 1,
-    });
-
-    if (!result) return undefined;
-    this.warnAboutMaxReasoningConcurrency(result.value);
-    return result.value as ReasoningEffort;
+  private async promptAutohandAIReasoningEffort(model: string): Promise<ReasoningEffort | undefined> {
+    const effort = await promptAutohandAIReasoningEffort(model, this.runtime.config.autohandai?.reasoningEffort);
+    if (effort) this.warnAboutMaxReasoningConcurrency(effort);
+    return effort;
   }
 
   private warnAboutMaxReasoningConcurrency(effort: string): void {
     const maxThreads = this.runtime.config.features?.multi_agent_v2?.max_concurrent_threads_per_session
       ?? DEFAULT_MAX_CONCURRENT_THREADS_PER_SESSION;
-    if (effort !== 'xhigh' || maxThreads < 8) return;
+    if ((effort !== 'xhigh' && effort !== 'max') || maxThreads < 8) return;
     console.log(chalk.yellow(
       `This session is configured for ${maxThreads} concurrent threads with up to ${maxThreads - 1} subagents, which can increase usage quickly. `
       + 'Consider setting features.multi_agent_v2.max_concurrent_threads_per_session below 8. Use /settings max_agents 4 to change this limit.',
@@ -4031,8 +4008,7 @@ export class ProviderConfigManager {
     }
     try {
       const currentModel = this.runtime.options.model ?? "";
-      await this.applyModelChange(provider, sanitized, currentModel);
-      if (provider === "autohandai") await this.applyAutohandAIReasoningEffortRemote(sanitized, options.reasoningEffort);
+      await this.applyModelChange(provider, sanitized, currentModel, options.reasoningEffort);
       return { provider, model: this.runtime.options.model ?? sanitized, status: "applied" };
     } catch (error) {
       return {
@@ -4045,42 +4021,27 @@ export class ProviderConfigManager {
   }
 
   /**
-   * The phone's effort for an Autohand AI model (Moa: medium, high, xhigh), applied the way the
-   * interactive picker stores it. A model without effort levels drops any stored effort; an effort
-   * the model does not offer is ignored. Effort-only changes apply even when the model is unchanged.
-   */
-  private async applyAutohandAIReasoningEffortRemote(model: string, effort: string | undefined): Promise<void> {
-    const settings = this.runtime.config.autohandai;
-    if (!settings) return;
-    const levels = getProviderModelOptions("autohandai").find((entry) => entry.id === model)?.reasoningEfforts ?? [];
-    const next = effort && (levels as readonly string[]).includes(effort) ? (effort as ReasoningEffort) : undefined;
-    if (!levels.length) {
-      if (settings.reasoningEffort === undefined) return;
-      delete settings.reasoningEffort;
-    } else if (!next || next === settings.reasoningEffort) {
-      return;
-    } else {
-      settings.reasoningEffort = next;
-    }
-    await saveConfig(this.runtime.config);
-    this.resetLlmClient("autohandai", model);
-  }
-
-  /**
    * Apply a model change and update all relevant state
    */
   private async applyModelChange(
     provider: ProviderName,
     newModel: string,
     currentModel: string,
+    requestedEffort?: string,
   ): Promise<void> {
     // Strip bracketed paste markers and control characters that can leak from terminal input
     newModel = sanitizeModelId(newModel);
 
-    if (
-      !newModel ||
-      (newModel === currentModel && provider === this.getActiveProvider())
-    ) {
+    const settings = this.runtime.config.autohandai;
+    const cloud = provider === "autohandai" && settings?.plan !== "local";
+    const model = cloud ? getAutohandAIModel(newModel) : undefined;
+    const effort = validModelEffort(model, requestedEffort) ?? resolveModelEffort(model, settings?.reasoningEffort);
+    if (!newModel || (newModel === currentModel && provider === this.getActiveProvider())) {
+      if (newModel && cloud && settings && effort !== settings.reasoningEffort) {
+        settings.reasoningEffort = effort;
+        await saveConfig(this.runtime.config);
+        this.resetLlmClient(provider, newModel);
+      }
       if (!this.runtime.isRpcMode) console.log(chalk.gray(t("providers.config.modelUnchanged")));
       return;
     }
@@ -4090,6 +4051,7 @@ export class ProviderConfigManager {
     this.runtime.config.provider = provider;
     this.runtime.options.model = newModel;
     this.setProviderModel(provider, newModel, contextWindow);
+    if (cloud && this.runtime.config.autohandai) this.runtime.config.autohandai.reasoningEffort = effort;
     this.resetLlmClient(provider, newModel);
     await saveConfig(this.runtime.config);
     this.updateContextWindow(contextWindow);

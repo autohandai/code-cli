@@ -545,17 +545,55 @@ describe("resolveDefaultModel()", () => {
 });
 
 describe("Autohand ACP reasoning effort", () => {
-  it("advertises the Moa effort ladder on cloud sessions with the configured default", () => {
+  it.each([
+    ["gpt-6-sol", "low", ["low", "medium", "high", "xhigh"]],
+    ["gemini-4-argon", "high", ["low", "medium", "high"]],
+    ["deepseek-v4-flash", "low", ["none", "low", "high", "max"]],
+  ] as const)("advertises the ladder and effective effort for %s", (model, currentValue, ladder) => {
     const options = buildConfigOptions(makeConfig({
-      provider:"autohandai",autohandai:{plan:"cloud",model:"fantail",reasoningEffort:"xhigh"},
+      provider: "autohandai", features: { autohand_inference: true },
+      autohandai: { plan: "cloud", model, reasoningEffort: model === "gemini-4-argon" ? "xhigh" : "low" },
     }));
-    expect(options.find(option=>option.id==="reasoning_effort")).toMatchObject({
-      type:"select",currentValue:"xhigh",
-      options:[{value:"medium",name:"Medium"},{value:"high",name:"High"},{value:"xhigh",name:"Extra high"}],
+    expect(options.find(option => option.id === "reasoning_effort")).toMatchObject({
+      name: "Reasoning Effort", category: "reasoning", currentValue,
+      options: ladder.map(value => ({ value })),
     });
+    expect(options.find(option => option.id === "model")).toMatchObject({
+      options: expect.arrayContaining([
+        { value: "gpt-6-sol", name: "GPT-6 Sol", _meta: { autohand: {
+          displayName: "GPT-6 Sol", contextWindow: 1050000, defaultReasoningEffort: "high",
+          reasoningEfforts: ["low", "medium", "high", "xhigh"],
+        } } },
+        expect.objectContaining({ value: "fantail", _meta: { autohand: {
+          reasoningEfforts: [], displayName: "Fantail", contextWindow: 262144,
+        } } }),
+      ]),
+    });
+  });
+  it("omits effort for Fantail even with a stored effort", () => {
+    expect(buildConfigOptions(makeConfig({ provider: "autohandai", features: { autohand_inference: true },
+      autohandai: { plan: "cloud", model: "fantail", reasoningEffort: "xhigh" },
+    })).find(option => option.id === "reasoning_effort")).toBeUndefined();
   });
   it("does not advertise cloud effort on local or other-provider sessions", () => {
     expect(buildConfigOptions(makeConfig()).some(option=>option.id==="reasoning_effort")).toBe(false);
     expect(buildConfigOptions(makeConfig({provider:"autohandai",autohandai:{plan:"local",model:"local"}})).some(option=>option.id==="reasoning_effort")).toBe(false);
+  });
+});
+
+describe("on-device Autohand AI", () => {
+  const local = (model: string) =>
+    makeConfig({ provider: "autohandai", autohandai: { plan: "local", model } });
+
+  it("lists MLX models and never hosted ones", () => {
+    const models = parseAvailableModels(local("fantail"));
+    expect(models.length).toBeGreaterThan(0);
+    expect(models.every((model) => model.startsWith("mlx-community/"))).toBe(true);
+    expect(resolveDefaultModel(local("fantail"))).toBe(models[0]);
+  });
+
+  it("keeps a configured local model first", () => {
+    expect(parseAvailableModels(local("mlx-community/mine"))[0]).toBe("mlx-community/mine");
+    expect(resolveDefaultModel(local("mlx-community/mine"))).toBe("mlx-community/mine");
   });
 });

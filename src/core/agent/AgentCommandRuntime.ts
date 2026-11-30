@@ -3,6 +3,7 @@
  * Copyright 2025 Autohand AI LLC
  * SPDX-License-Identifier: Apache-2.0
  */
+import { getAutohandAIModel, getProviderDefaultModel, validModelEffort, resolveModelEffort } from '../../providers/modelCatalog.js';
 import chalk from 'chalk';
 import fs from 'fs-extra';
 import path from 'node:path';
@@ -182,6 +183,12 @@ export function applyAgentAcpModel(host: AgentCommandRuntimeHost, modelId: strin
     host.runtime.options.model = modelId;
 
     const provider = host.activeProvider ?? host.runtime.config.provider ?? 'openrouter';
+    const config = host.runtime.config;
+    if (provider === 'autohandai' && config.autohandai?.plan !== 'local') {
+      const reasoningEffort = resolveModelEffort(getAutohandAIModel(modelId), config.autohandai?.reasoningEffort);
+      host.runtime.config = { ...config, autohandai: { ...config.autohandai, model: modelId, reasoningEffort } };
+      host.llm.setReasoningEffort?.(reasoningEffort);
+    }
     const providerConfig = host.runtime.config[provider] as { model?: string; contextWindow?: number } | undefined;
     if (providerConfig) {
       providerConfig.model = modelId;
@@ -201,14 +208,15 @@ export function applyAgentAcpModel(host: AgentCommandRuntimeHost, modelId: strin
 export function applyAgentAcpConfigOption(host: AgentCommandRuntimeHost, configId: string, value: string): void {
     if (configId === 'reasoning_effort') {
       const config = host.runtime.config;
-      if ((value === 'medium' || value === 'high' || value === 'xhigh')
-        && (host.activeProvider ?? config.provider) === 'autohandai'
-        && config.autohandai?.plan !== 'local') {
+      if ((host.activeProvider ?? config.provider) === 'autohandai' && config.autohandai?.plan !== 'local') {
+        const model = host.runtime.options?.model ?? config.autohandai?.model ?? getProviderDefaultModel('autohandai');
+        const effort = validModelEffort(getAutohandAIModel(model), value);
+        if (!effort) return;
         host.runtime.config = {
           ...config,
-          autohandai: { ...config.autohandai, reasoningEffort: value },
+          autohandai: { ...config.autohandai, reasoningEffort: effort },
         };
-        host.llm.setReasoningEffort?.(value);
+        host.llm.setReasoningEffort?.(effort);
       }
       return;
     }

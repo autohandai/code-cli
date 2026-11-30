@@ -2149,6 +2149,30 @@ describe("AutohandAcpAdapter", () => {
   // -------------------------------------------------------------------------
 
   describe("unstable_setSessionConfigOption()", () => {
+    it("replaces the reasoning control on standard and legacy model changes", async () => {
+      config.provider = "autohandai";
+      config.features = { autohand_inference: true };
+      config.autohandai = { plan: "cloud", apiKey: "test", model: "moa", reasoningEffort: "xhigh" };
+      vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({
+        data: ["moa", "gemini-4-argon", "fantail", "deepseek-v4-flash"].map(id => ({ id })),
+      }));
+      await adapter.initialize(makeInitRequest());
+      const { sessionId } = await adapter.newSession(makeNewSessionRequest());
+      const change = (configId: string, value: string) => adapter.setSessionConfigOption({ sessionId, configId, value });
+      await change("auto_commit", "on");
+      const gemini = await change("model", "gemini-4-argon");
+      expect(gemini.configOptions.find(o => o.id === "reasoning_effort")).toMatchObject({
+        currentValue: "high", options: [{ value: "low" }, { value: "medium" }, { value: "high" }],
+      });
+      expect(gemini.configOptions.find(o => o.id === "auto_commit")?.currentValue).toBe("on");
+      const fantail = await adapter.extMethod("session/set_model", { sessionId, modelId: "fantail" });
+      expect(fantail.configOptions).toEqual(expect.not.arrayContaining([expect.objectContaining({ id: "reasoning_effort" })]));
+      const deepseek = await change("model", "deepseek-v4-flash");
+      expect(deepseek.configOptions.find(o => o.id === "reasoning_effort")?.currentValue).toBe("high");
+      await change("reasoning_effort", "max");
+      await expect(change("reasoning_effort", "medium")).rejects.toThrow();
+    });
+
     it("applies model changes through the standard ACP model config option", async () => {
       await adapter.initialize(makeInitRequest());
       const session = await adapter.newSession(makeNewSessionRequest());

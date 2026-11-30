@@ -7,6 +7,7 @@ import { checkRunToolScopeByName, resolveRunToolScope } from '../permissions/run
 import chalk from 'chalk';
 import { areProviderBackgroundCallsEnabled } from './agent/AutohandOrchestration.js';
 import { selectCodeModeTools } from './agent/CodeModeRunner.js';
+import { getAutohandAIModel, resolveModelEffort } from '../providers/modelCatalog.js';
 import { usesAutohandAICloud } from '../providers/AutohandAIProvider.js';
 import type { RunBudget } from './agent/RunBudget.js';
 import { SteeringQueue } from './agent/SteeringQueue.js';
@@ -1832,7 +1833,7 @@ export class AutohandAgent {
     if (!model) return;
     const resolvedModel = resolveAutohandAIModelForTier({ provider: this.activeProvider, plan: settings?.plan, model, tier });
     if (resolvedModel === model) return;
-    if (settings) delete settings.reasoningEffort;
+    if (settings) settings.reasoningEffort = resolveModelEffort(getAutohandAIModel(resolvedModel), settings.reasoningEffort);
     await this.providerConfigManager.applyModelChangeRemote('autohandai', resolvedModel);
   }
 

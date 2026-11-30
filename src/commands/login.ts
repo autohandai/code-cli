@@ -15,6 +15,7 @@ import { AUTH_CONFIG } from '../constants.js';
 import type { LoadedConfig } from '../types.js';
 import { createSyncService, DEFAULT_SYNC_CONFIG, isMemorySyncPath } from '../sync/index.js';
 import type { SyncFileEntry } from '../sync/index.js';
+import { getAutohandAIModel, resolveModelEffort } from '../providers/modelCatalog.js';
 import { isAutohandInferenceEnabled } from '../featureFlags.js';
 import { formatPlan, planSummaryFromEntitlement } from '../billing/planSummary.js';
 import {
@@ -56,7 +57,7 @@ function applyAutohandAIProviderDefaults(config: LoadedConfig, accountToken: str
       accountToken,
       baseUrl: AUTOHAND_AI_DEFAULT_BASE_URL,
       model,
-      ...(model === 'moa' ? { reasoningEffort: 'high' as const } : {}),
+      reasoningEffort: resolveModelEffort(getAutohandAIModel(model)),
       contextWindow: getAutohandAICloudModelContextWindow(model),
     },
   };

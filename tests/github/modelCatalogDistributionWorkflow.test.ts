@@ -67,6 +67,10 @@ describe("model catalog distribution automation", () => {
         "qwen3.8-max": expect.objectContaining({ provider: "autohandai", contextWindow: 262_144, maxTokens: 16_000 }),
         "gemini-4-argon": expect.objectContaining({ provider: "autohandai", contextWindow: 1_048_576, maxTokens: 16_000 }),
       });
+      expect(catalog.autohandai["deepseek-v4-flash"]).toMatchObject({
+        reasoningEfforts: ["none", "low", "high", "max"], reasoningEffort: "high",
+      });
+      expect(catalog.autohandai.fantail.reasoningEfforts).toBeUndefined();
       expect(catalog.autohandai).not.toHaveProperty("weka");
       expect(catalog.anthropic["claude-sonnet-5"]).toEqual(expect.objectContaining({
         api: "anthropic-messages",

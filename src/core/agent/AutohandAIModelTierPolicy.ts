@@ -3,6 +3,7 @@
  * Copyright 2026 Autohand AI LLC
  * SPDX-License-Identifier: Apache-2.0
  */
+import { getAutohandAIModel, resolveModelEffort } from '../../providers/modelCatalog.js';
 import type { LoadedConfig } from '../../types.js';
 import {
   getAutohandAICloudModelContextWindow,
@@ -111,10 +112,8 @@ export function applyAutohandAIModelTierPolicy(
     model: resolved,
     contextWindow: getAutohandAICloudModelContextWindow(resolved),
   };
-  // reasoningEffort is a Moa-only setting; carrying it onto Fantail would send
-  // an unsupported request parameter.
-  if (isMoaModel(previousModel) && !isMoaModel(resolved)) {
-    delete nextSettings.reasoningEffort;
+  if (settings.plan === 'cloud') {
+    nextSettings.reasoningEffort = resolveModelEffort(getAutohandAIModel(resolved), settings.reasoningEffort);
   }
 
   const next: LoadedConfig = { ...config, autohandai: nextSettings };

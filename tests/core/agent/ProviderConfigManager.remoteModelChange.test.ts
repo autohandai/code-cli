@@ -164,6 +164,11 @@ describe('ProviderConfigManager.applyModelChangeRemote', () => {
     await manager.applyModelChangeRemote('autohandai', 'moa', { reasoningEffort: 'none' });
     expect(runtime.config.autohandai.reasoningEffort).toBe('medium');
 
+    await manager.applyModelChangeRemote('autohandai', 'deepseek-v4-flash');
+    expect(runtime.config.autohandai.reasoningEffort).toBe('high');
+    await manager.applyModelChangeRemote('autohandai', 'deepseek-v4-flash', { reasoningEffort: 'max' });
+    expect(runtime.config.autohandai.reasoningEffort).toBe('max');
+
     await manager.applyModelChangeRemote('autohandai', 'fantail', { reasoningEffort: 'high' });
     expect(runtime.config.autohandai.model).toBe('fantail');
     expect(runtime.config.autohandai.reasoningEffort).toBeUndefined();

@@ -6,7 +6,7 @@
 
 import { getProviderConfig } from '../../config.js';
 import { ProviderFactory } from '../../providers/ProviderFactory.js';
-import { getProviderRunnableModelIds } from '../../providers/modelCatalog.js';
+import { getAutohandAIModel, getProviderRunnableModelIds, validModelEffort } from '../../providers/modelCatalog.js';
 import { isCustomProviderName } from '../../providers/customProviders.js';
 import { usesAutohandAICloud } from '../../providers/AutohandAIProvider.js';
 import type { AutohandConfig, BuiltInProviderName, ProviderName, ReasoningEffort } from '../../types.js';
@@ -25,7 +25,7 @@ export interface TeamModelAssignment {
   provider: ProviderName;
   model: string;
   source: TeamModelAssignmentSource;
-  /** Reasoning depth for models that accept one (Autohand AI moa); absent means the provider default. */
+  /** Reasoning depth for models that accept one; absent means the provider default. */
   reasoningEffort?: ReasoningEffort;
 }
 
@@ -83,12 +83,13 @@ function resolveCandidate(
 ): TeamModelAssignment {
   const provider = candidate.provider ?? fallback.provider;
   const model = candidate.model ?? modelForProvider(input.config, provider, input.active);
+  const effort = usesAutohandAICloud(input.config, provider)
+    ? validModelEffort(getAutohandAIModel(model), input.agentReasoning) : undefined;
   return {
     provider,
     model,
     source: candidate.source,
-    ...(provider === 'autohandai' && model === 'moa' && input.agentReasoning && input.agentReasoning !== 'none'
-      ? { reasoningEffort: input.agentReasoning } : {}),
+    ...(effort && { reasoningEffort: effort }),
   };
 }
 
@@ -115,12 +116,9 @@ function isSuggestedSource(source: TeamModelAssignmentSource): boolean {
  */
 function resolveAutohandAINature(input: TeamModelAssignmentInput): TeamModelAssignment {
   if (input.agentReasoning && input.agentReasoning !== 'none') {
-    return {
-      provider: 'autohandai',
-      model: AUTOHAND_AI_SUBAGENT_REASONING_MODEL,
-      source: 'agent-nature',
-      reasoningEffort: input.agentReasoning,
-    };
+    return resolveCandidate(input, {
+      provider: 'autohandai', model: AUTOHAND_AI_SUBAGENT_REASONING_MODEL, source: 'agent-nature',
+    }, input.active);
   }
   return { provider: 'autohandai', model: AUTOHAND_AI_SUBAGENT_DEFAULT_MODEL, source: 'agent-nature' };
 }

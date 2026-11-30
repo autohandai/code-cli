@@ -1359,6 +1359,10 @@ describe('LLMGatewayClient', () => {
 
       const callBody = JSON.parse(fetchMock.mock.calls[0][1].body);
       expect(callBody.reasoning_effort).toBe('high');
+      await client.complete({ messages: [], reasoningEffort: 'low' });
+      await client.complete({ messages: [] });
+      expect(JSON.parse(fetchMock.mock.calls[1][1].body).reasoning_effort).toBe('low');
+      expect(JSON.parse(fetchMock.mock.calls[2][1].body).reasoning_effort).toBe('high');
     });
 
     it('should support Z.ai GLM chat_template_kwargs', async () => {

@@ -43,6 +43,17 @@ afterEach(() => {
 });
 
 describe("model catalog updater", () => {
+  it("validates optional effort metadata on the published cloud catalog", async () => {
+    const { validatePiModelCatalog } = await importUpdater();
+    const model = { ...piCatalog().nvidia["nvidia/new-model"], id: "example", provider: "autohandai" };
+    const catalog = (reasoningEfforts: string[], reasoningEffort: string) => ({
+      autohandai: { example: { ...model, reasoningEfforts, reasoningEffort } },
+    });
+    expect(validatePiModelCatalog(catalog(["low", "max"], "max")).modelCount).toBe(1);
+    expect(() => validatePiModelCatalog(catalog(["invalid"], "invalid"))).toThrow();
+    expect(() => validatePiModelCatalog(catalog(["low", "max"], "high"))).toThrow();
+  });
+
   it("downloads, validates, and atomically persists a Pi-compatible catalog", async () => {
     const home = await mkdtemp(join(tmpdir(), "autohand-model-refresh-"));
     process.env.AUTOHAND_HOME = home;

@@ -86,6 +86,13 @@ describe("modelCatalog", () => {
       expect.objectContaining({ id: "qwen3.8-max", contextWindow: 262_144, maxTokens: 16_000, toolCalls: true }),
       expect.objectContaining({ id: "gemini-4-argon", contextWindow: 1_048_576, maxTokens: 16_000, toolCalls: true }),
     ]);
+    expect(Object.fromEntries(getProviderModelOptions("autohandai").map(model => [model.id, model.reasoningEfforts ?? []]))).toEqual({
+      moa: ["medium", "high", "xhigh"], auto: ["medium", "high", "xhigh"],
+      "gpt-6-sol": ["low", "medium", "high", "xhigh"], "grok-4.7": ["low", "medium", "high", "xhigh"],
+      "gemini-4-argon": ["low", "medium", "high"], "muse-wonder-1.0": ["low", "medium", "high", "xhigh", "max"],
+      "deepseek-v4-flash": ["none", "low", "high", "max"],
+      fantail: [], "gpt-5.6-luna": [], "qwen3.8-27b": [], "qwen3.8-max": [],
+    });
     expect(getProviderRunnableModelIds("autohandai")).toEqual(["fantail", "moa", "auto", "gpt-5.6-luna", "deepseek-v4-flash", "gpt-6-sol", "grok-4.7", "qwen3.8-27b", "muse-wonder-1.0", "qwen3.8-max", "gemini-4-argon"]);
     rmSync(dir, { recursive: true, force: true });
   });

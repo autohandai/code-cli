@@ -7,7 +7,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { BuiltInProviderName, ReasoningEffort } from "../types.js";
+import { REASONING_EFFORTS, type BuiltInProviderName, type ReasoningEffort } from "../types.js";
 import bundledModelCatalog from "./models.json" with { type: "json" };
 import {
   getRemoteModelCatalogPath,
@@ -57,14 +57,6 @@ const PROVIDERS: readonly BuiltInProviderName[] = [
   "deepseek",
   "bedrock",
   "autohandai",
-];
-
-const REASONING_EFFORTS: readonly ReasoningEffort[] = [
-  "none",
-  "low",
-  "medium",
-  "high",
-  "xhigh",
 ];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -338,6 +330,26 @@ export function loadModelCatalog(): ModelCatalog {
 
 export function getProviderModelOptions(provider: BuiltInProviderName): ModelCatalogEntry[] {
   return loadModelCatalog().providers[provider]?.models.map((entry) => ({ ...entry })) ?? [];
+}
+
+export function getAutohandAIModel(model: string | undefined): ModelCatalogEntry | undefined {
+  const id = normalizeAutohandAICloudModelId(model);
+  return getProviderModelOptions("autohandai").find(entry => entry.id === id);
+}
+
+export function normalizeAutohandAICloudModelId(model: string | undefined): string | undefined {
+  return model?.replace(/^(?:openai|xai)\//i, "").replace(/^@cf\/qwen\//i, "")
+    .trim().replace(/^autohand(?:ai)?\//i, "").toLowerCase();
+}
+
+export function validModelEffort(model: ModelCatalogEntry | undefined, value: unknown): ReasoningEffort | undefined {
+  return model?.reasoningEfforts?.find(effort => effort === value);
+}
+
+export function resolveModelEffort(model: ModelCatalogEntry | undefined, selected?: unknown): ReasoningEffort | undefined {
+  const levels = model?.reasoningEfforts;
+  return validModelEffort(model, selected) ?? validModelEffort(model, model?.reasoningEffort)
+    ?? validModelEffort(model, "high") ?? levels?.at(-2) ?? levels?.[0];
 }
 
 export function getProviderModelIds(provider: BuiltInProviderName): string[] {

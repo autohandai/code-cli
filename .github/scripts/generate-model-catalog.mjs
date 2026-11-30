@@ -90,6 +90,10 @@ function buildModel(providerId, value) {
     reasoning: typeof source.reasoning === "boolean"
       ? source.reasoning
       : typeof source.reasoningEffort === "string" && source.reasoningEffort !== "none",
+    ...(providerId === "autohandai" && source.reasoningEfforts ? {
+      reasoningEfforts: source.reasoningEfforts,
+      reasoningEffort: source.reasoningEffort,
+    } : {}),
     input: validInput(source.input),
     cost: validCost(source.cost),
     contextWindow: finitePositive(source.contextWindow, defaults.contextWindow),

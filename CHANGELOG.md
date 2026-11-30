@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Autohand AI Cloud exposes each model’s supported reasoning efforts in ACP and `/model`, and sends the selected effort on subsequent requests.
+
 ## 0.9.13 - 2026-11-23
 
 ### Added

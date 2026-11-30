@@ -4,12 +4,17 @@
  */
 
 import type { ToolKind, SessionConfigOption } from "@agentclientprotocol/sdk";
-import type { BuiltInProviderName, LoadedConfig } from "../../types.js";
+import type { BuiltInProviderName, LoadedConfig, ReasoningEffort } from "../../types.js";
 import {
   getProviderDefaultModel,
+  getProviderModelOptions,
+  type ModelCatalogEntry,
+  normalizeAutohandAICloudModelId,
+  resolveModelEffort,
   getProviderRunnableModelIds,
   mergeModelIds,
 } from "../../providers/modelCatalog.js";
+import { AUTOHAND_AI_LOCAL_CODING_MODEL_FALLBACKS } from "../../providers/autohandAILocalSetup.js";
 import { isAutohandInferenceEnabled } from "../../featureFlags.js";
 
 // ============================================================================
@@ -377,6 +382,23 @@ export interface AcpSessionState {
 // Helper Functions
 // ============================================================================
 
+const EFFORT_LABELS: Record<ReasoningEffort, string> = {
+  none: "None", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max",
+};
+
+export function buildReasoningOption(model: ModelCatalogEntry | undefined, selected?: ReasoningEffort): SessionConfigOption | undefined {
+  const currentValue = resolveModelEffort(model, selected);
+  if (!currentValue || !model?.reasoningEfforts) return undefined;
+  return {
+    type: "select",
+    id: "reasoning_effort",
+    name: "Reasoning Effort",
+    category: "reasoning",
+    currentValue,
+    options: model.reasoningEfforts.map(value => ({ value, name: EFFORT_LABELS[value] })),
+  };
+}
+
 /**
  * Build ACP config options from the loaded config.
  */
@@ -386,35 +408,34 @@ export function buildConfigOptions(
 ): SessionConfigOption[] {
   const options: SessionConfigOption[] = [];
 
+  const currentModel = resolveDefaultModel(config);
+  const cloudModels = config.provider === "autohandai" && config.autohandai?.plan !== "local"
+    ? new Map(getProviderModelOptions("autohandai").map(model => [model.id, model]))
+    : undefined;
+
   options.push({
     type: "select",
     id: "model",
     name: "Model",
     description: "Select the model used for this session",
     category: "model",
-    options: parseAvailableModels(config, allowedModels).map((modelId) => ({
-      value: modelId,
-      name: modelId.split("/").pop() ?? modelId,
-    })),
-    currentValue: resolveDefaultModel(config),
+    options: parseAvailableModels(config, allowedModels).map(value => {
+      const model = cloudModels?.get(value);
+      const name = model?.displayName ?? value.split("/").pop() ?? value;
+      if (!cloudModels) return { value, name };
+      return { value, name, _meta: { autohand: {
+        reasoningEfforts: model?.reasoningEfforts ?? [],
+        defaultReasoningEffort: model?.reasoningEffort,
+        displayName: model?.displayName,
+        contextWindow: model?.contextWindow,
+      } } };
+    }),
+    currentValue: currentModel,
   });
 
-  if (config.provider === "autohandai" && config.autohandai?.plan !== "local") {
-    const effort = config.autohandai?.reasoningEffort;
-    options.push({
-      type: "select",
-      id: "reasoning_effort",
-      name: "Moa Reasoning Effort",
-      description: "Depth of reasoning when using Moa",
-      category: "reasoning",
-      currentValue: effort === "medium" || effort === "high" || effort === "xhigh" ? effort : "high",
-      options: [
-        { value: "medium", name: "Medium" },
-        { value: "high", name: "High" },
-        { value: "xhigh", name: "Extra high" },
-      ],
-    });
-  }
+  const currentEntry = cloudModels?.get(normalizeAutohandAICloudModelId(currentModel) ?? currentModel);
+  const reasoning = buildReasoningOption(currentEntry, config.autohandai?.reasoningEffort);
+  if (reasoning) options.push(reasoning);
 
   // Thinking level
   options.push({
@@ -495,7 +516,20 @@ function isBuiltInProviderName(value: string): value is BuiltInProviderName {
   ].includes(value);
 }
 
+/** The on-device plan runs MLX models; a hosted id left over from the cloud plan is not one of them. */
+function localAutohandModels(config: LoadedConfig): string[] | undefined {
+  if (config.provider !== "autohandai" || config.autohandai?.plan !== "local") return undefined;
+  const configured = config.autohandai.model;
+  const hosted = new Set(getProviderModelOptions("autohandai").map((model) => model.id));
+  return mergeModelIds(
+    configured && !hosted.has(configured) ? [configured] : [],
+    AUTOHAND_AI_LOCAL_CODING_MODEL_FALLBACKS.map((model) => model.id),
+  );
+}
+
 export function parseAvailableModels(config: LoadedConfig, allowedModels?: readonly string[]): string[] {
+  const local = localAutohandModels(config);
+  if (local) return local;
   const models: string[] = [];
 
   const providerName = config.provider ?? "openrouter";
@@ -535,6 +569,8 @@ export function resolveDefaultMode(config?: LoadedConfig): string {
  * Resolve the default model ID from config.
  */
 export function resolveDefaultModel(config: LoadedConfig): string {
+  const local = localAutohandModels(config);
+  if (local?.[0]) return local[0];
   const providerName = config.provider ?? "openrouter";
   if (providerName === "autohandai" && !isAutohandInferenceEnabled(config)) {
     return getProviderDefaultModel("openrouter");

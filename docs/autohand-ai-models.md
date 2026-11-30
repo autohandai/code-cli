@@ -4,16 +4,20 @@
 
 Hosted models share your plan's credit allowance, rate limits, and token budgets. Switching models does not reset usage or create a separate allowance. Team and Enterprise usage counts against the authenticated member's quota. BYOK requests use the external provider's billing.
 
-| Model ID | Label | Context tokens |
-| --- | --- | --- |
-| fantail | Fantail | 262,144 |
-| moa | Moa | 1,048,576 |
-| gpt-5.6-luna | GPT-5.6 Luna | 1,050,000 |
-| deepseek-v4-flash | DeepSeek V4 Flash | 1,048,576 |
-| gpt-6-sol | GPT-6 Sol | 1,050,000 |
-| grok-4.7 | Grok 4.7 | 500,000 |
-| qwen3.8-27b | qwen3.8-27b | 262,144 |
-| weka | Weka (decisions API) | 32,000 |
+| Model ID | Label | Context tokens | Reasoning effort |
+| --- | --- | --- | --- |
+| fantail | Fantail | 262,144 | — |
+| moa | Moa (Thinking) | 1,000,000 | medium, high, xhigh |
+| auto | Auto | 262,144 | medium, high, xhigh |
+| gpt-5.6-luna | GPT-5.6 Luna | 1,050,000 | — |
+| deepseek-v4-flash | DeepSeek V4 Flash | 1,048,576 | none, low, high, max |
+| gpt-6-sol | GPT-6 Sol | 1,050,000 | low, medium, high, xhigh |
+| grok-4.7 | Grok 4.7 | 500,000 | low, medium, high, xhigh |
+| qwen3.8-27b | qwen3.8-27b | 262,144 | — |
+| muse-wonder-1.0 | Muse Wonder 1.0 | 262,144 | low, medium, high, xhigh, max |
+| qwen3.8-max | Qwen 3.8 Max | 262,144 | — |
+| gemini-4-argon | Gemini 4 Argon | 1,048,576 | low, medium, high |
+| weka | Weka (decisions API) | 32,000 | — |
 
 ## Access by plan
 

@@ -147,6 +147,7 @@ describe("model catalog issue automation", () => {
       "medium",
       "high",
       "xhigh",
+      "max",
     ]);
   });
 
@@ -258,7 +259,7 @@ describe("model catalog issue automation", () => {
       modelId: "vendor/new-model",
       displayName: "New Model",
       contextWindow: "131072",
-      reasoningEffort: "high",
+      reasoningEffort: "max",
     }));
 
     expect(updated.result.status).toBe("added");
@@ -266,7 +267,7 @@ describe("model catalog issue automation", () => {
       id: "vendor/new-model",
       displayName: "New Model",
       contextWindow: 131072,
-      reasoningEffort: "high",
+      reasoningEffort: "max",
     });
   });
 

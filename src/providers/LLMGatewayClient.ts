@@ -443,8 +443,9 @@ export class LLMGatewayClient {
       stream: request.stream ?? false,
       ...(request.stream ? { stream_options: { include_usage: true } } : {}),
     };
-    if (this.reasoningEffort) {
-      payload.reasoning_effort = this.reasoningEffort;
+    const effort = request.reasoningEffort ?? this.reasoningEffort;
+    if (effort) {
+      payload.reasoning_effort = effort;
     }
     // Other upstreams behind this client may reject unknown fields, so the key
     // is only sent where the gateway uses it to route a session to a warm cache.

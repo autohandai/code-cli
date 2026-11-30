@@ -16,20 +16,22 @@ import type {
   LLMResponse,
   NetworkSettings,
   ProviderName,
+  ReasoningEffort,
 } from "../types.js";
 import type { LLMProvider, LLMProviderCapabilities } from "./LLMProvider.js";
 import { AUTOHAND_AI_LOCAL_CODING_MODEL_FALLBACKS } from "./autohandAILocalSetup.js";
-import { getProviderModelOptions, getProviderRunnableModelOptions } from "./modelCatalog.js";
+import {
+  getAutohandAIModel,
+  getProviderModelOptions,
+  getProviderRunnableModelOptions,
+  normalizeAutohandAICloudModelId,
+  validModelEffort,
+} from "./modelCatalog.js";
 
 export const AUTOHAND_AI_DEFAULT_BASE_URL = "https://inference.autohand.ai/v1";
 // Requested output when the caller does not specify one; mirrors the shared
 // LLMGatewayClient default and is itself clamped to the model ceiling below.
 export const AUTOHAND_AI_DEFAULT_MAX_OUTPUT_TOKENS = 16_000;
-
-function normalizeAutohandAICloudModelId(model: string | undefined): string | undefined {
-  model = model?.replace(/^(?:openai|xai)\//i, "").replace(/^@cf\/qwen\//i, "");
-  return model?.trim().replace(/^autohand(?:ai)?\//i, "").toLowerCase();
-}
 
 export function getAutohandAICloudModelCliUnsupportedReason(
   model: string | undefined,
@@ -52,7 +54,7 @@ export interface AutohandAICloudModelDefinition {
   contextWindow: number;
   maxOutputTokens: number;
   toolCalls: boolean;
-  reasoningEfforts?: readonly ("medium" | "high" | "xhigh")[];
+  reasoningEfforts?: readonly ReasoningEffort[];
 }
 
 function requireCatalogNumber(model: string, field: "contextWindow" | "maxTokens"): number {
@@ -71,12 +73,7 @@ export const AUTOHAND_AI_CLOUD_MODEL_DEFINITIONS: readonly AutohandAICloudModelD
     contextWindow: requireCatalogNumber(model.id, "contextWindow"),
     maxOutputTokens: requireCatalogNumber(model.id, "maxTokens"),
     toolCalls: model.toolCalls ?? false,
-    ...(model.reasoningEfforts
-      ? { reasoningEfforts: model.reasoningEfforts.filter(
-          (effort): effort is "medium" | "high" | "xhigh" =>
-            effort === "medium" || effort === "high" || effort === "xhigh",
-        ) }
-      : {}),
+    reasoningEfforts: model.reasoningEfforts,
   }));
 
 export async function getAutohandAIAvailableModelOptions(settings: Partial<AutohandAISettings>) {
@@ -232,7 +229,7 @@ export class AutohandAIProvider implements LLMProvider {
     this.cloudClient?.setDefaultModel(this.model);
   }
 
-  setReasoningEffort(effort: NonNullable<AutohandAISettings["reasoningEffort"]>): void {
+  setReasoningEffort(effort: ReasoningEffort | undefined): void {
     this.config = { ...this.config, reasoningEffort: effort };
   }
 
@@ -270,21 +267,19 @@ export class AutohandAIProvider implements LLMProvider {
     }
 
     const targetModel = resolveAutohandAICloudModel(request.model ?? this.model);
+    const effort = validModelEffort(getAutohandAIModel(targetModel),
+      request.reasoningEffort ?? this.config.reasoningEffort ?? request.chatTemplateKwargs?.reasoning_effort);
+    const chatTemplateKwargs = { ...request.chatTemplateKwargs };
+    delete chatTemplateKwargs.reasoning_effort;
+    if (targetModel === "moa" && effort) chatTemplateKwargs.reasoning_effort = effort;
+
     return this.cloudClient.complete({
       ...request,
       model: targetModel,
+      reasoningEffort: effort,
+      chatTemplateKwargs: Object.keys(chatTemplateKwargs).length ? chatTemplateKwargs : undefined,
       maxTokens: resolveAutohandAIMaxTokens(targetModel, request.maxTokens),
       temperature: request.temperature ?? 0.1,
-      ...(targetModel === "moa" && this.config.reasoningEffort
-        ? {
-            chatTemplateKwargs: {
-              ...request.chatTemplateKwargs,
-              reasoning_effort: this.config.reasoningEffort === "low" || this.config.reasoningEffort === "none"
-                ? "medium"
-                : this.config.reasoningEffort,
-            },
-          }
-        : {}),
     });
   }
 

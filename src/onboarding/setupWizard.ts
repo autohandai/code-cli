@@ -7,6 +7,7 @@
 import chalk from 'chalk';
 import { t, changeLanguage, detectLocale, SUPPORTED_LOCALES, LANGUAGE_DISPLAY_NAMES } from '../i18n/index.js';
 import type { SupportedLocale } from '../i18n/index.js';
+import { promptAutohandAIReasoningEffort } from '../ui/autohandAIReasoningPicker.js';
 import { showModal, showInput, showPassword, showConfirm, type ModalOption } from '../ui/ink/components/Modal.js';
 import { getBuiltInThemeNames, getDefaultThemeName } from '../ui/theme/index.js';
 import { ASCII_FRIEND } from '../utils/asciiArt.js';
@@ -742,10 +743,7 @@ export class SetupWizard {
       }
 
       this.state.model = result.value as string;
-      if (this.state.model === 'moa') {
-        const effort = await this.promptAutohandAIMoaReasoningEffort();
-        if (effort) this.state.reasoningEffort = effort;
-      }
+      this.state.reasoningEffort = await promptAutohandAIReasoningEffort(this.state.model, this.state.reasoningEffort);
       return this.state.model;
     }
 
@@ -907,25 +905,6 @@ export class SetupWizard {
     if (result) {
       this.state.reasoningEffort = result.value as ReasoningEffort;
     }
-  }
-
-  /**
-   * Prompt for Moa thinking effort level.
-   */
-  private async promptAutohandAIMoaReasoningEffort(): Promise<ReasoningEffort | undefined> {
-    const options: ModalOption[] = [
-      { label: 'medium', value: 'medium', description: t('setup.flow.moaEffort.medium') },
-      { label: 'high', value: 'high', description: t('setup.flow.moaEffort.high') },
-      { label: 'xhigh', value: 'xhigh', description: t('setup.flow.moaEffort.xhigh') },
-    ];
-
-    const result = await showModal({
-      title: t('providers.autohandaiPlan.selectMoaEffort'),
-      options,
-      initialIndex: 1,
-    });
-
-    return result?.value as ReasoningEffort | undefined;
   }
 
   /**

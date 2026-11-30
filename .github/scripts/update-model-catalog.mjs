@@ -7,7 +7,7 @@ import {
 } from "node:fs";
 
 const MODEL_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/+@-]{0,255}$/;
-const REASONING_EFFORTS = new Set(["none", "low", "medium", "high", "xhigh"]);
+const REASONING_EFFORTS = new Set(["none", "low", "medium", "high", "xhigh", "max"]);
 const NO_RESPONSE_VALUES = new Set(["", "_No response_", "Not specified"]);
 
 function parseArguments(argv) {

@@ -15,6 +15,11 @@ describe('resolveTeamModelAssignment', () => {
     expect(resolveTeamModelAssignment({ config: cloud, active: { provider: 'autohandai', model: 'moa' }, agentModel: 'moa', agentReasoning: 'high', environment: {} })).toEqual({ provider: 'autohandai', model: 'moa', source: 'agent-definition', reasoningEffort: 'high' });
     expect(resolveTeamModelAssignment({ config: { ...cloud, teams: { defaultModel: 'moa' } }, active: { provider: 'autohandai', model: 'moa' }, environment: {} }).model).toBe('moa');
   });
+  it("passes the agent's effort when the cloud model offers it", () => {
+    const input = { config, active: { provider: 'autohandai', model: 'fantail' }, environment: {} } as const;
+    expect(resolveTeamModelAssignment({ ...input, agentModel: 'deepseek-v4-flash', agentReasoning: 'none' }).reasoningEffort).toBe('none');
+    expect(resolveTeamModelAssignment({ ...input, agentModel: 'gemini-4-argon', agentReasoning: 'max' }).reasoningEffort).toBeUndefined();
+  });
   it('applies free account entitlements to explicit worker model selections', () => {
     expect(resolveTeamModelAssignment({ config, active: { provider: 'autohandai', model: 'fantail' }, accountTier: 'free', override: { model: 'moa' }, environment: {} }).model).toBe('fantail');
   });

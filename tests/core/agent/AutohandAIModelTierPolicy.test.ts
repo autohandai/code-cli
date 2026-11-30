@@ -41,7 +41,7 @@ describe('applyAutohandAIModelTierPolicy', () => {
     expect(result.config.autohandai?.contextWindow).toBe(262144);
   });
 
-  it('drops the Moa-only reasoningEffort when switching', async () => {
+  it('clears reasoning effort when switching to Fantail', async () => {
     const { applyAutohandAIModelTierPolicy } = await import('../../../src/core/agent/AutohandAIModelTierPolicy.js');
 
     const result = applyAutohandAIModelTierPolicy(cloudMoaConfig(), 'free');

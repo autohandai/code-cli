@@ -75,7 +75,8 @@ export type XAIAuthMode = 'api-key' | 'oauth';
 export type BedrockApiMode = 'converse' | 'openai-chat' | 'openai-responses';
 export type BedrockAuthMode = 'aws-credentials' | 'bedrock-api-key';
 
-export type ReasoningEffort = 'none' | 'low' | 'medium' | 'high' | 'xhigh';
+export const REASONING_EFFORTS = ['none', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
+export type ReasoningEffort = typeof REASONING_EFFORTS[number];
 
 export interface ProviderSettings {
   apiKey?: string;
@@ -261,7 +262,7 @@ export interface NvidiaChatTemplateKwargs {
   thinking?: boolean;
   enable_thinking?: boolean;
   /** Reasoning effort level for DeepSeek models */
-  reasoning_effort?: 'low' | 'medium' | 'high' | 'xhigh';
+  reasoning_effort?: ReasoningEffort;
   /** Clear thinking output for Z.ai GLM models */
   clear_thinking?: boolean;
 }
@@ -1295,7 +1296,7 @@ export interface InlineAgentDefinition {
   model?: string;
   maxIterations?: number;
   /** Reasoning depth requested by the inline definition. */
-  reasoning?: 'none' | 'low' | 'medium' | 'high' | 'xhigh';
+  reasoning?: ReasoningEffort;
   /** Skills active for the agent from its first request. */
   skills?: string[];
 }
@@ -1607,6 +1608,7 @@ export interface PromptCacheDirective {
 }
 
 export interface LLMRequest {
+  reasoningEffort?: ReasoningEffort;
   messages: MultimodalMessage[];
   /** Logical conversation identity for provider routing; never part of the model payload. */
   sessionId?: string;

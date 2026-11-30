@@ -330,7 +330,7 @@ Requires `features.autohand_inference: true` or `AUTOHAND_FEATURE_AUTOHAND_INFER
 | `baseUrl`        | string                     | No       | `https://inference.autohand.ai/v1` | OpenAI-compatible API endpoint                       |
 | `model`          | string                     | Yes      | `fantail`                     | `fantail`, `moa`, or a selected local MLX coding model    |
 | `contextWindow`  | number                     | No       | `262144` for Fantail, `1000000` for Moa, `256000` for Local | Model context window                      |
-| `reasoningEffort` | `"medium"`, `"high"`, or `"xhigh"` | Moa Cloud | `"high"` during setup | Moa thinking effort level |
+| `reasoningEffort` | Model-specific string | Autohand AI Cloud | Model catalog default | Reasoning depth for the selected model |
 
 Cloud model context and output limits come from the active `models.json` catalog. The catalog is authoritative over stale persisted `contextWindow` values, so existing Fantail configurations automatically adopt its 256k input window and 16k output ceiling without requiring users to rewrite `~/.autohand/config.json`.
 
@@ -3700,11 +3700,12 @@ The following directories cannot be added:
 
 ### ACP session preferences
 
-Cloud Autohand sessions expose a Moa reasoning effort control through
-\`session/set_config_option\` with \`configId: "reasoning_effort"\`. Accepted
-values are \`medium\`, \`high\` (default), and \`xhigh\`. Changes apply to the
-active session's subsequent Moa requests and do not overwrite the global config.
-Fantail ignores this setting; local sessions do not advertise it.
+Autohand AI Cloud sessions expose a **Reasoning Effort** select when the current model offers effort levels.
+Set it with `session/set_config_option` and `configId: "reasoning_effort"`.
+The choice applies to subsequent requests in that session. On a model switch, ACP keeps a supported choice,
+selects the new model's default when needed, or removes the control for models such as Fantail.
+Each cloud model option includes its ladder in `_meta.autohand.reasoningEfforts`.
+See the [hosted model table](autohand-ai-models.md) for the available levels.
 
 ## Web search
 
