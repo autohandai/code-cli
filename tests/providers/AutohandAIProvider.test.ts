@@ -113,6 +113,21 @@ describe("AutohandAIProvider", () => {
     await expect(getAutohandAIAvailableModelOptions(settings)).resolves.toEqual([]);
   });
 
+  it("offers Gemini 4 with effort, and Neon only once the service will run it", async () => {
+    const settings = { plan: "cloud", authMode: "api-key", apiKey: "test-key" } as const;
+    const list = async (neon: object) => {
+      globalThis.fetch = vi.fn().mockResolvedValue(Response.json({ data: [
+        { id: "gemini-4-carbon" }, { id: "gemini-4-hydrogen" }, { id: "gemini-4-neon", ...neon },
+      ] })) as typeof globalThis.fetch;
+      return getAutohandAIAvailableModelOptions(settings);
+    };
+    const pending = await list({ runnable: false, availability: "pending" });
+    expect(pending.map((model) => model.id).sort()).toEqual(["gemini-4-carbon", "gemini-4-hydrogen"]);
+    const ready = await list({});
+    expect(ready.map((model) => model.id)).toContain("gemini-4-neon");
+    expect(ready.every((model) => model.reasoningEfforts?.join() === "low,medium,high")).toBe(true);
+  });
+
   it.each(["weka", "autohand/weka", "autohandai/weka"])(
     "rejects the non-chat %s model instead of silently running Fantail",
     (model) => {

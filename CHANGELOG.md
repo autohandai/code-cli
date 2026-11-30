@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Autohand AI Cloud exposes each model’s supported reasoning efforts in ACP and `/model`, and sends the selected effort on subsequent requests.
+- Gemini 4 Hydrogen, Carbon and Neon are recognized with low, medium and high effort. Neon is offered once the service will run it.
 
 ## 0.9.13 - 2026-11-23
 

@@ -66,6 +66,9 @@ describe("model catalog distribution automation", () => {
         "muse-wonder-1.0": expect.objectContaining({ provider: "autohandai", contextWindow: 262_144, maxTokens: 16_000 }),
         "qwen3.8-max": expect.objectContaining({ provider: "autohandai", contextWindow: 262_144, maxTokens: 16_000 }),
         "gemini-4-argon": expect.objectContaining({ provider: "autohandai", contextWindow: 1_048_576, maxTokens: 16_000 }),
+        "gemini-4-hydrogen": expect.objectContaining({ provider: "autohandai", contextWindow: 1_048_576, maxTokens: 16_000 }),
+        "gemini-4-carbon": expect.objectContaining({ provider: "autohandai", contextWindow: 1_048_576, maxTokens: 16_000 }),
+        "gemini-4-neon": expect.objectContaining({ provider: "autohandai", contextWindow: 1_048_576, maxTokens: 16_000 }),
       });
       expect(catalog.autohandai["deepseek-v4-flash"]).toMatchObject({
         reasoningEfforts: ["none", "low", "high", "max"], reasoningEffort: "high",

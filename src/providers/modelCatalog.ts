@@ -338,7 +338,7 @@ export function getAutohandAIModel(model: string | undefined): ModelCatalogEntry
 }
 
 export function normalizeAutohandAICloudModelId(model: string | undefined): string | undefined {
-  return model?.replace(/^(?:openai|xai)\//i, "").replace(/^@cf\/qwen\//i, "")
+  return model?.replace(/^(?:openai|xai|google)\//i, "").replace(/^@cf\/qwen\//i, "")
     .trim().replace(/^autohand(?:ai)?\//i, "").toLowerCase();
 }
 

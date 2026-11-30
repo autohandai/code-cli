@@ -92,7 +92,9 @@ export async function getAutohandAIAvailableModelOptions(settings: Partial<Autoh
     throw new Error("Autohand returned an invalid model catalog.");
   }
   const ids = new Set(payload.data.flatMap((entry: unknown) =>
-    entry && typeof entry === "object" && "id" in entry && typeof entry.id === "string" ? [entry.id] : []));
+    entry && typeof entry === "object" && "id" in entry && typeof entry.id === "string"
+      // The service can publish a model's name before it will run it.
+      && !("runnable" in entry && entry.runnable === false) ? [entry.id] : []));
   return getProviderRunnableModelOptions("autohandai").filter(model => ids.has(model.id));
 }
 
