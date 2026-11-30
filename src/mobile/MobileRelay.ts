@@ -50,6 +50,7 @@ import {
 } from './MobileCommandPolicy.js';
 import type { MobileTerminalReporterLike } from './MobileTerminalReporter.js';
 import { defineStateMachine, StateMachine } from '../utils/stateMachine.js';
+import type { MobileMcpServersSource } from './MobileMcpServers.js';
 
 export interface MobileChangePreview {
   id: string;
@@ -113,6 +114,12 @@ interface MobileRelayOptions {
   keepAwakeByDefault?: boolean;
   mergePullRequest?: (request: MobilePullRequestMergeRequest) => Promise<MobilePullRequestMergeResult>;
   applyPermissionMode?: (mode: MobilePermissionMode) => MobilePermissionModeChange;
+  /** This session's MCP servers, published to the phone while it is connected. */
+  mcpServers?: MobileMcpServersSource;
+  /** Waits before publishing a changed server list, so a burst of changes is one event. */
+  mcpServersDebounceMs?: number;
+  /** Waits before retrying a server list the API could not take for a passing reason. */
+  mcpServersRetryMs?: number;
   onMobileConnected?: (message: string) => void;
   onMobileDisconnected?: (message: string) => void;
   onError?: (error: Error) => void;
@@ -195,6 +202,10 @@ const MOBILE_DISCONNECTED_MESSAGE = 'Mobile disconnected. Pairing stopped.';
 const TERMINAL_TRANSPORT_ATTEMPTS = 3;
 const TERMINAL_RETRY_DELAY_MS = 100;
 const MAX_COMPOSER_RESULT_RETRY_DELAY_MS = 2_000;
+const MCP_SERVERS_DEBOUNCE_MS = 1_000;
+const MCP_SERVERS_RETRY_MS = 60_000;
+/** Statuses that say this API will never take the event; the relay stops offering it. */
+const MCP_SERVERS_UNSUPPORTED_STATUSES = new Set([400, 405, 413, 415, 422]);
 const MOBILE_IMAGE_MIME_TYPES: readonly MobileImageMimeType[] = [
   'image/png',
   'image/jpeg',
@@ -328,6 +339,15 @@ interface ActiveMobileRelay {
   pairingClaimDelivered: boolean;
   connectedAt?: number;
   keepAwakeController: KeepAwakeController;
+  mcpServers: {
+    /** The revision the API last accepted. */
+    published?: string;
+    timer?: ReturnType<typeof setTimeout>;
+    inFlight: boolean;
+    /** The API refused the event type itself: never offered again by this relay. */
+    unsupported: boolean;
+    unsubscribe?: () => void;
+  };
 }
 
 let activeRelay: ActiveMobileRelay | null = null;
@@ -367,6 +387,7 @@ export function startMobileRelay(options: MobileRelayOptions): MobileRelayContro
     pendingActions: new Map(),
     pairingClaimDelivered: false,
     keepAwakeController,
+    mcpServers: { inFlight: false, unsupported: false },
   };
   const controller: MobileRelayController = {
     connection: () => isLive(relay) ? {
@@ -440,6 +461,15 @@ export function startMobileRelay(options: MobileRelayOptions): MobileRelayContro
     void pollOnce(options, relay, controller);
   }, Math.max(options.pollIntervalMs, 1_000));
   activeRelay = relay;
+  if (options.mcpServers) {
+    try {
+      relay.mcpServers.unsubscribe = options.mcpServers.subscribe(() => {
+        scheduleMcpServers(options, relay, options.mcpServersDebounceMs ?? MCP_SERVERS_DEBOUNCE_MS);
+      });
+    } catch (error) {
+      options.onError?.(error as Error);
+    }
+  }
   relay.timer.unref?.();
   void flushTerminalReporter(options, true);
   void pollOnce(options, relay, controller);
@@ -482,6 +512,10 @@ function disposeRelay(relay: ActiveMobileRelay): void {
   if (!relay.lifecycle.trySend('dispose')) return;
   clearInterval(relay.timer);
   relay.keepAwakeController.dispose();
+  if (relay.mcpServers.timer) clearTimeout(relay.mcpServers.timer);
+  relay.mcpServers.timer = undefined;
+  relay.mcpServers.unsubscribe?.();
+  relay.mcpServers.unsubscribe = undefined;
   relay.sessionControlHandler = undefined;
   relay.modelChangeHandler = undefined;
   relay.pairingClaimHandler = undefined;
@@ -524,6 +558,13 @@ async function pollOnce(
       }
       if (relay.lifecycle.is('connected') && !relay.composerCatalogPublished) {
         void publishComposerCatalog(options, relay);
+      }
+      if (
+        relay.lifecycle.is('connected')
+        && relay.mcpServers.published === undefined
+        && !relay.mcpServers.timer
+      ) {
+        scheduleMcpServers(options, relay, 0);
       }
     } catch (error) {
       if (!isLive(relay)) return;
@@ -947,6 +988,59 @@ async function publishComposerCatalog(
     if (relay.composerCatalogPublishInFlight === publication) {
       relay.composerCatalogPublishInFlight = undefined;
     }
+  }
+}
+
+/** One timer per relay: a newer change replaces a pending one, never adds to it. */
+function scheduleMcpServers(options: MobileRelayOptions, relay: ActiveMobileRelay, delayMs: number): void {
+  if (!options.mcpServers || !isLive(relay) || relay.mcpServers.unsupported) return;
+  if (relay.mcpServers.timer) clearTimeout(relay.mcpServers.timer);
+  relay.mcpServers.timer = setTimeout(() => {
+    relay.mcpServers.timer = undefined;
+    void publishMcpServers(options, relay);
+  }, Math.max(0, delayMs));
+  relay.mcpServers.timer.unref?.();
+}
+
+/**
+ * Publishes the session's MCP servers when their revision changed. It never
+ * blocks the poll loop. An API that refuses the type is left alone for the
+ * rest of this pairing; a passing failure is retried once a minute at most.
+ */
+async function publishMcpServers(options: MobileRelayOptions, relay: ActiveMobileRelay): Promise<void> {
+  const state = relay.mcpServers;
+  if (!options.mcpServers || !options.client.publishMobileEvent || !isConnected(relay) || state.unsupported) return;
+  if (state.inFlight) {
+    scheduleMcpServers(options, relay, options.mcpServersDebounceMs ?? MCP_SERVERS_DEBOUNCE_MS);
+    return;
+  }
+  let payload;
+  try {
+    payload = options.mcpServers.list();
+  } catch (error) {
+    options.onError?.(error as Error);
+    return;
+  }
+  // Nothing was ever sent and there is nothing to say: the phone shows nothing either way.
+  if (payload.revision === state.published || (state.published === undefined && payload.servers.length === 0)) {
+    state.published ??= payload.revision;
+    return;
+  }
+  state.inFlight = true;
+  try {
+    await publishEvent(options, 'mcp_servers', payload);
+    if (isLive(relay)) state.published = payload.revision;
+  } catch (error) {
+    if (!isLive(relay)) return;
+    if (error instanceof MobileHandoffRequestError && MCP_SERVERS_UNSUPPORTED_STATUSES.has(error.status)) {
+      state.unsupported = true;
+      if (state.timer) clearTimeout(state.timer);
+      state.timer = undefined;
+      return;
+    }
+    scheduleMcpServers(options, relay, options.mcpServersRetryMs ?? MCP_SERVERS_RETRY_MS);
+  } finally {
+    state.inFlight = false;
   }
 }
 
