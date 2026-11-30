@@ -167,6 +167,44 @@ describe('full-screen transcript tool results', () => {
     expect(lines).toContain('⊘ run_command');
     expect(lines).not.toContain('× run_command');
   });
+
+  it('hangs what a tool returned under its name, in a ⎿ tree', () => {
+    const model = new FullScreenTranscript();
+    model.update([
+      { role: 'tool', tool: 'run_command', success: true, content: '$ git status --short\n M src/a.ts\n?? src/b.ts' },
+    ], 60);
+    const lines = model.view(20).lines.map(line => line.replace(/\u001B\[[0-9;]*m/g, ''));
+    expect(lines.slice(0, 4)).toEqual([
+      '✓ run_command',
+      '  ⎿ $ git status --short',
+      '     M src/a.ts',
+      '    ?? src/b.ts',
+    ]);
+  });
+
+  it('wraps a long result line under the tree indent instead of at the left edge', () => {
+    const model = new FullScreenTranscript();
+    model.update([{ role: 'tool', tool: 'run_command', success: true, content: 'word '.repeat(30).trim() }], 40);
+    const lines = model.view(20).lines.map(line => line.replace(/\u001B\[[0-9;]*m/g, '')).filter(Boolean);
+    expect(lines[1].startsWith('  ⎿ ')).toBe(true);
+    expect(lines.length).toBeGreaterThan(3);
+    for (const line of lines.slice(2)) expect(line.startsWith('    ')).toBe(true);
+    for (const line of lines) expect(line.length).toBeLessThanOrEqual(40);
+  });
+
+  it('shows why a blocked call did not run on its own ⎿ line', () => {
+    const model = new FullScreenTranscript();
+    model.update([{ role: 'tool', tool: 'run_command', success: false, content: 'Denied by auto mode: [Destructive or Unwanted Actions]' }], 80);
+    const lines = model.view(20).lines.map(line => line.replace(/\u001B\[[0-9;]*m/g, ''));
+    expect(lines.slice(0, 2)).toEqual(['× run_command', '  ⎿ Denied by auto mode: [Destructive or Unwanted Actions]']);
+  });
+
+  it('puts the reason a script stopped under ⎿, not on the line with its name', () => {
+    const model = new FullScreenTranscript();
+    model.update([{ role: 'tool', tool: 'run_tool_script', success: false, content: "Tool 'run_command' was denied by the permission policy." }], 80);
+    const lines = model.view(20).lines.map(line => line.replace(/\u001B\[[0-9;]*m/g, ''));
+    expect(lines.slice(0, 2)).toEqual(['× Ran script', "  ⎿ Tool 'run_command' was denied by the permission policy."]);
+  });
 });
 
 describe('full-screen transcript tail when transient rows are removed', () => {
@@ -472,18 +510,28 @@ describe('full-screen transcript selection', () => {
       expect(rows.join('\n')).not.toContain('run_tool_script');
       expect(rows).toContain('… Running script · Inspect active goal state');
       expect(rows).toContain('✓ Ran script · 1 tool call (get_goal ×1) · 72ms');
-      expect(rows[rows.indexOf('✓ Ran script · 1 tool call (get_goal ×1) · 72ms') + 1]).toBe('▸ Click or Ctrl+O to expand');
+      expect(rows[rows.indexOf('✓ Ran script · 1 tool call (get_goal ×1) · 72ms') + 1]).toBe('  ⎿ ▸ Click or Ctrl+O to expand');
+      expect(rows[rows.indexOf('✓ read_file') + 1]).toBe('  ⎿ no details here');
       expect(rows[rows.indexOf('✓ read_file') + 2]).not.toContain('expand');
 
       // A result that is only a summary line (a registered goal) has no empty row under its hint.
       model.update([{ role: 'tool', tool: 'Goal set · ship it', detailsId: 'goal-1', content: '' }, { role: 'assistant', content: 'next', renderMarkdown: false }], 80);
-      expect(plain(model.view(20).lines).slice(0, 4)).toEqual(['✓ Goal set · ship it', '▸ Click or Ctrl+O to expand', '', 'next']);
+      expect(plain(model.view(20).lines).slice(0, 4)).toEqual(['✓ Goal set · ship it', '  ⎿ ▸ Click or Ctrl+O to expand', '', 'next']);
 
-      model.update([{ role: 'tool', tool: 'run_tool_script', detailsId: 'script-1', expanded: true, content: '1 tool call (get_goal ×1) · 72ms\n{ "ok": true }' }], 80);
+      // A preview leads, and the way to open the rest follows it.
+      model.update([{ role: 'tool', tool: 'run_tool_script', detailsId: 'script-1', content: '1 tool call (peer_messages ×1) · 9ms\n2 messages\nfrom a: hi' }], 80);
+      expect(plain(model.view(20).lines).slice(0, 4)).toEqual([
+        '✓ Ran script · 1 tool call (peer_messages ×1) · 9ms',
+        '  ⎿ 2 messages',
+        '    from a: hi',
+        '    ▸ Click or Ctrl+O to expand',
+      ]);
+
+      model.update([{ role: 'tool', tool: 'run_tool_script', detailsId: 'script-1', expanded: true, content: '1 tool call (get_goal ×1) · 72ms\nok: true' }], 80);
       const open = plain(model.view(20).lines);
       expect(open[0]).toBe('✓ Ran script · 1 tool call (get_goal ×1) · 72ms');
-      expect(open[1]).toBe('▾ Click or Ctrl+O to collapse');
-      expect(open[2]).toBe('{ "ok": true }');
+      expect(open[1]).toBe('  ⎿ ▾ Click or Ctrl+O to collapse');
+      expect(open[2]).toBe('    ok: true');
     });
   });
 

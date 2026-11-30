@@ -66,17 +66,35 @@ export interface TranscriptView {
   total: number;
 }
 
-/** A finished result: its status and name, how to open or close its details, then what it returned. */
-function formatToolResult(message: FullScreenMessage, hint: DetailsHint | undefined): string {
+const TREE_FIRST = '  ⎿ ';
+const TREE_REST = '    ';
+
+/** Lines hung under a result's name: the first behind ⎿, the rest indented to match, wrapped inside that indent. */
+function treeLines(body: string[], width: number): string[] {
+  const inner = Math.max(8, width - TREE_FIRST.length);
+  const rows: string[] = [];
+  for (const line of body) {
+    for (const row of wrapAnsi(line, inner, { hard: true, trim: false }).split('\n')) {
+      rows.push(`${rows.length === 0 ? TREE_FIRST : TREE_REST}${row}`);
+    }
+  }
+  return rows;
+}
+
+/** A finished result: its status and name, then what it returned in a ⎿ tree, then how to open or close its details. */
+function formatToolResult(message: FullScreenMessage, hint: DetailsHint | undefined, width: number): string[] {
   const status = message.interrupted ? '⊘' : message.success === false ? '×' : '✓';
   const label = toolDisplayLabel(message.tool, 'done');
   // A translated label reads as the start of a sentence the result's own summary line completes.
-  const [summary, ...rest] = hasToolDisplayLabel(message.tool) ? message.content.split('\n') : ['', ...(message.content ? [message.content] : [])];
-  return [
-    summary ? `${status} ${label} · ${summary}` : `${status} ${label}`,
-    ...(hint ? [detailsHint(hint)] : []),
-    ...rest,
-  ].join('\n');
+  // A failure has no summary: its reason is the result, under ⎿.
+  const [summary, ...rest] = hasToolDisplayLabel(message.tool) && message.success !== false
+    ? message.content.split('\n')
+    : ['', ...(message.content ? message.content.split('\n') : [])];
+  const header = summary ? `${status} ${label} · ${summary}` : `${status} ${label}`;
+  const hintRow = hint ? [detailsHint(hint)] : [];
+  // An open result keeps "collapse" beside its name; a closed one ends with how to open it.
+  const body = hint === 'collapse' ? [...hintRow, ...rest] : [...rest, ...hintRow];
+  return [...wrapAnsi(header, width, { hard: true, trim: false }).split('\n'), ...treeLines(body, width)];
 }
 
 function formatMessage(message: FullScreenMessage, width: number, hint?: DetailsHint): string[] {
@@ -89,7 +107,7 @@ function formatMessage(message: FullScreenMessage, width: number, hint?: Details
   }
   if (message.role === 'assistant' && message.renderMarkdown !== false) text = formatAssistantMarkdown(text, { width });
   else if (message.role === 'user') text = `❯ ${text}`;
-  else if (message.role === 'tool') text = formatToolResult({ ...message, content: text }, hint);
+  else if (message.role === 'tool') return [...formatToolResult({ ...message, content: text }, hint, width), ''];
   else if (message.role === 'tool_call') text = hasToolDisplayLabel(message.tool)
     ? `… ${toolDisplayLabel(message.tool, 'running')} · ${text}`
     : `… ${message.tool ?? 'Tool'} ${text}`;

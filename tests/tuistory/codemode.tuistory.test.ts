@@ -122,7 +122,9 @@ describe('code mode', () => {
     expect(new Set(server.requests.map(request => JSON.stringify(request.tools))).size).toBe(1);
     expect(session.readAll()).toContain(`Running script ${SCRIPT_DESCRIPTION}`);
     expect(screen).toContain('2 tool calls (read_file ×2), 1 failed');
-    expect(screen).toContain('"hasName": true');
+    // The script's answer reads as key: value lines, not JSON.
+    expect(screen).toContain('hasName: true');
+    expect(screen).not.toContain('"hasName"');
 
     const result = JSON.parse(toolResult(server, 'script-call')) as Record<string, unknown>;
     expect(result).toMatchObject({

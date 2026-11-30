@@ -458,10 +458,26 @@ describe('run_tool_script result', () => {
     const [header, ...rest] = result.output.split('\n');
 
     expect(header).toBe('201 tool calls (read_file ×200, find ×1), 1 failed · 1.8s');
-    expect(rest.slice(0, 2)).toEqual(['{', '  "scanned": 200,']);
-    expect(rest).toHaveLength(COMPACT_PREVIEW_LINES);
-    expect(result.expandedOutput).toContain('"withTodo"');
+    expect(rest).toEqual(['scanned: 200', 'withTodo: src/a.ts, src/b.ts']);
+    expect(result.expandedOutput).toContain('withTodo: src/a.ts, src/b.ts');
     expect(result.expandedOutput).toContain('scanned 200 files');
+  });
+
+  it('reads a returned tool outcome whose output is JSON text, never showing escaped JSON', () => {
+    const output = JSON.stringify({
+      messages: [{ messageId: 'c8dc', from: 'peer-09f0', senderAlias: 'cli-3-cb', content: 'Hi from the other session', sequence: 1 }],
+      cursor: 'c1',
+    });
+    const result = formatToolOutputForDisplay({
+      tool: 'run_tool_script',
+      content: report({ result: { ok: true, output }, logs: '', calls: { total: 1, failed: 0, byTool: { peer_messages: 1 } }, durationMs: 278 }),
+      charLimit: 300,
+      mode: 'compact',
+    });
+
+    expect(result.output).toBe('1 tool call (peer_messages ×1) · 278ms\n1 message\nfrom cli-3-cb: Hi from the other session');
+    expect(result.output).not.toContain('\\"');
+    expect(result.expandedOutput).toBeUndefined();
   });
 
   it('shows a short answer whole, with nothing to expand', () => {
@@ -487,14 +503,19 @@ describe('run_tool_script result', () => {
     expect(result.output).toBe('no tool calls · 3ms\nall good');
   });
 
-  it('keeps the JSON payload behind the expand affordance in full mode too', () => {
-    const result = formatToolOutputForDisplay({ tool: 'run_tool_script', content: report(), charLimit: 300, mode: 'full' });
+  it('keeps a long answer behind the expand affordance in full mode too', () => {
+    const result = formatToolOutputForDisplay({
+      tool: 'run_tool_script',
+      content: report({ result: { files: ['a.ts', 'b.ts'], owner: { name: 'Ana', team: 'core' }, last: 'z.ts' } }),
+      charLimit: 300,
+      mode: 'full',
+    });
     const [header, ...rest] = result.output.split('\n');
 
     expect(header).toBe('201 tool calls (read_file ×200, find ×1), 1 failed · 1.8s');
     expect(rest).toHaveLength(COMPACT_PREVIEW_LINES);
-    expect(result.output).not.toContain('"src/b.ts"');
-    expect(result.expandedOutput).toContain('"src/b.ts"');
+    expect(result.output).not.toContain('last: z.ts');
+    expect(result.expandedOutput).toContain('last: z.ts');
     expect(result.expandedOutput).toContain('Logs:\nscanned 200 files');
   });
 
@@ -502,5 +523,34 @@ describe('run_tool_script result', () => {
     const result = formatToolOutputForDisplay({ tool: 'run_tool_script', content: 'not json', charLimit: 300, mode: 'compact' });
 
     expect(result.output).toBe('not json');
+  });
+});
+
+describe('structured tool results', () => {
+  it('shows a JSON result from a peer tool as sentences, keeping the readable whole for expansion', () => {
+    const content = JSON.stringify({
+      messages: Array.from({ length: 4 }, (_, index) => ({ messageId: `m${index}`, from: 'peer-1', senderAlias: 'cli-3-cb', content: `message ${index}` })),
+      cursor: 'c',
+    });
+    const result = formatToolOutputForDisplay({ tool: 'peer_messages', content, charLimit: 300, mode: 'compact' });
+
+    expect(result.output.split('\n')).toEqual(['4 messages', 'from cli-3-cb: message 0', 'from cli-3-cb: message 1']);
+    expect(result.expandedOutput).toContain('from cli-3-cb: message 3');
+    expect(result.expandedOutput).not.toContain('{');
+  });
+
+  it('describes a send receipt in full mode', () => {
+    const result = formatToolOutputForDisplay({
+      tool: 'send_peer_message',
+      content: JSON.stringify({ messageId: 'm', to: 'peer-1', state: 'accepted', cursor: 'c' }),
+      charLimit: 300,
+      mode: 'full',
+    });
+    expect(result.output).toBe('Message accepted · to peer-1');
+  });
+
+  it('leaves a shell command printing JSON as the command printed it', () => {
+    const result = formatToolOutputForDisplay({ tool: 'run_command', content: '{"a":1}', charLimit: 300, mode: 'compact', command: 'cat', commandArgs: ['a.json'] });
+    expect(result.output).toBe('$ cat a.json\n{"a":1}');
   });
 });

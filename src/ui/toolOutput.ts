@@ -7,6 +7,7 @@ import type { AgentAction } from '../types.js';
 import * as path from 'path';
 import stringWidth from 'string-width';
 import wrapAnsi from 'wrap-ansi';
+import { readableContent, readableResult } from './readableResult.js';
 
 /** Tools that should show file summary instead of content */
 const FILE_SUMMARY_TOOLS = new Set<AgentAction['type']>([
@@ -185,7 +186,7 @@ function scriptReportDisplay(report: ScriptReport, totalChars: number, compact: 
     total === 0 ? 'no tool calls' : `${total} tool ${total === 1 ? 'call' : 'calls'} (${breakdown})${failed > 0 ? `, ${failed} failed` : ''}`,
     formatDuration(report.durationMs),
   ].join(' · ');
-  const answer = typeof report.result === 'string' ? report.result : JSON.stringify(report.result, null, 2) ?? 'null';
+  const answer = readableResult(report.result);
   const everything = [header, answer, ...(report.logs ? ['', 'Logs:', report.logs] : [])].join('\n');
 
   // A script's return value is data, not prose. Printing it verbatim dumps a
@@ -296,6 +297,21 @@ export function formatToolOutputForDisplay(options: FileToolOutputOptions): Tool
       };
     } catch {
       // Malformed JSON — fall through to default
+    }
+  }
+
+  // Structured results (peer messages, receipts, any JSON) read as sentences and key: value lines.
+  if (!options.failed) {
+    const readable = readableContent(content);
+    if (readable !== null) {
+      if (!compact) return { output: boundExpandedOutput(readable), truncated: false, totalChars };
+      const preview = previewLines(readable, 'head');
+      return {
+        output: preview.kept.join('\n'),
+        truncated: !preview.complete,
+        totalChars,
+        ...(preview.complete ? {} : { expandedOutput: boundExpandedOutput(readable) }),
+      };
     }
   }
 
