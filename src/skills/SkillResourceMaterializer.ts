@@ -142,7 +142,9 @@ async function verifyPackage(root: string, snapshot: Snapshot): Promise<void> {
       if (!entry.isFile() || !resource) throw new Error('Unexpected file in skill resource manifest.');
       const bytes = await readBounded(filename, resource.bytes);
       if (!bytes || bytes.byteLength !== resource.bytes || digest(bytes) !== resource.sha256) throw new Error('Corrupt skill resource digest or bytes.');
-      if (((await lstat(filename)).mode & 0o777) !== fileMode(bytes)) throw new Error('Corrupt skill resource permissions.');
+      // Windows reports no POSIX permission bits (files read as 0o666 or 0o444), so the
+      // owner-only modes written here can only be checked on POSIX systems.
+      if (process.platform !== 'win32' && ((await lstat(filename)).mode & 0o777) !== fileMode(bytes)) throw new Error('Corrupt skill resource permissions.');
       visited.add(relative);
     }
   };

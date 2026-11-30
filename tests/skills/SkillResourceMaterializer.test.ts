@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { lstat, mkdtemp, mkdir, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdtemp, mkdir, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -173,6 +173,22 @@ describe('pinned skill resource materializer', () => {
     await materializer.materialize(archive);
     await writeFile(path.join(partition, 'publication.json'), JSON.stringify({ version: 1, directory: '../outside' }));
     await expect(materializer.materialize(archive)).rejects.toThrow(/publication|directory|path|escape/i);
+  });
+
+  it('verifies a package on Windows, where files report no POSIX permission bits (#770)', async () => {
+    const { materializer, archive } = await fixture();
+    const resourceRoot = await materializer.materialize(archive);
+    for (const resource of archive.files.keys()) await chmod(path.join(resourceRoot, resource), 0o666);
+    await expect(materializer.verify(archive, resourceRoot)).rejects.toThrow('Corrupt skill resource permissions.');
+
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { ...platform, value: 'win32' });
+    try {
+      await expect(materializer.verify(archive, resourceRoot)).resolves.toBeUndefined();
+      await expect(materializer.materialize(archive)).resolves.toBe(resourceRoot);
+    } finally {
+      Object.defineProperty(process, 'platform', platform);
+    }
   });
 
   it('validates an existing root without creating or repairing a deleted publication', async () => {
