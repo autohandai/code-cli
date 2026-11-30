@@ -427,6 +427,7 @@ export class SlashCommandHandler {
             onMobileConnected: this.ctx.onMobileConnected,
             onMobileDisconnected: this.ctx.onMobileDisconnected,
             applyPermissionMode: this.ctx.applyMobilePermissionMode,
+            mobileMcpServers: this.ctx.mobileMcpServers,
           }, args);
         }
         case '/handoff': {
@@ -478,6 +479,7 @@ export class SlashCommandHandler {
             onMobileConnected: this.ctx.onMobileConnected,
             onMobileDisconnected: this.ctx.onMobileDisconnected,
             applyPermissionMode: this.ctx.applyMobilePermissionMode,
+            mobileMcpServers: this.ctx.mobileMcpServers,
             isFeatureEnabled: this.ctx.isFeatureEnabled,
             trackFeatureActivation: this.ctx.trackFeatureActivation,
           }, args);

@@ -41,6 +41,7 @@ import {
 } from '../mobile/MobileRelay.js';
 import { MobileTerminalReporter } from '../mobile/MobileTerminalReporter.js';
 import { mobilePairingOptions, MOBILE_COMMAND_USAGE } from '../mobile/MobileCommand.js';
+import type { MobileMcpServersSource } from '../mobile/MobileMcpServers.js';
 
 export const metadata: SlashCommand = {
   command: '/go',
@@ -88,6 +89,8 @@ interface GoContext {
   ) => void;
   onMobileRelayReady?: (controller: MobileRelayController) => void;
   applyPermissionMode?: (mode: MobilePermissionMode) => MobilePermissionModeChange;
+  /** This session's MCP servers, shown on the phone under Connectors. */
+  mobileMcpServers?: MobileMcpServersSource;
   onMobileConnected?: (message: string) => void;
   onMobileDisconnected?: (message: string) => void;
 }
@@ -296,6 +299,7 @@ export async function go(ctx: GoContext, args: string[] = []): Promise<string | 
         onMobileConnected: ctx.onMobileConnected,
         onMobileDisconnected: ctx.onMobileDisconnected,
         applyPermissionMode: ctx.applyPermissionMode,
+        ...(ctx.mobileMcpServers ? { mcpServers: ctx.mobileMcpServers } : {}),
         ...(terminalReporter ? { terminalReporter } : {}),
       });
       ctx.onMobileRelayReady?.(relay);
