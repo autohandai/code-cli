@@ -1726,6 +1726,11 @@ export function AgentUI({
       copyToClipboard(text, { write: data => stdout.write(data) });
       return true;
     }
+    // A click on a group's summary line opens or closes the group; a click on one of its calls opens that call.
+    if (fullScreenTranscript.toggleGroupAt(viewRow)) {
+      redrawFullScreen(value => value + 1);
+      return true;
+    }
     const detailsId = fullScreenTranscript.detailsAt(viewRow);
     if (!detailsId) return true;
     if (liveCommandsRef.current.some(command => command.id === detailsId)) onToggleLiveCommandExpandedRef.current?.(detailsId);

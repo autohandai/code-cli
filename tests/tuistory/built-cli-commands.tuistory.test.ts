@@ -1120,13 +1120,12 @@ describe('interactive built CLI Tuistory tests: steering, caret, slash commands,
     await session.waitForText('All four notes are read.', { timeout: 60_000 });
 
     const output = session.readAll();
-    expect(output).toContain('✔ read_file (4)');
-    expect(output.match(/✔ read_file/g) ?? []).toHaveLength(1);
+    // One summary line, then each read on a ⎿ row, as in the full-screen transcript.
+    expect(output.match(/Read 4 files/g) ?? []).toHaveLength(1);
     expect(output).toContain('alpha.txt, beta.txt (+2 more)');
     for (const file of files) {
-      expect(output).toMatch(new RegExp(`[├└] ${file} —`));
+      expect(output).toMatch(new RegExp(`⎿ ${file} · `));
     }
-    expect(output.match(/└ (?:alpha|beta|gamma|delta)\.txt —/g) ?? []).toHaveLength(1);
     await exitInteractive(session);
   }, 90_000);
 

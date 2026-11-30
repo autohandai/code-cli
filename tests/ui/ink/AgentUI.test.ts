@@ -1221,11 +1221,11 @@ describe('AgentUI grouped tool batch rendering', () => {
     );
 
     const output = stripAnsi(lastFrame() ?? '');
-    expect(output).toContain('✔ read_file (2)');
-    expect(output).toContain('├ src/a.ts');
-    expect(output).toContain('10 lines - 120 B');
-    expect(output).toContain('└ src/b.ts');
-    expect(output.match(/read_file/g)).toHaveLength(1);
+    // The same summary line and ⎿ rows as the full-screen transcript.
+    expect(output).toContain('Read 2 files');
+    expect(output).toContain('  ⎿ src/a.ts · 10 lines - 120 B');
+    expect(output).toContain('  ⎿ src/b.ts · 20 lines - 240 B');
+    expect(output).not.toContain('read_file');
   });
 
   it('collapses batch groups beyond four visible items', () => {
@@ -1270,11 +1270,11 @@ describe('AgentUI grouped tool batch rendering', () => {
     );
 
     const output = stripAnsi(lastFrame() ?? '');
-    expect(output).toContain('✔ read_file (6)');
-    expect(output).toContain('a.ts');
-    expect(output).toContain('d.ts');
+    expect(output).toContain('Read 6 files');
+    expect(output).toContain('  ⎿ a.ts');
+    expect(output).toContain('  ⎿ d.ts');
     expect(output).not.toContain('e.ts');
-    expect(output).toContain('+2 more');
+    expect(output).toContain('  ⎿ +2 more');
   });
 });
 

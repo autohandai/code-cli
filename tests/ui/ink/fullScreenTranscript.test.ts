@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FullScreenTranscript } from '../../../src/ui/ink/fullScreenTranscript.js';
+import { FullScreenTranscript, type FullScreenMessage } from '../../../src/ui/ink/fullScreenTranscript.js';
 import type { ChatLogMessage } from '../../../src/session/chatLog.js';
 
 const messages: ChatLogMessage[] = Array.from({ length: 100 }, (_, i) => ({ role: 'assistant', content: `Message ${i} with enough words to wrap on narrow terminals.` }));
@@ -156,9 +156,13 @@ describe('full-screen transcript viewport', () => {
 describe('full-screen transcript tool results', () => {
   it('marks a tool the user interrupted differently from one that failed', () => {
     const model = new FullScreenTranscript();
+    // Narration between them keeps each result on its own rather than in a group.
+    const said = (content: string): ChatLogMessage => ({ role: 'assistant', content, renderMarkdown: false });
     model.update([
       { role: 'tool', tool: 'read_file', success: true, content: 'ok' },
+      said('next'),
       { role: 'tool', tool: 'write_file', success: false, content: 'permission denied' },
+      said('then'),
       { role: 'tool', tool: 'run_command', success: false, interrupted: true, content: 'Interrupted' },
     ], 60);
     const lines = model.view(20).lines.map(line => line.replace(/\u001B\[[0-9;]*m/g, ''));
@@ -197,6 +201,98 @@ describe('full-screen transcript tool results', () => {
     model.update([{ role: 'tool', tool: 'run_command', success: false, content: 'Denied by auto mode: [Destructive or Unwanted Actions]' }], 80);
     const lines = model.view(20).lines.map(line => line.replace(/\u001B\[[0-9;]*m/g, ''));
     expect(lines.slice(0, 2)).toEqual(['× run_command', '  ⎿ Denied by auto mode: [Destructive or Unwanted Actions]']);
+  });
+
+  describe('consecutive calls', () => {
+    const strip = (lines: string[]) => lines.map(line => line.replace(/\u001B\[[0-9;]*m/g, ''));
+    const turn = (): FullScreenMessage[] => [
+      { role: 'assistant', content: 'Checking the tree.', renderMarkdown: false },
+      { role: 'tool_call', tool: 'run_command', content: 'git status' },
+      { role: 'tool', tool: 'run_command', success: true, detailsId: 'out-1', content: '$ git status --short\n M src/a.ts\n?? src/b.ts' },
+      { role: 'tool', tool: 'run_command', success: true, content: '$ ls\nsrc' },
+      { role: 'tool', tool: 'run_command', success: false, content: '$ npm test\nexit code 1' },
+      { role: 'tool', tool: 'read_file', success: true, content: 'src/a.ts\n  3 lines - 40 B' },
+      { role: 'tool', tool: 'run_command', success: false, content: "Tool 'run_command' was denied by the permission policy." },
+      { role: 'assistant', content: 'Done.', renderMarkdown: false },
+    ];
+
+    it('sum up under one line, each call on its own ⎿ line', () => {
+      const model = new FullScreenTranscript();
+      model.update(turn(), 80);
+      const rows = strip(model.view(30).lines);
+      const start = rows.indexOf('Ran 3 shell commands, read 1 file, did not run 1 other call');
+      expect(start).toBeGreaterThan(0);
+      expect(rows.slice(start, start + 7)).toEqual([
+        'Ran 3 shell commands, read 1 file, did not run 1 other call',
+        '  ⎿ $ git status --short  ▸ Click or Ctrl+O to expand',
+        '  ⎿ $ ls',
+        '  ⎿ × $ npm test',
+        '  ⎿ src/a.ts',
+        "  ⎿ × Tool 'run_command' was denied by the permission policy.",
+        '',
+      ]);
+      expect(rows.join('\n')).not.toContain('… run_command');
+    });
+
+    it('open as a group on a click on the summary, showing each call in full, and close again', () => {
+      const model = new FullScreenTranscript();
+      model.update(turn(), 80);
+      const summaryRow = strip(model.view(30).lines).indexOf('Ran 3 shell commands, read 1 file, did not run 1 other call');
+      expect(model.toggleGroupAt(summaryRow + 1)).toBe(false);
+      expect(model.toggleGroupAt(summaryRow)).toBe(true);
+      const open = strip(model.view(30).lines);
+      expect(open.slice(summaryRow, summaryRow + 6)).toEqual([
+        'Ran 3 shell commands, read 1 file, did not run 1 other call',
+        '  ⎿ $ git status --short',
+        '     M src/a.ts',
+        '    ?? src/b.ts',
+        '    ▸ Click or Ctrl+O to expand',
+        '  ⎿ $ ls',
+      ]);
+      expect(model.toggleGroupAt(summaryRow)).toBe(true);
+      expect(strip(model.view(30).lines)[summaryRow + 2]).toBe('  ⎿ $ ls');
+    });
+
+    it('close again on a second click after the UI has re-rendered the open group', () => {
+      const model = new FullScreenTranscript();
+      const messages = turn();
+      model.update(messages, 80);
+      const summaryRow = strip(model.view(20).lines).indexOf('Ran 3 shell commands, read 1 file, did not run 1 other call');
+      expect(model.toggleGroupAt(summaryRow)).toBe(true);
+      // The UI renders again with a new array holding the same messages.
+      model.update([...messages], 80);
+      const open = strip(model.view(20).lines);
+      expect(open[summaryRow]).toBe('Ran 3 shell commands, read 1 file, did not run 1 other call');
+      expect(open).toContain('     M src/a.ts');
+      expect(model.toggleGroupAt(summaryRow)).toBe(true);
+      model.update([...messages], 80);
+      expect(strip(model.view(20).lines)).not.toContain('     M src/a.ts');
+    });
+
+    it('open a single call from its own row', () => {
+      const model = new FullScreenTranscript();
+      model.update(turn(), 80);
+      const rows = strip(model.view(30).lines);
+      expect(model.detailsAt(rows.findIndex(row => row.startsWith('  ⎿ $ git status --short')))).toBe('out-1');
+      expect(model.detailsAt(rows.indexOf('  ⎿ $ ls'))).toBeUndefined();
+    });
+
+    it('show an opened call in full inside its group', () => {
+      const model = new FullScreenTranscript();
+      const messages = turn();
+      messages[2] = { ...messages[2], expanded: true, content: '$ git status --short\n M src/a.ts\n?? src/b.ts\n?? src/c.ts' };
+      model.update(messages, 80);
+      const rows = strip(model.view(30).lines);
+      // As for a single result, "collapse" comes first and the details follow it.
+      const start = rows.indexOf('  ⎿ ▾ Click or Ctrl+O to collapse');
+      expect(rows.slice(start, start + 5)).toEqual([
+        '  ⎿ ▾ Click or Ctrl+O to collapse',
+        '    $ git status --short',
+        '     M src/a.ts',
+        '    ?? src/b.ts',
+        '    ?? src/c.ts',
+      ]);
+    });
   });
 
   it('puts the reason a script stopped under ⎿, not on the line with its name', () => {
@@ -504,6 +600,7 @@ describe('full-screen transcript selection', () => {
       model.update([
         { role: 'tool_call', tool: 'run_tool_script', content: 'Inspect active goal state' },
         { role: 'tool', tool: 'run_tool_script', detailsId: 'script-1', content: '1 tool call (get_goal ×1) · 72ms' },
+        { role: 'assistant', content: 'Reading the file.', renderMarkdown: false },
         { role: 'tool', tool: 'read_file', content: 'no details here' },
       ], 80);
       const rows = plain(model.view(20).lines);

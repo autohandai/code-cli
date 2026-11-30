@@ -7,11 +7,15 @@ import wrapAnsi from 'wrap-ansi';
 import type { ChatLogMessage } from '../../session/chatLog.js';
 import { formatAssistantMarkdown } from '../terminalMarkdown.js';
 import { detailsHint, hasToolDisplayLabel, toolDisplayLabel, type DetailsHint } from '../toolLabels.js';
+import { groupToolRuns, isBlockedResult, summarizeToolCalls } from '../toolCallGroups.js';
 
 export interface FullScreenMessage extends ChatLogMessage {
   detailsId?: string;
   /** The content is the result's full details, shown in the place of its summary. */
   expanded?: boolean;
+  /** A group of consecutive calls, derived at render time; `content` is its summary line. */
+  calls?: FullScreenMessage[];
+  groupId?: string;
 }
 
 export interface TranscriptRow {
@@ -23,7 +27,10 @@ interface FormattedMessage {
   lines: string[];
   searchText: string;
   rowEnds: number[];
-  hint?: DetailsHint;
+  /** What the layout depends on besides the message: its details hint, or a group's open state and hints. */
+  signature: string;
+  /** For a group: the details id each row opens, so a click on a call opens that call. */
+  rowDetails?: (string | undefined)[];
 }
 
 interface Entry extends FormattedMessage {
@@ -81,20 +88,56 @@ function treeLines(body: string[], width: number): string[] {
   return rows;
 }
 
+/** A result's summary (completing a translated label, as in "Ran script · 2 tool calls") and the lines under it. */
+function splitResult(message: FullScreenMessage): { summary: string; rest: string[] } {
+  // A failure has no summary: its reason is the result.
+  if (hasToolDisplayLabel(message.tool) && message.success !== false) {
+    const [summary = '', ...rest] = message.content.split('\n');
+    return { summary, rest };
+  }
+  return { summary: '', rest: message.content ? message.content.split('\n') : [] };
+}
+
+/** An open result keeps "collapse" beside its name; a closed one ends with how to open it. */
+function withHint(rest: string[], hint: DetailsHint | undefined): string[] {
+  const hintRow = hint ? [detailsHint(hint)] : [];
+  return hint === 'collapse' ? [...hintRow, ...rest] : [...rest, ...hintRow];
+}
+
+function statusMark(message: FullScreenMessage): string {
+  return message.interrupted ? '⊘' : message.success === false ? '×' : '✓';
+}
+
 /** A finished result: its status and name, then what it returned in a ⎿ tree, then how to open or close its details. */
 function formatToolResult(message: FullScreenMessage, hint: DetailsHint | undefined, width: number): string[] {
-  const status = message.interrupted ? '⊘' : message.success === false ? '×' : '✓';
   const label = toolDisplayLabel(message.tool, 'done');
-  // A translated label reads as the start of a sentence the result's own summary line completes.
-  // A failure has no summary: its reason is the result, under ⎿.
-  const [summary, ...rest] = hasToolDisplayLabel(message.tool) && message.success !== false
-    ? message.content.split('\n')
-    : ['', ...(message.content ? message.content.split('\n') : [])];
-  const header = summary ? `${status} ${label} · ${summary}` : `${status} ${label}`;
-  const hintRow = hint ? [detailsHint(hint)] : [];
-  // An open result keeps "collapse" beside its name; a closed one ends with how to open it.
-  const body = hint === 'collapse' ? [...hintRow, ...rest] : [...rest, ...hintRow];
-  return [...wrapAnsi(header, width, { hard: true, trim: false }).split('\n'), ...treeLines(body, width)];
+  const { summary, rest } = splitResult(message);
+  const header = summary ? `${statusMark(message)} ${label} · ${summary}` : `${statusMark(message)} ${label}`;
+  return [...wrapAnsi(header, width, { hard: true, trim: false }).split('\n'), ...treeLines(withHint(rest, hint), width)];
+}
+
+/**
+ * Consecutive calls under one summary line. Closed, each call is one ⎿ row naming what it did;
+ * open, each shows what it returned. A call opened on its own shows in full either way.
+ */
+function formatToolGroup(group: FullScreenMessage, open: boolean, hints: readonly (DetailsHint | undefined)[], width: number): { lines: string[]; rowDetails: (string | undefined)[] } {
+  const lines = wrapAnsi(group.content, width, { hard: true, trim: false }).split('\n');
+  const rowDetails: (string | undefined)[] = lines.map(() => undefined);
+  (group.calls ?? []).forEach((call, index) => {
+    const { summary, rest } = splitResult(call);
+    const [first = call.tool ?? 'Tool', ...more] = summary ? [`${toolDisplayLabel(call.tool, 'done')} · ${summary}`, ...rest] : rest;
+    const mark = call.success === false || call.interrupted ? `${statusMark(call)} ` : '';
+    const hint = hints[index];
+    let callLines: string[];
+    if (hint === 'collapse') callLines = [detailsHint(hint), `${mark}${first}`, ...more];
+    else if (open) callLines = [`${mark}${first}`, ...withHint(more, hint)];
+    // Closed, a call is one row; one with details says how to open them at its end.
+    else callLines = [hint ? `${mark}${first}  ${detailsHint(hint)}` : `${mark}${first}`];
+    const rows = treeLines(callLines, width);
+    lines.push(...rows);
+    rowDetails.push(...rows.map(() => call.detailsId));
+  });
+  return { lines: [...lines, ''], rowDetails: [...rowDetails, undefined] };
 }
 
 function formatMessage(message: FullScreenMessage, width: number, hint?: DetailsHint): string[] {
@@ -111,7 +154,16 @@ function formatMessage(message: FullScreenMessage, width: number, hint?: Details
   else if (message.role === 'tool_call') text = hasToolDisplayLabel(message.tool)
     ? `… ${toolDisplayLabel(message.tool, 'running')} · ${text}`
     : `… ${message.tool ?? 'Tool'} ${text}`;
-  else if (message.role === 'tool_batch') text = (message.groups ?? []).flatMap(group => group.items.map(item => `${item.success ? '✓' : '×'} ${item.label}${item.detail ? ` · ${item.detail}` : ''}`)).join('\n');
+  else if (message.role === 'tool_batch') {
+    // Parallel calls read like consecutive ones: a summary line, then each call on a ⎿ row.
+    const items = (message.groups ?? []).flatMap(group => group.items);
+    const summary = summarizeToolCalls(items.map(item => ({
+      tool: item.tool, success: item.success,
+      blocked: isBlockedResult({ role: 'tool', tool: item.tool, success: item.success, content: item.detail ?? item.label }),
+    })));
+    const rows = items.map(item => `${item.success ? '' : '× '}${item.label}${item.detail ? ` · ${item.detail}` : ''}`);
+    return [...wrapAnsi(summary, width, { hard: true, trim: false }).split('\n'), ...rows.flatMap(row => treeLines([row], width)), ''];
+  }
   else if (message.role === 'thinking') text = `Thinking · ${text}`;
   const lines = [...wrapAnsi(text, width, { hard: true, trim: false }).split('\n'), ''];
   return message.role === 'user' ? ['', ...lines] : lines;
@@ -146,6 +198,30 @@ export class FullScreenTranscript {
   private selection: { anchor: SelectionPoint; focus: SelectionPoint } | null = null;
   /** Set after a drag copied text; the frame shows it until the next selection. */
   copiedSelection = false;
+  /** Groups of consecutive calls, kept so an unchanged group keeps its layout. */
+  private groups = new Map<string, FullScreenMessage>();
+  private openGroups = new Set<string>();
+  private lastMessages: readonly FullScreenMessage[] = [];
+
+  /** Opens or closes a group of calls when the row is its summary line. */
+  toggleGroupAt(viewRow: number): boolean {
+    if (viewRow < 0 || viewRow >= this.height) return false;
+    const located = this.locate(this.viewStart + viewRow);
+    const groupId = located?.entry.message.groupId;
+    if (!located || groupId === undefined || located.row !== 0) return false;
+    if (!this.openGroups.delete(groupId)) this.openGroups.add(groupId);
+    this.update(this.lastMessages, this.width);
+    return true;
+  }
+
+  /** The entry showing a result: its own, or the group it was gathered into. */
+  private entryIndexFor(detailsId: string | undefined): number {
+    for (let index = this.entries.length - 1; index >= 0; index -= 1) {
+      const message = this.entries[index]!.message;
+      if (message.detailsId === detailsId || (detailsId !== undefined && message.calls?.some(call => call.detailsId === detailsId))) return index;
+    }
+    return -1;
+  }
 
   focusDetails(id: string | undefined): void {
     if (id === this.detailsId) return;
@@ -160,7 +236,7 @@ export class FullScreenTranscript {
       tailGap: this.tailGap, tailTotal: this.tailTotal, tailHeight: this.tailHeight,
     };
     this.following = false;
-    let index = this.entries.map(entry => entry.message.detailsId).lastIndexOf(id);
+    let index = this.entryIndexFor(id);
     if (index < 0) index = this.entries.length - 1;
     const start = this.entries[index - 1]?.end ?? 0;
     // Every entry ends in a blank separator row, which need not be on screen.
@@ -178,7 +254,7 @@ export class FullScreenTranscript {
   private restoreViewBeforeDetails(closedId: string | undefined): void {
     const before = this.beforeDetails;
     this.beforeDetails = null;
-    const index = this.entries.map(entry => entry.message.detailsId).lastIndexOf(closedId);
+    const index = this.entryIndexFor(closedId);
     const start = this.entries[index - 1]?.end ?? 0;
     if (!before || index < 0 || (!before.following && (start < before.offset || start >= before.offset + this.height))) {
       this.follow();
@@ -256,16 +332,25 @@ export class FullScreenTranscript {
     let end = 0;
     // Ctrl+O opens the latest result that has details; the others open with a click only.
     const latestExpandable = messages.filter(message => message.role === 'tool' && message.detailsId !== undefined && !message.expanded).at(-1);
-    this.entries = messages.map(message => {
-      const hint: DetailsHint | undefined = message.role !== 'tool' || message.detailsId === undefined
-        ? undefined
-        : message.expanded ? 'collapse' : message === latestExpandable ? 'expandLatest' : 'expand';
+    const hintFor = (message: FullScreenMessage): DetailsHint | undefined => message.role !== 'tool' || message.detailsId === undefined
+      ? undefined
+      : message.expanded ? 'collapse' : message === latestExpandable ? 'expandLatest' : 'expand';
+    this.lastMessages = messages;
+    this.entries = groupToolRuns(messages, this.groups).map(message => {
+      const open = message.groupId !== undefined && this.openGroups.has(message.groupId);
+      const hints = message.calls?.map(hintFor);
+      const hint = hintFor(message);
+      const signature = hints ? `${open}|${hints.join(',')}` : hint ?? '';
       let formatted = this.cache.get(message);
-      if (!formatted || formatted.hint !== hint) {
-        const lines = formatMessage(message, width, hint);
+      if (!formatted || formatted.signature !== signature) {
+        const group = hints ? formatToolGroup(message, open, hints, width) : undefined;
+        const lines = group?.lines ?? formatMessage(message, width, hint);
         const plainLines = lines.map(line => stripAnsi(line).toLocaleLowerCase());
         let rowEnd = 0;
-        formatted = { lines, searchText: plainLines.join('\n'), rowEnds: plainLines.map(line => rowEnd += line.length + 1), hint };
+        formatted = {
+          lines, searchText: plainLines.join('\n'), rowEnds: plainLines.map(line => rowEnd += line.length + 1), signature,
+          ...(group ? { rowDetails: group.rowDetails } : {}),
+        };
         this.cache.set(message, formatted);
       }
       end += formatted.lines.length;
@@ -382,7 +467,8 @@ export class FullScreenTranscript {
   detailsAt(viewRow: number): string | undefined {
     if (viewRow < 0 || viewRow >= this.height) return undefined;
     const located = this.locate(this.viewStart + viewRow);
-    return located?.text ? located.entry.message.detailsId : undefined;
+    if (!located?.text) return undefined;
+    return located.entry.rowDetails ? located.entry.rowDetails[located.row] : located.entry.message.detailsId;
   }
 
   private pointAt(viewRow: number, column: number): SelectionPoint {
@@ -412,12 +498,12 @@ export class FullScreenTranscript {
     return low;
   }
 
-  private locate(line: number): { entry: Entry; text: string } | undefined {
+  private locate(line: number): { entry: Entry; text: string; row: number } | undefined {
     const index = this.entryIndexAt(line);
     const entry = this.entries[index];
     if (!entry || line < 0) return undefined;
     const before = index > 0 ? this.entries[index - 1].end : 0;
-    return { entry, text: entry.lines[line - before] ?? '' };
+    return { entry, text: entry.lines[line - before] ?? '', row: line - before };
   }
 
   private plainLine(line: number): string {

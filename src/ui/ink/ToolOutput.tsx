@@ -20,6 +20,7 @@ import { ComputerUseProgress } from './ComputerUseProgress.js';
 import { isComputerUseStep } from '../../computer/computerUseOutput.js';
 import type { OutputLayout } from './mouseInput.js';
 import { toolDisplayLabel } from '../toolLabels.js';
+import { isBlockedResult, summarizeToolCalls } from '../toolCallGroups.js';
 
 /** Tools whose JSON results are painted as panels instead of printed verbatim. */
 const TEAM_TASK_TOOLS = new Set([
@@ -573,49 +574,41 @@ export const ToolOutputStatic = memo(ToolOutputComponent, (prev, next) =>
 const MAX_VISIBLE_PER_GROUP = 4;
 
 /**
- * Renders a grouped batch of parallel tool calls.
- * Groups same-type tools together with tree-style connectors.
+ * Renders a batch of parallel tool calls the way the full-screen transcript shows consecutive
+ * calls: one summary line ("Read 3 files, ran 1 shell command"), then each call on a ⎿ row.
  *
  * Memoized so it does not re-execute when parent re-renders on resize.
  */
 function ToolOutputBatchStaticComponent({ entry }: { entry: ToolOutputBatchEntry }) {
   const { colors } = useTheme();
   const { groups } = entry;
+  const summary = summarizeToolCalls(groups.flatMap(group => group.items.map(item => ({
+    tool: item.tool,
+    success: item.success,
+    blocked: isBlockedResult({ role: 'tool', tool: item.tool, success: item.success, content: item.detail ?? item.label }),
+  }))));
 
   return (
     <Box flexDirection="column" marginBottom={1}>
+      <Text color={colors.muted}>{summary}</Text>
       {groups.map((group, gi) => {
-        const isLastGroup = gi === groups.length - 1;
         const visible = group.items.slice(0, MAX_VISIBLE_PER_GROUP);
         const hidden = group.items.length - visible.length;
 
         return (
           <Box key={`${group.tool}-${gi}`} flexDirection="column">
-            {/* Group header: ✔ read_file (3) */}
-            <Box>
-              <Text color={group.items.every(i => i.success) ? colors.success : colors.error}>
-                {group.items.every(i => i.success) ? '✔' : '✖'}
-              </Text>
-              <Text bold> {group.tool}</Text>
-              {group.items.length > 1 && (
-                <Text color={colors.muted}> ({group.items.length})</Text>
-              )}
-            </Box>
-
-            {/* Individual items with tree connectors */}
             {visible.map((item, ii) => {
-              const isLast = ii === visible.length - 1 && hidden === 0;
-              const connector = isLast && isLastGroup ? '  └ ' : '  ├ ';
               const shouldRenderDiffDetail = item.detail && isDiffTool(item.tool);
               return (
                 <Box key={`${item.label}-${ii}`} flexDirection="column">
                   <Box>
-                    <Text color={colors.muted}>{connector}</Text>
+                    <Text color={colors.muted}>{'  ⎿ '}</Text>
+                    {!item.success && <Text color={colors.error}>× </Text>}
                     <Text color={item.success ? colors.toolOutput : colors.error}>
                       {renderTerminalMarkdown(item.label)}
                     </Text>
                     {item.detail && !shouldRenderDiffDetail && (
-                      <Text color={colors.muted}> — {renderTerminalMarkdown(item.detail)}</Text>
+                      <Text color={colors.muted}> · {renderTerminalMarkdown(item.detail)}</Text>
                     )}
                   </Box>
                   {shouldRenderDiffDetail && (
@@ -627,10 +620,9 @@ function ToolOutputBatchStaticComponent({ entry }: { entry: ToolOutputBatchEntry
               );
             })}
 
-            {/* Collapsed indicator */}
             {hidden > 0 && (
               <Box>
-                <Text color={colors.muted}>  └ +{hidden} more</Text>
+                <Text color={colors.muted}>  ⎿ +{hidden} more</Text>
               </Box>
             )}
           </Box>
