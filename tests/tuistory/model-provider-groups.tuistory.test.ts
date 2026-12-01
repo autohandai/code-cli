@@ -220,6 +220,9 @@ describe('/model provider and Autohand plan journeys Tuistory', () => {
     expect(models).toContain('qwen3.8-27b');
     expect(models).not.toContain('Moa (Thinking)');
     await session.type('3');
+    const efforts = await session.text({ timeout: 30_000, waitFor: text => text.includes('Select reasoning effort level') });
+    expect(efforts).toMatch(/▸\s+3\.\s+high/u);
+    await session.press('enter');
     await session.text({ timeout: 30_000, waitFor: text => text.includes('grok-4.7') && text.includes('❯') });
     const config = JSON.parse(await readFile(state.configPath, 'utf8'));
     expect(config.autohandai.model).toBe('grok-4.7');
