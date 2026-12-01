@@ -9,6 +9,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import chalk from 'chalk';
 import type { GitIgnoreParser } from '../../utils/gitIgnore.js';
+import { killAfter } from '../../utils/processTimeout.js';
 
 /**
  * WorkspaceFileCollector module
@@ -314,7 +315,6 @@ export class WorkspaceFileCollector {
       const settle = (): void => {
         if (settled) return;
         settled = true;
-        clearTimeout(budgetTimer);
         resolve(files);
       };
       const collect = (text: string): void => {
@@ -331,13 +331,13 @@ export class WorkspaceFileCollector {
 
       // Settle on the budget rather than on 'close': a killed git may leave a
       // grandchild holding the stdout pipe, and 'close' would wait for it.
-      const budgetTimer = setTimeout(() => {
+      // killAfter releases the watchdog itself once the child closes or errors.
+      killAfter(proc, Math.max(0, deadline - Date.now()), () => {
         proc.kill('SIGKILL');
         // Keep only complete lines; the kill may have landed mid-entry.
         collect(stdout.endsWith('\n') ? stdout : stdout.slice(0, stdout.lastIndexOf('\n') + 1));
         settle();
-      }, Math.max(0, deadline - Date.now()));
-      budgetTimer.unref?.();
+      });
 
       proc.stdout?.on('data', (chunk) => {
         stdout += chunk.toString();

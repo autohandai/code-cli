@@ -100,6 +100,7 @@ import {
   normalizeCustomProviderId,
   toCustomProviderName,
 } from "../../providers/customProviders.js";
+import { discardResponseBody } from "../../utils/responseBody.js";
 
 /**
  * ProviderConfigManager module
@@ -1067,6 +1068,8 @@ export class ProviderConfigManager {
                 [],
               getProviderModelIds("ollama"),
             );
+        } else {
+          discardResponseBody(response);
         }
       } catch {
         console.log(
@@ -1369,6 +1372,8 @@ export class ProviderConfigManager {
               [],
             getProviderModelIds("mlx"),
           );
+        } else {
+          discardResponseBody(response);
         }
       } catch {
         console.log(
@@ -1844,6 +1849,8 @@ export class ProviderConfigManager {
               );
               return;
             }
+          } else {
+            discardResponseBody(response);
           }
         } catch {
           // Fall through to manual input
@@ -2452,6 +2459,7 @@ export class ProviderConfigManager {
     try {
       const response = await fetch(`${provider.baseUrl}/models`, { headers });
       if (!response.ok) {
+        discardResponseBody(response);
         return {
           valid: false,
           error: t("providers.custom.verificationFailedStatus", {
@@ -3912,6 +3920,7 @@ export class ProviderConfigManager {
       });
 
       if (response.ok) {
+        discardResponseBody(response);
         return { valid: true };
       }
 
