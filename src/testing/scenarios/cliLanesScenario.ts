@@ -33,6 +33,22 @@ export function laneTurns(workDelayMs = 2_500) {
   ];
 }
 
+export const BARE_SEARCH_CALL_ID = 'bare-search';
+
+/**
+ * The reported failure: the model first calls tool_search as a bare global inside a script,
+ * then opens the lane once the error says how tools are called.
+ */
+export function laneTurnsAfterBareSearch(workDelayMs = 2_500) {
+  return [
+    {
+      content: 'Looking for the lane tool.',
+      toolCall: { id: BARE_SEARCH_CALL_ID, name: 'run_tool_script', args: { script: "return await tool_search({ query: 'lane' });" } },
+    },
+    ...laneTurns(workDelayMs),
+  ];
+}
+
 export async function submitLanePrompt(session: Session): Promise<void> {
   await session.waitForText('❯', { timeout: 20_000 });
   await session.type(LANE_PROMPT);

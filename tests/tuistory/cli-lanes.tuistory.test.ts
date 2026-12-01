@@ -6,8 +6,8 @@
 import type { Session } from 'tuistory';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  LANE_DESCRIPTION, LANE_NAME, LANE_REPORT_REPLY, OPEN_LANE_CALL_ID,
-  laneTurns, lanesListRows, submitLanePrompt,
+  BARE_SEARCH_CALL_ID, LANE_DESCRIPTION, LANE_NAME, LANE_REPORT_REPLY, OPEN_LANE_CALL_ID,
+  laneTurns, laneTurnsAfterBareSearch, lanesListRows, submitLanePrompt,
 } from '../../src/testing/scenarios/cliLanesScenario.js';
 import {
   createMockAutohandAINativeSequenceServer, createTempAutohandHome, exitInteractive,
@@ -69,10 +69,27 @@ describe('cli_lanes experiment', () => {
     await session.waitForText(LANE_REPORT_REPLY, { timeout: 30_000 });
 
     expect(systemPrompt(server)).toContain('### Lanes');
+    expect(systemPrompt(server)).toContain('await tools.delegate_task({');
     const requests = server.requests.map(messagesOf);
     const openResult = requests.flat().find(message => message.role === 'tool' && message.tool_call_id === OPEN_LANE_CALL_ID)?.content ?? '';
     expect(openResult).toContain(`Lane \\"${LANE_NAME}\\" is open and running in the background`);
     expect(requests.at(-1)?.some(message => message.role === 'user' && message.content?.includes(`Lane "${LANE_NAME}"`))).toBe(true);
+
+    await exitInteractive(session);
+  });
+
+  it('opens the lane after a script calls tool_search as a bare global, as code mode models did', async () => {
+    const { session, server } = await launch(true, laneTurnsAfterBareSearch());
+    await submitLanePrompt(session);
+
+    await session.waitForText(`○ ${LANE_NAME}`, { timeout: 30_000 });
+    await session.waitForText(`✓ ${LANE_NAME}`, { timeout: 30_000 });
+
+    const messages = server.requests.map(messagesOf).flat();
+    const searchResult = messages.find(message => message.role === 'tool' && message.tool_call_id === BARE_SEARCH_CALL_ID)?.content ?? '';
+    expect(searchResult).toContain('tool_search is a tool: call await tools.tool_search(args)');
+    const openResult = messages.find(message => message.role === 'tool' && message.tool_call_id === OPEN_LANE_CALL_ID)?.content ?? '';
+    expect(openResult).toContain(`Lane \\"${LANE_NAME}\\" is open and running in the background`);
 
     await exitInteractive(session);
   });

@@ -356,6 +356,19 @@ describe('runSandboxedScript', () => {
       expect(result.error).toContain('tool_search');
     });
 
+    // A model told to "use tool_search" wrote `await tool_search({...})` inside a script.
+    it.each([
+      ["return await tool_search({ query: 'lane' });", 'tool_search'],
+      ["return await delegate_task({ agent_name: 'helper', task: 'x' });", 'delegate_task'],
+    ])('says a bare %s call must go through tools', async (script, name) => {
+      const result = await run(script, { toolNames: ['tool_search', 'delegate_task', 'read_file'] });
+
+      expect(result).toMatchObject({ ok: false, errorKind: 'script' });
+      expect(result.error).toContain(`ReferenceError: '${name}' is not defined`);
+      expect(result.error).toContain(`${name} is a tool: call await tools.${name}(args)`);
+      expect(result.error).not.toContain('not Node.js');
+    });
+
     it('does not attach the Node.js hint to an ordinary undefined identifier', async () => {
       const result = await run('return nope + 1;');
 

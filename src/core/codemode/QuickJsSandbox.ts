@@ -312,7 +312,7 @@ function toGuestOutcome(outcome: SandboxToolOutcome | undefined, maxChars: numbe
   };
 }
 
-function describeGuestError(detail: unknown, limits: SandboxLimits, memoryExhausted: boolean): Failure {
+function describeGuestError(detail: unknown, limits: SandboxLimits, memoryExhausted: boolean, toolNames: ReadonlySet<string>): Failure {
   const outOfMemory = fail('limit', `The script exceeded its ${Math.round(limits.memoryBytes / MIB)} MiB memory limit.`);
   if (!isRecord(detail) || typeof detail.message !== 'string') {
     // With no memory left to build an error object, QuickJS throws a bare null.
@@ -324,7 +324,9 @@ function describeGuestError(detail: unknown, limits: SandboxLimits, memoryExhaus
   if (name === 'InternalError' && detail.message === 'out of memory') {
     return outOfMemory;
   }
-  const hint = name === 'ReferenceError' ? describeMissingHostGlobal(detail.message) : undefined;
+  const hint = name === 'ReferenceError'
+    ? describeToolCalledAsGlobal(detail.message, toolNames) ?? describeMissingHostGlobal(detail.message)
+    : undefined;
   const headline = `${name}: ${detail.message}${hint ? `\n${hint}` : ''}`;
   const stack = typeof detail.stack === 'string' ? scriptFrames(detail.stack) : '';
   return fail('script', stack && stack.length <= MAX_STACK_TRACE_CHARS ? `${headline}\n${stack}` : headline);
@@ -333,6 +335,13 @@ function describeGuestError(detail: unknown, limits: SandboxLimits, memoryExhaus
 /** Frames inside the bridge say nothing about the script; the `<input>` frames carry its line numbers. */
 function scriptFrames(stack: string): string {
   return stack.split('\n').filter((frame) => !frame.includes(BOOTSTRAP_FILE)).join('\n').trimEnd();
+}
+
+/** Prompts name tools such as `tool_search`, and models then call them as globals inside the script. */
+function describeToolCalledAsGlobal(message: string, toolNames: ReadonlySet<string>): string | undefined {
+  const identifier = /^'?([A-Za-z_$][\w$]*)'? is not defined$/u.exec(message)?.[1];
+  if (!identifier || !toolNames.has(identifier)) return undefined;
+  return `${identifier} is a tool: call await tools.${identifier}(args) inside the script.`;
 }
 
 /**
@@ -608,7 +617,7 @@ class GuestSession {
   private consumeGuestError(error: QuickJSHandle): Failure {
     try {
       const detail = this.inGuest(() => this.context.dump(error)) as unknown;
-      return this.stopped ?? describeGuestError(detail, this.limits, this.memory.exhausted);
+      return this.stopped ?? describeGuestError(detail, this.limits, this.memory.exhausted, this.allowedTools);
     } finally {
       error.dispose();
     }

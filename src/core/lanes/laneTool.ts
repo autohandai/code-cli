@@ -49,13 +49,25 @@ export function syncLaneTool(toolManager: LaneToolRegistry, enabled: boolean): v
   if (definition) toolManager.register(withLaneOption(definition, enabled));
 }
 
-/** Prompt guidance for lanes, present only when the advertised `delegate_task` can open one. */
-export function lanesPromptSection(definitions: readonly ToolDefinition[]): string[] {
+const LANE_ARGUMENTS = '`agent_name`, a self-contained `task` (the lane does not see this conversation), `lane_name` (short kebab-case, for example `flaky-test`) and `lane_description` (one line)';
+
+/**
+ * Prompt guidance for lanes, present only when the advertised `delegate_task` can open one.
+ * In code mode `delegate_task` is reached through `run_tool_script`, not as a native tool, so the
+ * guidance shows that call; naming the bare tool sent models searching for it instead.
+ */
+export function lanesPromptSection(definitions: readonly ToolDefinition[], options: { codeMode?: boolean } = {}): string[] {
   if (!definitions.some(hasLaneOption)) return [];
+  const howToOpen = options.codeMode
+    ? [
+      `To open a lane, call \`run_tool_script\` with a script that awaits \`tools.delegate_task\` with ${LANE_ARGUMENTS}, for example:`,
+      "`return await tools.delegate_task({ agent_name: 'implementer', task: 'Fix the flaky test in tests/sync.test.ts and run it', lane_name: 'flaky-test', lane_description: 'Fix the flaky sync test' });`",
+    ]
+    : [`To open a lane, call \`delegate_task\` with ${LANE_ARGUMENTS}.`];
   return [
     '### Lanes',
     'A lane is a named background agent that works on one task in parallel while this conversation continues. Open one only when the user asks for it, for example "open a new lane and fix the flaky test".',
-    'To open a lane, call `delegate_task` with `agent_name`, a self-contained `task` (the lane does not see this conversation), `lane_name` (short kebab-case, for example `flaky-test`) and `lane_description` (one line).',
+    ...howToOpen,
     `The call returns immediately. Tell the user the lane is open and continue; never wait for a lane, poll it, or redo its work. At most ${MAX_ACTIVE_LANES} lanes run at once and they share this working tree, so give parallel lanes separate files.`,
     'A finished lane reports back in a later message. Summarize that report for the user and verify its claims before relying on them.',
     '',

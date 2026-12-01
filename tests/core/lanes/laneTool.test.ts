@@ -27,8 +27,9 @@ function toolManager(): ToolManager {
   } as unknown as ConstructorParameters<typeof ToolManager>[0]);
 }
 
-function promptBuilder(definitions: ToolDefinition[], features: LoadedConfig['features'] = {}) {
+function promptBuilder(definitions: ToolDefinition[], features: LoadedConfig['features'] = {}, supportsNativeToolCalling = false) {
   return new SystemPromptBuilder({
+    supportsNativeToolCalling,
     runtime: { options: {}, workspaceRoot: '/fixture/workspace', config: { configPath: '/fixture/config.json', features } },
     getToolDefinitions: () => definitions,
     getContextMemories: vi.fn(async () => ''),
@@ -118,6 +119,12 @@ describe('lane option on delegate_task', () => {
   });
 });
 
+const lanesSectionOf = (prompt: string): string => {
+  const start = prompt.indexOf('### Lanes');
+  const end = prompt.indexOf('\n#', start + 1);
+  return prompt.slice(start, end === -1 ? undefined : end);
+};
+
 describe('lanes in the system prompt', () => {
   it('has no section unless delegate_task carries the lane option', () => {
     expect(lanesPromptSection(DEFAULT_TOOL_DEFINITIONS)).toEqual([]);
@@ -150,5 +157,30 @@ describe('lanes in the system prompt', () => {
     expect(prompt).toContain('### Lanes');
     expect(prompt).toContain('lane_name');
     expect(prompt).toMatch(/open a new lane/i);
+  });
+
+  // In code mode only run_tool_script, tool_search and ask_followup_question are native tools, so
+  // "call delegate_task" sent models searching for a tool they could not call directly.
+  it.each([
+    ['native tool calling', true],
+    ['text tool calling', false],
+  ])('in code mode with %s, shows how to open a lane from a script', async (_label, native) => {
+    const definitions = DEFAULT_TOOL_DEFINITIONS.map(definition =>
+      definition.name === 'delegate_task' ? withLaneOption(definition, true) : definition);
+    const prompt = await promptBuilder(definitions, { codeMode: true }, native).build();
+    const section = lanesSectionOf(prompt);
+    expect(section).toContain('run_tool_script');
+    expect(section).toContain('await tools.delegate_task({');
+    expect(section).toMatch(/lane_name: ['"]/);
+    expect(section).not.toMatch(/tool_search/);
+  });
+
+  it('keeps the direct delegate_task call when code mode is off', async () => {
+    const definitions = DEFAULT_TOOL_DEFINITIONS.map(definition =>
+      definition.name === 'delegate_task' ? withLaneOption(definition, true) : definition);
+    const prompt = await promptBuilder(definitions, { codeMode: false }, true).build();
+    const section = lanesSectionOf(prompt);
+    expect(section).toContain('call `delegate_task`');
+    expect(section).not.toContain('tools.delegate_task');
   });
 });
