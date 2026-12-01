@@ -3,7 +3,7 @@
 ## Unreleased
 
 - Autohand AI Cloud exposes each model’s supported reasoning efforts in ACP and `/model`, and sends the selected effort on subsequent requests.
-- Gemini 4 Hydrogen, Carbon and Neon are recognized with low, medium and high effort. Neon is offered once the service will run it.
+- Gemini 4 Hydrogen, Carbon and Neon are recognized with low, medium and high effort and are available on Pro+, Max, Team and Enterprise.
 - An interactive start offers a newer release before the session loads: Update now (installs it the way Autohand was installed, then starts it), Skip, or Skip this version. ACP and JSON-RPC (and so the SDK) receive an `updateAvailable` notification instead and are never blocked; `--prompt` prints one line on stderr. `ui.promptForUpdates`, `AUTOHAND_SKIP_UPDATE_PROMPT`, `AUTOHAND_UPDATE_COMMAND` and `AUTOHAND_RELEASES_API_URL` control it.
 
 ## 0.9.13 - 2026-11-23

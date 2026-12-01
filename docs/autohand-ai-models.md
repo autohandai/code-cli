@@ -19,7 +19,7 @@ Hosted models share your plan's credit allowance, rate limits, and token budgets
 | gemini-4-argon | Gemini 4 Argon | 1,048,576 | low, medium, high |
 | gemini-4-hydrogen | Gemini 4 Hydrogen | 1,048,576 | low, medium, high |
 | gemini-4-carbon | Gemini 4 Carbon | 1,048,576 | low, medium, high |
-| gemini-4-neon | Gemini 4 Neon (pricing pending) | 1,048,576 | low, medium, high |
+| gemini-4-neon | Gemini 4 Neon | 1,048,576 | low, medium, high |
 | weka | Weka (decisions API) | 32,000 | — |
 
 ## Access by plan
@@ -29,14 +29,14 @@ Hosted models share your plan's credit allowance, rate limits, and token budgets
 | Free | Fantail |
 | Lite | Fantail, GPT-5.6 Luna, DeepSeek V4 Flash, Weka (API/Console) |
 | Pro | Fantail, GPT-5.6 Luna, DeepSeek V4 Flash, Weka (API/Console), Moa, GPT-6 Sol |
-| Pro+ | Fantail, GPT-5.6 Luna, DeepSeek V4 Flash, Weka (API/Console), Moa, GPT-6 Sol, Grok 4.7, qwen3.8-27b |
-| Max | Fantail, GPT-5.6 Luna, DeepSeek V4 Flash, Weka (API/Console), Moa, GPT-6 Sol, Grok 4.7, qwen3.8-27b |
-| Team | Fantail, GPT-5.6 Luna, DeepSeek V4 Flash, Weka (API/Console), Moa, GPT-6 Sol, Grok 4.7, qwen3.8-27b |
-| Enterprise | Fantail, GPT-5.6 Luna, DeepSeek V4 Flash, Weka (API/Console), Moa, GPT-6 Sol, Grok 4.7, qwen3.8-27b |
+| Pro+ | Fantail, GPT-5.6 Luna, DeepSeek V4 Flash, Weka (API/Console), Moa, GPT-6 Sol, Grok 4.7, qwen3.8-27b, Gemini 4 Argon, Gemini 4 Hydrogen, Gemini 4 Carbon, Gemini 4 Neon |
+| Max | Fantail, GPT-5.6 Luna, DeepSeek V4 Flash, Weka (API/Console), Moa, GPT-6 Sol, Grok 4.7, qwen3.8-27b, Gemini 4 Argon, Gemini 4 Hydrogen, Gemini 4 Carbon, Gemini 4 Neon |
+| Team | Fantail, GPT-5.6 Luna, DeepSeek V4 Flash, Weka (API/Console), Moa, GPT-6 Sol, Grok 4.7, qwen3.8-27b, Gemini 4 Argon, Gemini 4 Hydrogen, Gemini 4 Carbon, Gemini 4 Neon |
+| Enterprise | Fantail, GPT-5.6 Luna, DeepSeek V4 Flash, Weka (API/Console), Moa, GPT-6 Sol, Grok 4.7, qwen3.8-27b, Gemini 4 Argon, Gemini 4 Hydrogen, Gemini 4 Carbon, Gemini 4 Neon |
 
 ## Selecting a model
 
-Select the Autohand AI provider, sign in or configure an Autohand API key, then run /model. The picker loads models allowed by your account. A model the service has named but does not run yet, such as Gemini 4 Neon while its pricing is pending, is not offered. The authenticated GET /v1/models endpoint returns the same plan-filtered catalog. Weka uses /v1/decisions and is not available in CLI chat.
+Select the Autohand AI provider, sign in or configure an Autohand API key, then run /model. The picker loads models allowed by your account and leaves out any model the service lists but does not run yet. The authenticated GET /v1/models endpoint returns the same plan-filtered catalog. Weka uses /v1/decisions and is not available in CLI chat.
 
 Use gpt-6-sol for openai/gpt-6-sol, grok-4.7 for xai/grok-4.7, and qwen3.8-27b for @cf/qwen/qwen3.8-27b. Provider-qualified names are also accepted. Auto selects within your existing entitlement.
 
