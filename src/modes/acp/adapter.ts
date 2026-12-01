@@ -86,6 +86,8 @@ import {
 } from './types.js';
 import { createPermissionBridge } from './permissions.js';
 import { resolveWorkspaceTrust } from '../../startup/workspaceTrustPrompt.js';
+import { resolveBackgroundUpdateNotice } from '../../startup/startupUpdate.js';
+import { runtimeVersion } from '../../utils/runtimeVersion.js';
 
 import packageJson from '../../../package.json' with { type: 'json' };
 
@@ -306,6 +308,7 @@ export class AutohandAcpAdapter implements Agent {
   private sessionWorktrees = new Map<string, SessionWorktreeInfo>();
   private config: LoadedConfig | null = null;
   private clientCapabilities?: InitializeRequest['clientCapabilities'];
+  private updateCheckStarted = false;
   private toolStartTimes = new Map<string, number>();
   private static readonly LIST_SESSIONS_PAGE_SIZE = 50;
 
@@ -804,6 +807,7 @@ export class AutohandAcpAdapter implements Agent {
     this.config = await this.ensureConfig();
     const scope = resolveRunToolScope(this.cliOptions);
     const allToolsDeny = scope?.denied.some(pattern => pattern.kind === '*' && !pattern.argument) === true;
+    this.announceUpdateInBackground();
 
     return {
       protocolVersion: PROTOCOL_VERSION,
@@ -837,10 +841,27 @@ export class AutohandAcpAdapter implements Agent {
         // not read as the user asking for specialists; see userAuthoredInstruction.
         hostContext: { version: 1 },
         autohandRunToolScope: { version: 1, allToolsDeny },
+        // A newer Autohand is reported once, after initialize, as `_autohand/updateAvailable`.
+        autohandUpdateNotice: { version: 1 },
         ...(isPeerCommunicationAvailable(this.config.sessions?.communication) && this.clientCapabilities?._meta?.autohandPeerEvents === 1
           ? { peerCommunication: { version: 1 } } : {}),
       },
     };
+  }
+
+  /**
+   * Checks for a newer Autohand without holding up the connection and tells the client
+   * through an extension notification. ACP never prompts or installs.
+   */
+  private announceUpdateInBackground(): void {
+    if (this.updateCheckStarted) return;
+    this.updateCheckStarted = true;
+    void resolveBackgroundUpdateNotice(runtimeVersion, {
+      checkForUpdates: this.config?.ui?.checkForUpdates,
+      offline: this.cliOptions.offline === true,
+    }).then(async (notice) => {
+      if (notice) await this.connection.extNotification('_autohand/updateAvailable', { ...notice });
+    }).catch(() => {});
   }
 
   // ==========================================================================

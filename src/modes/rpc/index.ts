@@ -95,6 +95,8 @@ import {
 } from './blueprintSetup.js';
 import { handleBlueprintSetupRpcRequest } from './blueprintSetupRpc.js';
 import { resolveWorkspaceTrust } from '../../startup/workspaceTrustPrompt.js';
+import { runtimeVersion } from '../../utils/runtimeVersion.js';
+import { announceRpcUpdate } from './updateNotice.js';
 
 // Store original console methods
 const originalConsole = {
@@ -754,6 +756,12 @@ export async function runRpcMode(options: CLIOptions): Promise<0 | 1> {
       config.mcp?.servers,
       startupSessionId ? 'resume' : 'startup',
     );
+    void announceRpcUpdate({
+      currentVersion: runtimeVersion,
+      checkForUpdates: config.ui?.checkForUpdates,
+      offline: options.offline === true,
+      isClosed: () => terminationController.signal.aborted,
+    });
 
     // Connect agent confirmation to RPC adapter for permission handling
     agent.setConfirmationCallback(async (message, context) => {

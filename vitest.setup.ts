@@ -10,6 +10,8 @@
  */
 import { vi } from 'vitest';
 process.env.AUTOHAND_DISABLE_SQUAD = '1';
+// Startup and protocol modes check GitHub for a newer release; tests that exercise the check opt back in.
+process.env.AUTOHAND_SKIP_UPDATE_CHECK ??= '1';
 
 // Mock node:sqlite globally to avoid test isolation issues
 // CursorImporter uses dynamic import which can conflict with per-file mocks

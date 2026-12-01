@@ -51,6 +51,17 @@ describe('installation-aware updates', () => {
     expect(getUpdateCommand('alpha', { method: 'standalone', platform: 'win32' }).args.at(-1)).toContain('-Alpha');
   });
 
+  it('runs AUTOHAND_UPDATE_COMMAND through the platform shell instead of the detected installer', () => {
+    const env = { AUTOHAND_UPDATE_COMMAND: 'my-mdm update autohand' };
+    expect(getUpdateCommand('stable', { method: 'npm', platform: 'linux', env })).toEqual({
+      command: 'sh', args: ['-c', 'my-mdm update autohand'], hint: 'my-mdm update autohand',
+    });
+    expect(getUpdateCommand('alpha', { method: 'brew', platform: 'win32', env })).toEqual({
+      command: 'cmd.exe', args: ['/d', '/s', '/c', 'my-mdm update autohand'], hint: 'my-mdm update autohand',
+    });
+    expect(getUpdateCommand('stable', { method: 'npm', platform: 'linux', env: { AUTOHAND_UPDATE_COMMAND: '  ' } }).command).toBe('npm');
+  });
+
   it('uses the shell installer only for standalone Unix updates', () => {
     expect(getUpdateCommand('stable', { method: 'standalone', platform: 'linux' })).toMatchObject({ command: 'sh', args: ['-c', 'curl -fsSL https://autohand.ai/install.sh | sh'] });
     expect(getUpdateCommand('alpha', { method: 'standalone', platform: 'darwin' }).hint).toContain('--alpha');

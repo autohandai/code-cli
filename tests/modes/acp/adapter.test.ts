@@ -14,6 +14,12 @@ import type {
 import type { LoadedConfig } from "../../../src/types.js";
 import type { AutohandAgent } from "../../../src/core/agent.js";
 
+const updateCheck = vi.hoisted(() => ({ resolve: vi.fn(async (): Promise<unknown> => null) }));
+vi.mock('../../../src/startup/startupUpdate.js', async importOriginal => ({
+  ...await importOriginal<typeof import('../../../src/startup/startupUpdate.js')>(),
+  resolveBackgroundUpdateNotice: updateCheck.resolve,
+}));
+
 const goalExecution = vi.hoisted(() => ({ run: vi.fn() }));
 vi.mock('../../../src/modes/acp/workflowGoal.js', async importOriginal => ({
   ...await importOriginal<typeof import('../../../src/modes/acp/workflowGoal.js')>(),
@@ -363,6 +369,39 @@ describe("AutohandAcpAdapter", () => {
     });
   });
 
+  describe("update notice", () => {
+    const notice = {
+      currentVersion: '0.9.12', latestVersion: '0.9.13', channel: 'stable', updateCommand: 'npm install -g autohand-cli@latest',
+    };
+
+    it("advertises the notice and sends it after initialize when a newer version exists", async () => {
+      updateCheck.resolve.mockResolvedValueOnce(notice);
+      const initialized = await adapter.initialize(makeInitRequest());
+      expect(initialized._meta).toMatchObject({ autohandUpdateNotice: { version: 1 } });
+      await vi.waitFor(() => expect(connection.extNotification).toHaveBeenCalledWith('_autohand/updateAvailable', notice));
+      expect(updateCheck.resolve).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ offline: false }));
+    });
+
+    it("sends nothing when the installation is current or the check fails", async () => {
+      updateCheck.resolve.mockResolvedValueOnce(null);
+      await adapter.initialize(makeInitRequest());
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(vi.mocked(connection.extNotification).mock.calls.some(([method]) => method === '_autohand/updateAvailable')).toBe(false);
+    });
+
+    it("never holds initialize up while the check runs", async () => {
+      updateCheck.resolve.mockImplementationOnce(() => new Promise(() => {}));
+      await expect(adapter.initialize(makeInitRequest())).resolves.toMatchObject({ protocolVersion: expect.any(Number) });
+    });
+
+    it("checks once per connection", async () => {
+      updateCheck.resolve.mockResolvedValue(null);
+      await adapter.initialize(makeInitRequest());
+      await adapter.initialize(makeInitRequest());
+      expect(updateCheck.resolve).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe("initialize()", () => {
     it("reports whether the process activated an all-tools denial", async () => {
       const scoped = new AutohandAcpAdapter(connection, { disallowedTools: ['*'] });
@@ -389,6 +428,7 @@ describe("AutohandAcpAdapter", () => {
         autohandWorkflowExecution: 2,
         hostContext: { version: 1 },
         autohandRunToolScope: { version: 1, allToolsDeny: false },
+        autohandUpdateNotice: { version: 1 },
         peerCommunication: { version: 1 },
       });
     });

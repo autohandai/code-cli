@@ -1764,6 +1764,20 @@
       "notSignedIn": "サインインしていません。",
       "nonInteractiveHint": "`autohand login`を実行するか、CIではAUTOHAND_API_KEYを設定して--bareを追加してください。",
       "ciDocs": "CIでのサインイン: {{url}}"
+    },
+    "update": {
+      "title": "Autohand {{latest}} が利用可能です。現在のバージョンは {{current}} です。",
+      "now": "今すぐ更新",
+      "nowDescription": "{{command}} を実行してから新しいバージョンを起動します",
+      "skip": "スキップ",
+      "skipDescription": "このバージョンで今すぐ開始します。明日また確認します。",
+      "skipVersion": "このバージョンをスキップ",
+      "skipVersionDescription": "{{version}} については今後確認しません",
+      "installing": "Autohand を更新しています: {{command}}",
+      "failed": "更新が完了しませんでした（終了コード {{code}}）。{{current}} で続行します。手動で更新するには: {{command}}",
+      "updated": "{{version}} に更新しました。起動します。",
+      "restart": "{{version}} に更新しました。使用するには Autohand を再起動してください。",
+      "available": "Autohand {{latest}} が利用可能です（現在 {{current}}）。更新: {{command}}"
     }
   },
   "confirmation": {

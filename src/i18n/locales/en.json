@@ -1764,6 +1764,20 @@
       "notSignedIn": "Not signed in.",
       "nonInteractiveHint": "Run `autohand login`, or in CI set AUTOHAND_API_KEY and add --bare.",
       "ciDocs": "CI sign-in: {{url}}"
+    },
+    "update": {
+      "title": "Autohand {{latest}} is available. You have {{current}}.",
+      "now": "Update now",
+      "nowDescription": "Runs {{command}}, then starts the new version",
+      "skip": "Skip",
+      "skipDescription": "Start this version now. Autohand asks again tomorrow.",
+      "skipVersion": "Skip this version",
+      "skipVersionDescription": "Do not ask about {{version}} again",
+      "installing": "Updating Autohand: {{command}}",
+      "failed": "The update did not finish (exit code {{code}}). Continuing with {{current}}. To update by hand: {{command}}",
+      "updated": "Updated to {{version}}. Starting it now.",
+      "restart": "Updated to {{version}}. Start Autohand again to use it.",
+      "available": "Autohand {{latest}} is available (you have {{current}}). Update: {{command}}"
     }
   },
   "confirmation": {

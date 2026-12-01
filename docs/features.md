@@ -38,6 +38,15 @@ Autohand is an autonomous LLM-powered coding agent designed to work directly in 
 - [ ] Redo for file changes
 - [ ] Search history and command palette
 
+## Updates
+
+- An interactive start offers a newer release before the session loads: **Update now** runs the update for
+  how Autohand was installed (npm, bun, Homebrew or the install script) and starts the new version, **Skip**
+  carries on, **Skip this version** stops asking about it. Asked at most once a day, never in CI or offline.
+- ACP, JSON-RPC and the SDK are told with a notification and never blocked; `--prompt` prints one line on
+  stderr. See [Update offer at start-up](config-reference.md#update-offer-at-start-up).
+- `autohand update` checks and installs on demand; `autohand update --check` only reports.
+
 ## Session Management
 - [x] [Cloud sessions](cloud.md): hosted execution, reconnect, queue steering, approvals, and local/cloud handoff. Needs Pro, Pro+, Max, Team or Enterprise (Team and Enterprise from CLI 0.9.10).
 - [x] Auto-save to `~/.autohand/sessions`

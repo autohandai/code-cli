@@ -20,8 +20,15 @@ export function detectInstallMethod(paths: InstallationPaths = {}): InstallMetho
 
 export function getUpdateCommand(
   channel: ReleaseChannel,
-  installation: { method?: InstallMethod; platform?: NodeJS.Platform } = {},
+  installation: { method?: InstallMethod; platform?: NodeJS.Platform; env?: NodeJS.ProcessEnv } = {},
 ): UpdateCommand {
+  // Managed fleets (and the terminal tests) supply their own updater.
+  const override = (installation.env ?? process.env).AUTOHAND_UPDATE_COMMAND?.trim();
+  if (override) {
+    return (installation.platform ?? os.platform()) === 'win32'
+      ? { command: 'cmd.exe', args: ['/d', '/s', '/c', override], hint: override }
+      : { command: 'sh', args: ['-c', override], hint: override };
+  }
   const method = installation.method ?? detectInstallMethod();
   if (method === 'npm' || method === 'bun') {
     const args = [method === 'npm' ? 'install' : 'add', '-g', `autohand-cli@${channel === 'alpha' ? 'alpha' : 'latest'}`];

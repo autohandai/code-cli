@@ -104,3 +104,20 @@ what to do, for example show the result or include it in the next
 
 Lane lifecycle hooks (`lane-open`, `lane-message`, `lane-cancel-requested`,
 `lane-stop`) run in ACP sessions too; see [Lane hooks](hooks.md#lane-hooks).
+
+## Update available
+
+Autohand checks for a newer release in the background after `initialize` and, when one exists, sends one
+extension notification per connection. `initialize` never waits for the check and advertises it in
+`_meta.autohandUpdateNotice: { "version": 1 }`. ACP never prompts or installs; the client decides what to
+show.
+
+```json
+{ "jsonrpc": "2.0", "method": "_autohand/updateAvailable",
+  "params": { "currentVersion": "0.9.13", "latestVersion": "0.9.14", "channel": "stable",
+              "releaseUrl": "https://github.com/autohandai/code-cli/releases/tag/v0.9.14",
+              "updateCommand": "npm install -g autohand-cli@latest" } }
+```
+
+Nothing is sent when the installation is current, the check fails or takes longer than five seconds, in CI,
+offline, or when update checks are off (`ui.checkForUpdates: false` or `AUTOHAND_SKIP_UPDATE_CHECK=1`).

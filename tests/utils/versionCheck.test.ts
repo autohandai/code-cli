@@ -100,6 +100,23 @@ describe('checkForUpdates request timeout handling', () => {
     }
   });
 
+  it.each([
+    ['0.8.2', 'https://releases.example.test/repos/autohandai/code-cli/releases/latest'],
+    ['0.8.2-alpha.abc1234', 'https://releases.example.test/repos/autohandai/code-cli/releases?per_page=100'],
+  ])('asks AUTOHAND_RELEASES_API_URL instead of GitHub when it is set (%s)', async (currentVersion, expectedUrl) => {
+    const originalBase = process.env.AUTOHAND_RELEASES_API_URL;
+    process.env.AUTOHAND_RELEASES_API_URL = 'https://releases.example.test/';
+    try {
+      const fetchMock = vi.fn(async () => { throw new Error('offline'); });
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      await checkForUpdates(currentVersion, { forceCheck: true });
+      expect(fetchMock).toHaveBeenCalledWith(expectedUrl, expect.anything());
+    } finally {
+      if (originalBase === undefined) delete process.env.AUTOHAND_RELEASES_API_URL;
+      else process.env.AUTOHAND_RELEASES_API_URL = originalBase;
+    }
+  });
+
   it.each(['0.8.2', '0.8.2-alpha.abc1234'])(
     'leaves no abort timer behind when the release fetch rejects for %s',
     async (currentVersion) => {

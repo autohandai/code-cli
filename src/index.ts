@@ -1650,6 +1650,8 @@ async function runCLI(options: InternalCLIOptions): Promise<void> {
   // The background version check can settle before the agent exists; hold the
   // result here so construction can adopt it instead of losing the notice.
   let pendingVersionCheckResult: VersionCheckResult | null = null;
+  // The latest background check result, for the one-line notice after a --prompt run.
+  let latestVersionCheckResult: VersionCheckResult | null = null;
   const commandLifecycleController = new AbortController();
   let agent: AutohandAgent | null = null;
   let herdrIntegration: HerdrIntegration | null = null;
@@ -1991,6 +1993,32 @@ async function runCLI(options: InternalCLIOptions): Promise<void> {
       return;
     }
 
+    // Offer a newer version before the session loads. Only a person at a terminal is asked;
+    // a slow check, Skip or a failed update all carry on into the session.
+    const { commandModeUpdateLine, runStartupUpdate } = await import('./startup/startupUpdate.js');
+    const startupUpdate = await runStartupUpdate({
+      currentVersion: runtimeVersion,
+      context: {
+        launchMode: resolveAgentLaunchMode(options),
+        stdinIsTTY: Boolean(process.stdin.isTTY),
+        stdoutIsTTY: Boolean(process.stdout.isTTY),
+        env: process.env,
+        checkForUpdates: config.ui?.checkForUpdates,
+        promptForUpdates: config.ui?.promptForUpdates,
+        bare: options.bare,
+        offline: options.offline === true,
+        structuredOutput,
+      },
+      checkIntervalHours: config.ui?.updateCheckInterval ?? 24,
+      prompt: async (notice) => (await import('./ui/startupUpdatePrompt.js')).promptForStartupUpdate(notice),
+      log: (line) => console.log(chalk.gray(line)),
+    });
+    if (startupUpdate.kind === 'updated') {
+      // The installed files changed underneath this process; the new version ran, or must be started.
+      process.exitCode = startupUpdate.relaunchExitCode ?? 0;
+      return;
+    }
+
     // Initialize and start ping service (45-minute intervals for usage tracking)
     // This runs independently of telemetry opt-in for basic usage counting
     if (!options.bare && options.daemon !== false) {
@@ -2094,6 +2122,7 @@ async function runCLI(options: InternalCLIOptions): Promise<void> {
           return { authUser: authUser ?? null, versionResult };
         },
         onVersionResult: (versionResult) => {
+          latestVersionCheckResult = versionResult;
           // The version check is network-bound and usually resolves from a warm
           // cache before the agent is constructed. Hold the result so the agent
           // can adopt it on construction instead of dropping it here.
@@ -2343,6 +2372,12 @@ async function runCLI(options: InternalCLIOptions): Promise<void> {
       commandOutputWriter?.finish(succeeded);
       commandOutputCompleted = true;
       agent.setOutputListener(undefined);
+      const updateLine = commandModeUpdateLine(latestVersionCheckResult, {
+        stderrIsTTY: Boolean(process.stderr.isTTY),
+        structuredOutput,
+        env: process.env,
+      });
+      if (updateLine) process.stderr.write(`${chalk.gray(updateLine)}\n`);
       if (!commandLifecycleController.signal.aborted) {
         process.exitCode = succeeded ? 0 : agent.getUnattendedToolDenials().length > 0 ? UNATTENDED_APPROVAL_EXIT_CODE : 1;
       }

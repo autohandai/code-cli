@@ -1764,6 +1764,20 @@
       "notSignedIn": "로그인되어 있지 않습니다.",
       "nonInteractiveHint": "`autohand login`을 실행하거나, CI에서는 AUTOHAND_API_KEY를 설정하고 --bare를 추가하세요.",
       "ciDocs": "CI 로그인: {{url}}"
+    },
+    "update": {
+      "title": "Autohand {{latest}}을(를) 사용할 수 있습니다. 현재 버전은 {{current}}입니다.",
+      "now": "지금 업데이트",
+      "nowDescription": "{{command}}을(를) 실행한 다음 새 버전을 시작합니다",
+      "skip": "건너뛰기",
+      "skipDescription": "지금 이 버전으로 시작합니다. 내일 다시 묻습니다.",
+      "skipVersion": "이 버전 건너뛰기",
+      "skipVersionDescription": "{{version}}에 대해 다시 묻지 않습니다",
+      "installing": "Autohand 업데이트 중: {{command}}",
+      "failed": "업데이트가 완료되지 않았습니다(종료 코드 {{code}}). {{current}}(으)로 계속합니다. 직접 업데이트하려면: {{command}}",
+      "updated": "{{version}}(으)로 업데이트했습니다. 지금 시작합니다.",
+      "restart": "{{version}}(으)로 업데이트했습니다. 사용하려면 Autohand를 다시 시작하세요.",
+      "available": "Autohand {{latest}}을(를) 사용할 수 있습니다(현재 {{current}}). 업데이트: {{command}}"
     }
   },
   "confirmation": {

@@ -1764,6 +1764,20 @@
       "notSignedIn": "No has iniciado sesión.",
       "nonInteractiveHint": "Ejecuta `autohand login`, o en CI define AUTOHAND_API_KEY y agrega --bare.",
       "ciDocs": "Inicio de sesión en CI: {{url}}"
+    },
+    "update": {
+      "title": "Autohand {{latest}} está disponible. Tienes {{current}}.",
+      "now": "Actualizar ahora",
+      "nowDescription": "Ejecuta {{command}} y luego inicia la nueva versión",
+      "skip": "Omitir",
+      "skipDescription": "Inicia esta versión ahora. Autohand volverá a preguntar mañana.",
+      "skipVersion": "Omitir esta versión",
+      "skipVersionDescription": "No volver a preguntar por {{version}}",
+      "installing": "Actualizando Autohand: {{command}}",
+      "failed": "La actualización no terminó (código de salida {{code}}). Continuando con {{current}}. Para actualizar manualmente: {{command}}",
+      "updated": "Actualizado a {{version}}. Iniciándolo ahora.",
+      "restart": "Actualizado a {{version}}. Vuelve a iniciar Autohand para usarlo.",
+      "available": "Autohand {{latest}} está disponible (tienes {{current}}). Actualizar: {{command}}"
     }
   },
   "confirmation": {

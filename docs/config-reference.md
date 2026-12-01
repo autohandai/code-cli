@@ -818,6 +818,7 @@ See [Workspace Safety](./workspace-safety.md) for full details.
 | `terminalBell`               | boolean | `true`  | Ring terminal bell when task completes (shows badge on terminal tab/dock)                      |
 | `checkForUpdates`            | boolean | `true`  | Check for CLI updates on startup                                                               |
 | `updateCheckInterval`        | number | `24`    | Hours between update checks (uses cached result within interval)                               |
+| `promptForUpdates`           | boolean | `true`  | Offer to install a newer version when an interactive session starts (Update now, Skip, Skip this version). `false` keeps the check and the status-line hint but never asks |
 
 ### Status bar layout
 
@@ -1147,6 +1148,47 @@ How it works:
 - Caches result in `~/.autohand/version-check.json`
 - Only checks once per `updateCheckInterval` hours (default: 24)
 - Non-blocking: startup continues even if check fails
+
+### Update offer at start-up
+
+When an interactive session starts in a terminal and a newer release exists, Autohand asks before the
+session loads:
+
+```
+Autohand 0.9.14 is available. You have 0.9.13.
+
+ ▸ 1. Update now         Runs npm install -g autohand-cli@latest, then starts the new version
+   2. Skip              Start this version now. Autohand asks again tomorrow.
+   3. Skip this version Do not ask about 0.9.14 again
+```
+
+- **Update now** runs the update for how Autohand was installed: `npm install -g autohand-cli@<channel>`,
+  `bun add -g autohand-cli@<channel>`, `brew upgrade autohandai/code/autohand-code`, or the install script
+  (`install.sh`, or `install.ps1` on Windows) for the standalone binary. Alpha builds stay on the alpha
+  channel. When the updated `autohand --version` reports the new version, Autohand starts it again with the
+  same arguments; otherwise it asks you to start it again. A failed update says why and continues on the
+  current version.
+- **Skip** loads the session at once. The same version is offered at most once a day.
+- **Skip this version** never offers that version again; a later release is offered as usual.
+- The question waits at most about a second for the check (a cached result answers at once). A slow or
+  failing check, `--prompt`, piped input, CI, `--offline`, `AUTOHAND_OFFLINE`, bare mode and structured
+  output never ask.
+- The answers are kept in `~/.autohand/update-prompt.json`.
+
+Programs that drive Autohand are told, never asked, and nothing is installed:
+
+| Mode | How a newer version is reported |
+| --- | --- |
+| ACP (`--acp`) | `_autohand/updateAvailable` notification after `initialize`; see [ACP](acp.md#update-available) |
+| JSON-RPC and the SDK (`--mode rpc`) | `autohand.updateAvailable` notification; see [RPC protocol](rpc-protocol.md#autohandupdateavailable) |
+| `--prompt` | One line on stderr when the run ends, only when stderr is a terminal and the output is not JSON |
+
+| Environment variable | Effect |
+| --- | --- |
+| `AUTOHAND_SKIP_UPDATE_CHECK=1` | No update check anywhere (same as `ui.checkForUpdates: false`) |
+| `AUTOHAND_SKIP_UPDATE_PROMPT=1` | Keep the check but never ask at start (same as `ui.promptForUpdates: false`); set on the relaunched process |
+| `AUTOHAND_UPDATE_COMMAND` | A shell command that updates Autohand instead of the detected installer, for managed fleets; also used by `autohand update` |
+| `AUTOHAND_RELEASES_API_URL` | A GitHub-compatible releases API to check instead of `https://api.github.com`, for mirrors |
 
 To disable:
 

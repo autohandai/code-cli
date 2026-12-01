@@ -10,8 +10,10 @@ import { getUpdateCommand } from './installMethod.js';
 import { resolveAutohandHome } from '../constants.js';
 
 const GITHUB_REPO = 'autohandai/code-cli';
-const GITHUB_API_LATEST_URL = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
-const GITHUB_API_RELEASES_URL = `https://api.github.com/repos/${GITHUB_REPO}/releases?per_page=100`;
+/** A GitHub-compatible releases API; AUTOHAND_RELEASES_API_URL points at a mirror or a test server. */
+const releasesApiBase = (): string => process.env.AUTOHAND_RELEASES_API_URL?.trim().replace(/\/+$/, '') || 'https://api.github.com';
+const latestReleaseUrl = (): string => `${releasesApiBase()}/repos/${GITHUB_REPO}/releases/latest`;
+const releasesUrl = (): string => `${releasesApiBase()}/repos/${GITHUB_REPO}/releases?per_page=100`;
 const CACHE_DIR = resolveAutohandHome();
 const DEFAULT_CHECK_INTERVAL_HOURS = 24;
 const REQUEST_TIMEOUT_MS = 3000;
@@ -198,7 +200,7 @@ function isCacheValid(cache: VersionCache, intervalHours: number): boolean {
  */
 async function fetchLatestStableRelease(): Promise<{ version: string; url: string } | null> {
   try {
-    const response = await fetch(GITHUB_API_LATEST_URL, {
+    const response = await fetch(latestReleaseUrl(), {
       headers: {
         'Accept': 'application/vnd.github.v3+json',
         'User-Agent': 'autohand-cli',
@@ -229,7 +231,7 @@ async function fetchLatestStableRelease(): Promise<{ version: string; url: strin
  */
 async function fetchLatestAlphaRelease(): Promise<{ version: string; url: string } | null> {
   try {
-    const response = await fetch(GITHUB_API_RELEASES_URL, {
+    const response = await fetch(releasesUrl(), {
       headers: {
         'Accept': 'application/vnd.github.v3+json',
         'User-Agent': 'autohand-cli',

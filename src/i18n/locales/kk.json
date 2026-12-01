@@ -1764,6 +1764,20 @@
       "notSignedIn": "Кірмегенсіз.",
       "nonInteractiveHint": "`autohand login` іске қосыңыз немесе CI-да AUTOHAND_API_KEY орнатып, --bare қосыңыз.",
       "ciDocs": "CI-да кіру: {{url}}"
+    },
+    "update": {
+      "title": "Autohand {{latest}} қолжетімді. Сізде {{current}}.",
+      "now": "Қазір жаңарту",
+      "nowDescription": "{{command}} іске қосады, содан кейін жаңа нұсқаны бастайды",
+      "skip": "Өткізіп жіберу",
+      "skipDescription": "Осы нұсқаны қазір бастау. Autohand ертең қайта сұрайды.",
+      "skipVersion": "Бұл нұсқаны өткізіп жіберу",
+      "skipVersionDescription": "{{version}} туралы қайта сұрамау",
+      "installing": "Autohand жаңартылуда: {{command}}",
+      "failed": "Жаңарту аяқталмады (шығу коды {{code}}). {{current}} нұсқасымен жалғастырылады. Қолмен жаңарту үшін: {{command}}",
+      "updated": "{{version}} нұсқасына жаңартылды. Қазір іске қосылуда.",
+      "restart": "{{version}} нұсқасына жаңартылды. Пайдалану үшін Autohand-ты қайта іске қосыңыз.",
+      "available": "Autohand {{latest}} қолжетімді (сізде {{current}}). Жаңарту: {{command}}"
     }
   },
   "confirmation": {

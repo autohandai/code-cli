@@ -1770,6 +1770,20 @@
       "notSignedIn": "Вход не выполнен.",
       "nonInteractiveHint": "Выполните `autohand login` или в CI задайте AUTOHAND_API_KEY и добавьте --bare.",
       "ciDocs": "Вход в CI: {{url}}"
+    },
+    "update": {
+      "title": "Доступна версия Autohand {{latest}}. У вас {{current}}.",
+      "now": "Обновить сейчас",
+      "nowDescription": "Запускает {{command}}, затем новую версию",
+      "skip": "Пропустить",
+      "skipDescription": "Запустить эту версию сейчас. Autohand спросит снова завтра.",
+      "skipVersion": "Пропустить эту версию",
+      "skipVersionDescription": "Больше не спрашивать о {{version}}",
+      "installing": "Обновление Autohand: {{command}}",
+      "failed": "Обновление не завершилось (код выхода {{code}}). Продолжаем с {{current}}. Обновить вручную: {{command}}",
+      "updated": "Обновлено до {{version}}. Запуск.",
+      "restart": "Обновлено до {{version}}. Запустите Autohand снова, чтобы использовать её.",
+      "available": "Доступна версия Autohand {{latest}} (у вас {{current}}). Обновить: {{command}}"
     }
   },
   "confirmation": {

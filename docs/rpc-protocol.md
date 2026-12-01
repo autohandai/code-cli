@@ -427,6 +427,22 @@ Session has ended.
 }
 ```
 
+#### `autohand.updateAvailable`
+A newer Autohand release exists. Sent at most once per connection, in the background after the session
+starts; nothing waits for it, and Autohand never prompts or installs in RPC mode. The SDK receives it as
+an ordinary notification. Not sent when the installation is current, the check fails or takes longer than
+five seconds, in CI, offline, or when update checks are off.
+
+```typescript
+{
+  currentVersion: string;   // e.g. "0.9.13"
+  latestVersion: string;    // e.g. "0.9.14"
+  channel: 'stable' | 'alpha';
+  releaseUrl?: string;
+  updateCommand: string;    // the command that updates this installation
+}
+```
+
 ### Turn Lifecycle
 
 #### `autohand.turnStart`

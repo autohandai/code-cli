@@ -405,6 +405,8 @@ export interface UISettings {
   checkForUpdates?: boolean;
   /** Hours between update checks (default: 24) */
   updateCheckInterval?: number;
+  /** Offer to install a newer version when an interactive session starts (default: true) */
+  promptForUpdates?: boolean;
   /** Custom activity verbs for working indicator (string for fixed, string[] for pool) */
   activityVerbs?: string | string[];
   /** Show rotating activity verbs in the working indicator (default: true) */

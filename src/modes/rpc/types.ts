@@ -310,6 +310,8 @@ export const RPC_NOTIFICATIONS = {
   TOOL_UPDATE: 'autohand.toolUpdate',
   TOOL_END: 'autohand.toolEnd',
   STEP_END: 'autohand.stepEnd',
+  /** A newer Autohand release exists; sent once per connection, never blocks. */
+  UPDATE_AVAILABLE: 'autohand.updateAvailable',
   PERMISSION_REQUEST: 'autohand.permissionRequest',
   DIRECTORY_ACCESS_REQUEST: 'autohand.directoryAccessRequest',
   ERROR: 'autohand.error',
