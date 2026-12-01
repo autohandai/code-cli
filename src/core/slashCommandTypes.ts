@@ -1,3 +1,4 @@
+import type { MobileMcpServersSource } from '../mobile/MobileMcpServers.js';
 import type { GoalRuntimeContinuity } from '../goals/GoalContinuity.js';
 import type { UndoCommandContext } from '../commands/undo.js';
 /**
@@ -188,6 +189,8 @@ export interface SlashCommandContext {
       images: MobileImageAttachment[],
       turn: MobileClaimedTurnContext
     ) => void;
+    /** This session's MCP servers, for the phone's Connectors list (names and state only). */
+    mobileMcpServers?: MobileMcpServersSource;
     /** Called after /go starts the live mobile relay. */
     onMobileRelayReady?: (controller: MobileRelayController) => void;
     /** Surface the first confirmed iPhone claim for the active mobile relay. */

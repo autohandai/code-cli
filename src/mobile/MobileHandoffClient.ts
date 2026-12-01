@@ -11,6 +11,7 @@ import type { LoadedConfig, ProviderName } from '../types.js';
 import type { MobileWorkspaceFileQueryResult } from '../core/agent/WorkspaceFileCollector.js';
 import type { MobileComposerCatalog } from './MobileComposerCatalog.js';
 import type { MobileComposerExecutableCommand } from './MobileCommandPolicy.js';
+import type { MobileMcpServersPayload } from './MobileMcpServers.js';
 import packageJson from '../../package.json' with { type: 'json' };
 import { discardResponseBody } from '../utils/responseBody.js';
 
@@ -90,7 +91,8 @@ export type MobileEventType =
   | 'pull_request_merge_result'
   | 'session_artifacts'
   | 'keep_awake_status'
-  | 'model_status';
+  | 'model_status'
+  | 'mcp_servers';
 
 export interface MobileKeepAwakeStatus {
   supported: boolean;
@@ -234,6 +236,7 @@ export interface MobileEventPayloadMap {
   session_artifacts: { artifacts: MobileArtifact[] };
   keep_awake_status: MobileKeepAwakeStatus;
   model_status: MobileModelStatus;
+  mcp_servers: MobileMcpServersPayload;
 }
 
 interface MobileEventEnvelope {

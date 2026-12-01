@@ -3,6 +3,7 @@
  * Copyright 2026 Autohand AI LLC
  * SPDX-License-Identifier: Apache-2.0
  */
+import { buildMobileMcpServersPayload } from '../../src/mobile/MobileMcpServers.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import QRCode from 'qrcode';
 import stripAnsi from 'strip-ansi';
@@ -292,9 +293,20 @@ describe('/go command', () => {
       enqueueInstruction,
       applyPermissionMode,
       onMobileConnected,
+      mobileMcpServers: {
+        list: () => buildMobileMcpServersPayload([
+          { name: 'postgres', status: 'connected', toolCount: 3, transport: 'stdio', managedConnectorId: null },
+        ]),
+        subscribe: () => () => {},
+      },
     });
 
     await vi.waitFor(() => expect(enqueueInstruction).toHaveBeenCalledOnce());
+    // The session's MCP servers reach the phone once it has claimed the pairing.
+    await vi.waitFor(() => expect(client.publishMobileEvent).toHaveBeenCalledWith('token', expect.objectContaining({
+      eventType: 'mcp_servers',
+      payload: expect.objectContaining({ servers: [expect.objectContaining({ name: 'postgres', toolCount: 3 })] }),
+    })));
 
     expect(stripAnsi(result || '')).toContain('Relay: listening for mobile prompts');
     expect(client.sendRelayHeartbeat).toHaveBeenCalledWith('token', {
