@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, onTestFinished } from 'vitest';
 import { Command } from 'commander';
 import fs from 'fs-extra';
 import os from 'node:os';
@@ -196,6 +196,10 @@ describe('selectResumeSession picker rows', () => {
   }
 
   it('lists sessions as grouped single rows and hides the empty ones', async () => {
+    // Midday, so "two minutes ago" is today in every timezone and at any hour the suite runs.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 5, 15, 12, 0, 0));
+    onTestFinished(() => { vi.useRealTimers(); });
     const shown: ModalOption[] = [];
     const manager = fakeManagerWith([
       metadata({ sessionId: 'a', messageCount: 26, lastActiveAt: minutesAgo(2) }),
