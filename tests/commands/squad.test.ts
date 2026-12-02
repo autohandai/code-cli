@@ -397,4 +397,107 @@ describe('/squad command', () => {
       expect.any(Object),
     );
   });
+  it('maps server and serve to the runtime web-server subcommands', () => {
+    expect(parseSquadCommand(['server'])).toEqual({ action: 'serve', passthroughArgs: [] });
+    expect(parseSquadCommand(['serve', '--web-port', '20001'])).toEqual({
+      action: 'serve',
+      passthroughArgs: ['--web-port', '20001'],
+    });
+    expect(parseSquadCommand(['Server-Status'])).toEqual({ action: 'serve-status', passthroughArgs: [] });
+    expect(parseSquadCommand(['serve-status'])).toEqual({ action: 'serve-status', passthroughArgs: [] });
+    expect(parseSquadCommand(['server-stop', '--web-port', '20001'])).toEqual({
+      action: 'serve-stop',
+      passthroughArgs: ['--web-port', '20001'],
+    });
+    expect(parseSquadCommand(['serve-stop'])).toEqual({ action: 'serve-stop', passthroughArgs: [] });
+  });
+
+  it('installs the runtime and starts the web server for autohand squad server', async () => {
+    const binDir = path.join(squadHome, 'bin');
+    await writeInstalledRuntime(binDir);
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({
+        success: true,
+        activePlan: true,
+        squadDaemonEnabled: true,
+      }));
+    const spawnProcess = spawnResult('Autohand Squad web server started at http://127.0.0.1:20001\n');
+
+    const result = await runSquadCommand(
+      { workspaceRoot: '/repo', config: { auth: { token: 'token' } } as any },
+      ['server', '--web-port', '20001', '--no-open'],
+      {
+        env: { AUTOHAND_SQUAD_HOME: squadHome },
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+        homeDir: tempRoot,
+        spawnProcess: spawnProcess as unknown as typeof import('node:child_process').spawn,
+      },
+    );
+
+    expect(result.code).toBe(0);
+    expect(result.output).toContain('web server started');
+    expect(fetchImpl).toHaveBeenCalled();
+    const runtimeArgs = spawnProcess.mock.calls[0][1];
+    expect(spawnProcess.mock.calls[0][0]).toBe(path.join(squadHome, 'bin', 'squad'));
+    expect(runtimeArgs.slice(0, 3)).toEqual(['serve', '--web-port', '20001']);
+    expect(runtimeArgs).toEqual(expect.arrayContaining([
+      '--api-base-url', 'https://api.autohand.ai',
+      '--update-channel', 'stable',
+      '--telemetry-policy',
+    ]));
+    expect(runtimeArgs).not.toContain('--open-url');
+    expect(runtimeArgs).not.toContain('--no-open');
+    expect(runtimeArgs).not.toContain('server');
+  });
+
+  it.each([
+    ['server-status', 'serve-status'],
+    ['serve-status', 'serve-status'],
+    ['server-stop', 'serve-stop'],
+    ['serve-stop', 'serve-stop'],
+  ])('forwards autohand squad %s to the installed runtime as %s without entitlement checks', async (input, runtimeAction) => {
+    const binDir = path.join(squadHome, 'bin');
+    await writeInstalledRuntime(binDir);
+    const fetchImpl = vi.fn();
+    const spawnProcess = spawnResult('Autohand Squad web server is not running\n');
+
+    const result = await runSquadCommand(
+      { workspaceRoot: '/repo', config: {} as any },
+      [input, '--web-port', '20001'],
+      {
+        env: { AUTOHAND_SQUAD_HOME: squadHome },
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+        homeDir: tempRoot,
+        spawnProcess: spawnProcess as unknown as typeof import('node:child_process').spawn,
+      },
+    );
+
+    expect(result.code).toBe(0);
+    expect(fetchImpl).not.toHaveBeenCalled();
+    const runtimeArgs = spawnProcess.mock.calls[0][1];
+    expect(runtimeArgs.slice(0, 3)).toEqual([runtimeAction, '--web-port', '20001']);
+    expect(runtimeArgs).not.toContain('--open-url');
+  });
+
+  it('does not install the runtime for server-status when it is missing', async () => {
+    const fetchImpl = vi.fn();
+    const spawnProcess = spawnResult('must not launch');
+
+    const result = await runSquadCommand(
+      { workspaceRoot: '/repo', config: { auth: { token: 'token' } } as any },
+      ['server-status'],
+      {
+        env: { AUTOHAND_SQUAD_HOME: squadHome },
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+        homeDir: tempRoot,
+        spawnProcess: spawnProcess as unknown as typeof import('node:child_process').spawn,
+      },
+    );
+
+    expect(result.code).toBe(1);
+    expect(result.output).toContain('runtime is not installed');
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(spawnProcess).not.toHaveBeenCalled();
+  });
 });

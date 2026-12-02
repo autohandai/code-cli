@@ -26,9 +26,18 @@ const DEFAULT_CHANNEL = 'stable';
 const SQUAD_FEATURE_FLAG = 'squad_daemon';
 const REQUIRED_BINARIES = ['squad', 'autohand-squad-daemon', 'autohand-squad-analytics', 'autohand-squad-tray', 'autohand-squad-ui'] as const;
 type RequiredBinary = typeof REQUIRED_BINARIES[number];
-const START_ACTIONS = new Set<SquadAction>(['start', 'open', 'restart']);
+const START_ACTIONS = new Set<SquadAction>(['start', 'open', 'restart', 'serve']);
 
-type SquadAction = 'start' | 'status' | 'restart' | 'stop' | 'queue' | 'open' | 'config';
+type SquadAction = 'start' | 'status' | 'restart' | 'stop' | 'queue' | 'open' | 'config'
+  | 'serve' | 'serve-status' | 'serve-stop';
+
+// `server*` reads naturally but only newer runtimes know it; every installed
+// runtime knows `serve*`, so the CLI always forwards the `serve*` spelling.
+const SQUAD_ACTION_ALIASES: Readonly<Record<string, SquadAction>> = {
+  server: 'serve',
+  'server-status': 'serve-status',
+  'server-stop': 'serve-stop',
+};
 
 interface SquadContext {
   squadConnection?: SquadConnection;
@@ -216,7 +225,10 @@ export async function runSquadCommand(
 }
 
 export function parseSquadCommand(args: string[]): ParsedSquadCommand {
-  const first = args[0]?.toLowerCase();
+  const lowered = args[0]?.toLowerCase();
+  const first = lowered !== undefined && Object.hasOwn(SQUAD_ACTION_ALIASES, lowered)
+    ? SQUAD_ACTION_ALIASES[lowered]
+    : lowered;
   if (isSquadAction(first)) {
     return { action: first, passthroughArgs: args.slice(1) };
   }
@@ -235,7 +247,10 @@ function isSquadAction(value: string | undefined): value is SquadAction {
     || value === 'stop'
     || value === 'queue'
     || value === 'open'
-    || value === 'config';
+    || value === 'config'
+    || value === 'serve'
+    || value === 'serve-status'
+    || value === 'serve-stop';
 }
 
 function buildRuntimeArgs(

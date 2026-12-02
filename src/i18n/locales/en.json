@@ -311,7 +311,7 @@
         "description": "Sign out of your Autohand account"
       },
       "squad": {
-        "description": "Open Squad, list agents, send messages, read history, or serve the built-in MCP"
+        "description": "Open Squad, list agents, send messages, read history, run the Squad web server, or serve the built-in MCP"
       },
       "queue": {
         "description": "Show the local Autohand Squad queue"

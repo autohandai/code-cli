@@ -60,6 +60,16 @@ Top-level `autohand squad` still opens the app; `autohand squad agents`,
 work without an interactive agent session. Legacy standalone runtime actions
 remain available, including top-level `autohand squad queue`.
 
+`autohand squad server` starts the Squad web server through the installed
+runtime, installing it first after the entitlement check, the same as
+`autohand squad start`. `autohand squad server-status` and
+`autohand squad server-stop` report on and stop it, and never install
+anything. Options such as `--web-port <port>` (default 19821), `--dev` and
+`--server-path <path>` are passed through. The CLI forwards these as the
+runtime's `serve`, `serve-status` and `serve-stop`, so they work with every
+installed runtime; `serve`, `serve-status` and `serve-stop` are accepted as
+spellings here too.
+
 The server exposes 37 tools: the existing channel/run/goal tools plus direct messaging
 (`message_member`, `get_conversation`, `get_member_queue`, `wait_for_message`),
 published artifacts (`list_artifacts`, `get_artifact`) and the knowledge

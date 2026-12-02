@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- `autohand squad server` starts the Squad web server, installing the Squad runtime first if needed; `autohand squad server-status` and `autohand squad server-stop` check and stop it. `serve`, `serve-status` and `serve-stop` work too. Before, `autohand squad serve` did not start the server.
+
 ### Fixed
 
 - `/goals pause`, `clear`, `complete` and `resume` act on the goal shown when you typed them, even while a turn is running. Pausing stops the running goal and keeps later goals queued.
