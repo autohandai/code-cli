@@ -2,14 +2,19 @@
 
 ## Unreleased
 
-- Autohand AI Cloud exposes each model’s supported reasoning efforts in ACP and `/model`, and sends the selected effort on subsequent requests.
-- Gemini 4 Hydrogen, Carbon and Neon are recognized with low, medium and high effort and are available on Pro+, Max, Team and Enterprise.
-- An interactive start offers a newer release before the session loads: Update now (installs it the way Autohand was installed, then starts it), Skip, or Skip this version. ACP and JSON-RPC (and so the SDK) receive an `updateAvailable` notification instead and are never blocked; `--prompt` prints one line on stderr. `ui.promptForUpdates`, `AUTOHAND_SKIP_UPDATE_PROMPT`, `AUTOHAND_UPDATE_COMMAND` and `AUTOHAND_RELEASES_API_URL` control it.
-
-## 0.9.13 - 2026-11-23
+## 0.9.13 - 2026-12-02
 
 ### Added
 
+- Autohand AI Cloud exposes each model’s supported reasoning efforts in ACP and `/model`, and sends the selected effort on subsequent requests.
+- Gemini 4 Hydrogen, Carbon and Neon are recognized with low, medium and high effort and are available on Pro+, Max, Team and Enterprise.
+- An interactive start offers a newer release before the session loads: Update now (installs it the way Autohand was installed, then starts it), Skip, or Skip this version. ACP and JSON-RPC (and so the SDK) receive an `updateAvailable` notification instead and are never blocked; `--prompt` prints one line on stderr. `ui.promptForUpdates`, `AUTOHAND_SKIP_UPDATE_PROMPT`, `AUTOHAND_UPDATE_COMMAND` and `AUTOHAND_RELEASES_API_URL` control it.
+- Paired phones see the MCP servers the session runs: name, state, tool count and transport. Commands, URLs, headers, environment values and error text are never sent.
+- Lanes: select a lane to watch it live and message it, with lane hooks and ACP methods. Code-mode models can open lanes through `run_tool_script`.
+- Peer messaging is on by default, and arriving peer messages are acted on.
+- `/sessions` and `/session` show their output in full-screen mode.
+- Consecutive tool calls are grouped under one summary line, and tool and script results read as text under a tree branch.
+- Autohand AI users are warned at 75, 90 and 95 percent of a usage window and at the limit.
 - `/devices` shows the phone paired with the session and `/devices unpair` disconnects it. A connected phone is shown under the full-screen header instead of as a note above the composer.
 - Kazakh (`kk`) display language, and complete pt-BR, es, ko, ja and ru translations (#758).
 - A new `/goal` is confirmed in one line that expands to its details, instead of printing the whole goal record.
@@ -18,6 +23,10 @@
 
 ### Fixed
 
+- Keep the turn going when an attached image cannot be compressed.
+- Treat a loop-guard stop during a session retry as a deliberate stop.
+- Verify skill resource packages on Windows without POSIX permission bits.
+- Release unread provider probe responses.
 - Scroll the full-screen transcript with the mouse wheel while a turn is running, and on iTerm2; the wheel used to walk the prompt history.
 - Open a result's details in place and return the view to where it was when they close, instead of jumping to the end of the transcript.
 - Keep text the model streams ahead of a tool call on screen until the answer replaces it.
