@@ -84,6 +84,44 @@ afterEach(() => {
 });
 
 describe('release installer command aliases', () => {
+  unixIt.each(['GH_TOKEN', 'GITHUB_TOKEN'])('authenticates alpha discovery with %s and bounds API retries', (tokenVariable) => {
+    const root = mkdtempSync(join(tmpdir(), 'autohand-alpha-discovery-'));
+    tempRoots.push(root);
+    const calls = join(root, 'curl-args');
+    const curl = join(root, 'curl');
+    writeFileSync(curl, `#!/bin/sh
+printf '%s\\n' "$@" > "$AUTOHAND_TEST_CURL_ARGS"
+case "$*" in
+  *"Authorization: Bearer fixture-read-token"*)
+    printf '%s\\n' '[{"tag_name":"v0.9.9-alpha.fixture","prerelease":true,"published_at":"2026-11-03T00:00:00Z"}]'
+    ;;
+  *) printf 'API authentication required\\n' >&2; exit 22 ;;
+esac
+`);
+    chmodSync(curl, 0o755);
+    const script = readFileSync(join(ROOT, 'install.sh'), 'utf8')
+      .replace(/main "\$@" \|\| exit 1\s*$/, 'get_latest_alpha_tag');
+    const result = spawnSync('/bin/sh', ['-s'], {
+      input: script,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        PATH: `${root}:${SAFE_SYSTEM_PATH}`,
+        GH_TOKEN: '', GITHUB_TOKEN: '',
+        [tokenVariable]: 'fixture-read-token',
+        AUTOHAND_TEST_CURL_ARGS: calls,
+      },
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout.trim()).toBe('v0.9.9-alpha.fixture');
+    const argumentsList = readFileSync(calls, 'utf8').trim().split('\n');
+    expect(argumentsList).toEqual(expect.arrayContaining([
+      '-H', 'Authorization: Bearer fixture-read-token',
+      '--retry', '2', '--connect-timeout', '10', '--max-time', '30',
+      'https://api.github.com/repos/autohandai/code-cli/releases?per_page=100',
+    ]));
+  });
+
   unixIt('compares fresh-install versions under the same isolated environment', () => {
     const root = mkdtempSync(join(tmpdir(), 'autohand-smoke-environment-'));
     tempRoots.push(root);
