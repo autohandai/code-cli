@@ -110,7 +110,7 @@ function createHost(): AgentInstructionHost {
     saveUserMessage: vi.fn(async () => {}),
     updateContextUsage: vi.fn(),
     runReactLoop: vi.fn(async () => ({ status: 'completed' as const })),
-    runQualityPipeline: vi.fn(async () => true),
+    runQualityPipeline: vi.fn(async () => ({ passed: true, checks: [] })),
     cleanupUI: vi.fn(),
     runInstruction: vi.fn(async () => true),
     isRetryableSessionError: vi.fn(() => false),
@@ -197,6 +197,28 @@ describe('InstructionRunner working state while a turn starts', () => {
     expect(order).toEqual(['working', 'hooks', 'bootstrap', 'ui']);
     expect(host.showTurnStarting).toHaveBeenCalledTimes(1);
     expect(release).not.toHaveBeenCalled();
+  });
+
+  it('keeps the admission time through hooks and specialist dispatch', async () => {
+    vi.useFakeTimers();
+    try {
+      const { host } = inkHost();
+      const admittedAt = Date.now();
+      vi.mocked(host.hookManager!.executeHooks).mockImplementation(async () => {
+        vi.advanceTimersByTime(5000);
+        return [];
+      });
+      const startTimes: Array<number | null> = [];
+      host.prepareSpecialists = async () => {
+        startTimes.push(host.taskStartedAt);
+        return undefined;
+      };
+      expect(await new InstructionRunner(host).run('Bring a review agent')).toBe(true);
+      expect(startTimes).toEqual([admittedAt]);
+      expect(host.taskStartedAt).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('returns to idle when a hook blocks the prompt before the UI start', async () => {
@@ -1000,7 +1022,8 @@ describe('InstructionRunner command mode UI', () => {
       host.filesModifiedThisSession = true;
       return { status: 'completed' as const };
     });
-    host.runQualityPipeline = vi.fn(async () => false);
+    host.runQualityPipeline = vi.fn(async () => ({ passed: false,
+      checks: [{ name: 'test', type: 'test' as const, command: 'npm test', status: 'failed' as const }] }));
 
     const result = await new InstructionRunner(host).run('change the code');
 
@@ -1746,6 +1769,16 @@ describe('InstructionRunner quality pipeline modal scope', () => {
     return host;
   };
 
+  it('reports a failed quality check for goal scheduling while preserving the failed turn', async () => {
+    const host = implementationHost();
+    host.runQualityPipeline = vi.fn(async () => ({ passed: false,
+      checks: [{ name: 'test', type: 'test' as const, command: 'npm test', status: 'failed' as const }] }));
+    const onQualityFailure = vi.fn();
+    await expect(new InstructionRunner(host).run('change the code', { onQualityFailure })).resolves.toBe(false);
+    expect(onQualityFailure).toHaveBeenCalledWith({ turnGoalId: null, failedChecks: 'npm test' });
+    expect(host.lastTurnOutcome).toBe('failed');
+  });
+
   it('holds its own modal scope for the whole quality pipeline', async () => {
     const host = implementationHost();
     const leave = vi.fn();
@@ -1753,7 +1786,7 @@ describe('InstructionRunner quality pipeline modal scope', () => {
     host.runQualityPipeline = vi.fn(async () => {
       expect(host.enterModal).toHaveBeenCalledOnce();
       expect(leave).not.toHaveBeenCalled();
-      return true;
+      return { passed: true, checks: [] };
     });
 
     await expect(new InstructionRunner(host).run('change the code')).resolves.toBe(true);

@@ -15,6 +15,7 @@ import {
   type PostTurnActionHost,
   type PostTurnEnvironment,
 } from '../../../src/core/agent/PostTurnActionCoordinator.js';
+import { AutohandAgent } from '../../../src/core/agent.js';
 import { GoalManager } from '../../../src/goals/GoalManager.js';
 
 const interactiveEnvironment: PostTurnEnvironment = {
@@ -174,8 +175,9 @@ describe('post-turn active goal continuation', () => {
   it('continues a successful auto-mode turn while the goal remains active', async () => {
     const continuation = await resolveActiveGoalContinuation(host, true);
 
-    expect(continuation).toContain('Active goal: Finish the browser game');
-    expect(continuation).toContain('until it is complete, blocked, waiting, paused, cleared, or budget-limited');
+    expect(continuation?.text).toContain('Active goal: Finish the browser game');
+    expect(continuation?.executionPolicy?.goalId).toBeTruthy();
+    expect(continuation?.text).toContain('until it is complete, blocked, waiting, paused, cleared, or budget-limited');
   });
 
   it.each([
@@ -187,6 +189,49 @@ describe('post-turn active goal continuation', () => {
     host.shouldExit = shouldExit;
 
     await expect(resolveActiveGoalContinuation(host, turnSucceeded)).resolves.toBeNull();
+  });
+
+  it('drops a queued continuation if its goal was paused before the next turn', async () => {
+    const manager = new GoalManager(workspaceRoot, { sessionId: host.sessionId });
+    const active = await manager.getActiveGoalForSession();
+    await manager.updateGoal({ status: 'paused' });
+    const executeAdmittedInstruction = vi.fn().mockResolvedValue(true);
+    const agent = {
+      runtime: host.runtime, executeAdmittedInstruction,
+      sessionManager: { getCurrentSession: () => ({ metadata: { sessionId: host.sessionId } }) },
+    };
+    const run = () => AutohandAgent.prototype.runInstruction.call(agent as unknown as AutohandAgent,
+      'Continue the first goal', { goalId: active!.goalId });
+    expect(await run()).toBe(false);
+    expect(executeAdmittedInstruction).not.toHaveBeenCalled();
+    await manager.updateGoal({ status: 'active' });
+    expect(await run()).toBe(true);
+    expect(executeAdmittedInstruction).toHaveBeenCalledOnce();
+  });
+
+  it.each([false, true])('continues after failed project checks and bounds retries (queue advanced: %s)', async advanced => {
+    const manager = new GoalManager(workspaceRoot, { sessionId: host.sessionId });
+    const first = (await manager.getActiveGoalForSession())!;
+    if (advanced) {
+      await manager.enqueueGoal({ objective: 'Fix the second file', source: 'tool' });
+      await manager.updateGoal({ status: 'complete' });
+    }
+    const active = (await manager.getActiveGoalForSession())!;
+    const retries = { attempts: 0 };
+    const failure = { turnGoalId: first.goalId, failedChecks: 'npm test' };
+    const next = (await resolveActiveGoalContinuation(host, false, retries, failure))?.text;
+    expect(next).toContain(active.objective);
+    expect(next).toMatch(/project.*quality checks failed.*npm test/i);
+    expect(next).toContain('checkpoint');
+    failure.turnGoalId = active.goalId;
+    if (advanced) expect((await resolveActiveGoalContinuation(host, false, retries, failure))?.text).toContain(active.objective);
+    for (let attempt = 1; attempt < 3; attempt++) {
+      expect((await resolveActiveGoalContinuation(host, false, retries, failure))?.text).toContain(active.objective);
+    }
+    expect(await resolveActiveGoalContinuation(host, false, retries, failure)).toBeNull();
+    expect((await manager.getSessionSnapshot()).goal).toMatchObject({
+      goalId: active.goalId, status: 'blocked', stopReason: expect.stringMatching(/quality checks failed/i),
+    });
   });
 
   it('stops scheduling after the goal reaches a terminal state', async () => {
@@ -201,7 +246,7 @@ describe('post-turn active goal continuation', () => {
     expect((await manager.updateGoal({ status, stopReason: 'Needs approval', resumeWhen: 'User approves' })).ok).toBe(true);
     await expect(resolveActiveGoalContinuation(host, true)).resolves.toBeNull();
     await manager.updateGoal({ status: 'active' });
-    expect(await resolveActiveGoalContinuation(host, true)).toContain('Active goal:');
+    expect((await resolveActiveGoalContinuation(host, true))?.text).toContain('Active goal:');
   });
 
   it('does not continue an active goal attached to a prior session', async () => {

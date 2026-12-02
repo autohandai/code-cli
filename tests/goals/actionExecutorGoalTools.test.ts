@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ActionExecutor } from '../../src/core/actionExecutor.js';
+import { withFileLock } from '../../src/utils/atomicFile.js';
 import { FileActionManager } from '../../src/actions/filesystem.js';
 import type { AgentRuntime } from '../../src/types.js';
 import { GoalManager } from '../../src/goals/GoalManager.js';
@@ -42,6 +43,38 @@ describe('goal tools', () => {
   afterEach(async () => {
     vi.restoreAllMocks();
     await fs.remove(workspaceRoot);
+  });
+
+  it('discards a tool mutation waiting on storage when its turn is interrupted', async () => {
+    const manager = new GoalManager(workspaceRoot, { sessionId: currentSessionId });
+    await manager.createGoal({ objective: 'Cart' });
+    await manager.updateGoal({ status: 'paused' });
+    const controller = new AbortController();
+    let mutation!: ReturnType<typeof executor.execute>;
+    await withFileLock(path.join(workspaceRoot, '.autohand/goals.local.json.lock'), async () => {
+      mutation = executor.execute({ type: 'update_goal', status: 'active' }, { signal: controller.signal });
+      controller.abort();
+    });
+    await expect(mutation).rejects.toMatchObject({ name: 'AbortError' });
+    expect((await manager.getSessionSnapshot()).goal?.status).toBe('paused');
+  });
+
+  it('refuses a prepared turn completion after the user pauses that goal', async () => {
+    const manager = new GoalManager(workspaceRoot, { sessionId: currentSessionId });
+    await manager.createGoal({ objective: 'Cart' });
+    await manager.enqueueGoal({ objective: 'Slug', source: 'command' });
+    const deferGoalCompletion = vi.fn<NonNullable<import('../../src/types.js').ToolExecutionContext['deferGoalCompletion']>>(
+      prepared => prepared,
+    );
+    await executor.execute({ type: 'update_goal', status: 'complete' }, { deferGoalCompletion });
+    const [, commit] = deferGoalCompletion.mock.calls[0]!;
+    await manager.updateGoal({ status: 'paused' });
+
+    expect(await commit()).toMatchObject({ ok: false });
+    expect(await manager.getSessionSnapshot()).toMatchObject({
+      goal: { objective: 'Cart', status: 'paused' }, queue: [{ objective: 'Slug' }], completed: [],
+    });
+    expect(activatedObjectives).toEqual([]);
   });
 
   it('prepares current activation before tool resume and rolls it back without success observers on refusal', async () => {

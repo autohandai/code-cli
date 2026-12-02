@@ -7,7 +7,9 @@
 import type {
   SpecialistExecutionMode,
   SpecialistRequest,
+  SpecialistRequestSource,
 } from './SpecialistOrchestrator.js';
+import { splitGoalContinuation } from '../../goals/goalContinuation.js';
 import type { ProjectProfile, SignalType } from '../teams/types.js';
 
 /**
@@ -39,7 +41,8 @@ export const CAPABILITY_DEFINITIONS: readonly CapabilityDefinition[] = [
     label: 'Testing',
     aliases: ['tester', 'testing', 'test'],
     triggers: [
-      /\b(write|add|create|fix|run)\s+tests?\b/i,
+      /\b(write|add|create|run)\s+tests?\b/i,
+      /\bfix\s+tests?\b(?!\s+(?:files?|failures?)\b)/i,
       /\btest\s+coverage\b/i,
     ],
     repoAffinity: { signals: ['missing-tests'] },
@@ -195,30 +198,80 @@ const EXPLICIT_ORCHESTRATION = /\b(bring|assemble|form|create|use|run|ask|have|n
 const ORCHESTRATION_NOUN = /\b(teams?|specialists?|agents?)\b/i;
 const MUTATING_OBJECTIVE = /\b(implement|fix|change|modify|edit|write|create|delete|remove|refactor|migrate|upgrade|install)\b/i;
 
-function aliasMatchIndex(input: string, alias: string): number {
-  const escaped = alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
-  const match = new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`, 'i').exec(input);
-  return match?.index ?? -1;
+const DIRECT_TESTER_REQUEST = /\b(?:ask|have|use|bring|need)\s+(?:(?:a|the)\s+)?(?:ui\s+)?tester\b/i;
+const AGENTS_COMMAND = /(?:^|[^\w./-])\/agents\b(?![/-])/i;
+const LAUNCH_AGENTS = /\b(?:start|spawn|launch|spin\s+up|dispatch)\s+(?:[\w-]+\s+){0,4}(?:sub[- ]?)?agents?\b/i;
+const GENERIC_AGENTS = /\b(?:use|run|ask|have|create)\s+(?:(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|several|multiple|an?|the)\s+(?:[\w-]+\s+){0,2})?(?:sub[- ]?)?agents?\b/i;
+
+function aliasPattern(alias: string): string {
+  return alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
 }
 
-/**
- * Extract explicit role names from the instruction: known capability aliases
- * (position-ordered) plus unknown hyphenated role-like tokens when the
- * instruction uses orchestration phrasing. Unknown roles are preserved so the
- * caller can surface them as unresolved rather than silently dropping them.
- */
-function extractExplicitRoles(instruction: string): string[] {
+const ROLE_ALIAS = `(?:${CAPABILITY_DEFINITIONS.flatMap(role => role.aliases.map(aliasPattern)).join('|')})`;
+const NAMED_AGENT = new RegExp(`\\b${ROLE_ALIAS}\\s+(?:sub[- ]?)?agents?\\b`, 'i');
+// A role may modify the noun directly or share it, as in "testing and security agents".
+const ROLE_NOUN_SUFFIX = `(?:(?:\\s*,\\s*(?:and\\s+)?|\\s+and\\s+)${ROLE_ALIAS})*\\s+(?:sub[- ]?)?(?:agents?|specialists?)\\b`;
+
+// An empty roster reserves the launch for the lead. An absent match leaves
+// other explicit forms (such as "bring a team of ...") to normal detection.
+function agentLaunchRoles(objective: string): string[] | undefined {
+  if (AGENTS_COMMAND.test(objective)) return [];
+  const launch = LAUNCH_AGENTS.exec(objective) ?? GENERIC_AGENTS.exec(objective);
+  if (!launch) return undefined;
+  return NAMED_AGENT.test(launch[0]) ? extractExplicitRoles(objective, { namedOnly: true }) : [];
+}
+
+export function requestsLeadDelegation(objective: string): boolean {
+  return agentLaunchRoles(objective)?.length === 0;
+}
+
+const HOST_CONTEXT_BLOCK = /<((?:autohand_[a-z0-9_]+)|(?:[a-z0-9_]+_context))>[\s\S]*?<\/\1>/gi;
+
+function desktopUserMessage(input: string): string {
+  // A checkpoint can quote a marked message inside the host's own wrapper.
+  let depth = 0;
+  let start = 0;
+  for (const tag of input.matchAll(/<(\/?)latest_user_message>/gi)) {
+    if (!tag[1]) {
+      if (depth++ === 0) start = tag.index + tag[0].length;
+    } else if (depth > 0 && --depth === 0) {
+      return input.slice(start, tag.index).trim();
+    }
+  }
+  return input.replace(HOST_CONTEXT_BLOCK, '').trim();
+}
+
+function instructionParts(instruction: string): { objective: string; intent: string } {
+  const outer = splitGoalContinuation(instruction.trim());
+  const message = desktopUserMessage(outer.objective);
+  return {
+    objective: outer.prefix + message + outer.guidance,
+    intent: splitGoalContinuation(message).objective.trim(),
+  };
+}
+
+export function userAuthoredInstruction(instruction: string): string {
+  return instructionParts(instruction).intent;
+}
+
+function aliasMatchIndex(input: string, alias: string, namedOnly: boolean): number {
+  const suffix = namedOnly || alias === 'test' || alias === 'testing' ? ROLE_NOUN_SUFFIX : '(?:$|[^a-z0-9])';
+  return input.search(new RegExp(`(?:^|[^a-z0-9])${aliasPattern(alias)}${suffix}`, 'i'));
+}
+
+function extractExplicitRoles(instruction: string, { namedOnly = false, includeUnknownRoles = false } = {}): string[] {
   const candidates: Array<{ role: string; index: number }> = [];
   for (const capability of CAPABILITY_DEFINITIONS) {
     const index = Math.min(
-      ...capability.aliases.map((alias) => aliasMatchIndex(instruction, alias)).filter((i) => i >= 0),
+      ...capability.aliases.map((alias) => aliasMatchIndex(instruction, alias, namedOnly)).filter((i) => i >= 0),
     );
     if (Number.isFinite(index)) candidates.push({ role: capability.id, index });
   }
 
-  if (EXPLICIT_ORCHESTRATION.test(instruction) && ORCHESTRATION_NOUN.test(instruction)) {
+  if (includeUnknownRoles && EXPLICIT_ORCHESTRATION.test(instruction) && ORCHESTRATION_NOUN.test(instruction)) {
     for (const match of instruction.matchAll(/[a-z][a-z0-9]*(?:-[a-z0-9]+)+/gi)) {
       const role = match[0].toLowerCase();
+      if (role === 'sub-agent' || role === 'sub-agents') continue;
       if (!candidates.some((candidate) => candidate.role === role)) {
         candidates.push({ role, index: match.index ?? 0 });
       }
@@ -268,10 +321,31 @@ function inferRepoAffinity(profile: ProjectProfile): string[] {
   return boosted;
 }
 
-function executionModeFor(objective: string, roles: string[]): SpecialistExecutionMode {
+export function executionModeFor(objective: string, roles: string[]): SpecialistExecutionMode {
   if (roles.length === 1 && roles[0] === 'product-interviewer') return 'interview';
   if (roles.length > 1 && !MUTATING_OBJECTIVE.test(objective)) return 'parallel';
   return 'serial';
+}
+
+export function detectSpecialistRequest(
+  instruction: string,
+  source: SpecialistRequestSource = 'intent',
+): SpecialistRequest | null {
+  const { objective, intent } = instructionParts(instruction);
+  const launch = agentLaunchRoles(intent);
+  if (!launch && !EXPLICIT_ORCHESTRATION.test(intent)) return null;
+
+  const namedRoster = ORCHESTRATION_NOUN.test(intent);
+  if (!namedRoster && !DIRECT_TESTER_REQUEST.test(intent)) return null;
+  const requestedRoles = launch ?? (namedRoster ? extractExplicitRoles(intent) : ['testing']);
+  if (requestedRoles.length === 0) return null;
+
+  return {
+    objective,
+    requestedRoles,
+    source,
+    executionMode: executionModeFor(intent, requestedRoles),
+  };
 }
 
 /**
@@ -284,15 +358,16 @@ export function analyzeTask(
   instruction: string,
   profile?: ProjectProfile,
 ): SpecialistRequest {
-  const explicit = extractExplicitRoles(instruction);
-  const inferred = inferCapabilities(instruction);
+  const { objective, intent } = instructionParts(instruction);
+  const explicit = extractExplicitRoles(intent, { includeUnknownRoles: true });
+  const inferred = inferCapabilities(intent);
   const boosted = profile ? inferRepoAffinity(profile) : [];
   const roles = [...new Set([...explicit, ...inferred, ...boosted])];
 
   return {
-    objective: instruction.trim(),
+    objective,
     requestedRoles: roles,
     source: 'intent',
-    executionMode: executionModeFor(instruction, roles),
+    executionMode: executionModeFor(intent, roles),
   };
 }

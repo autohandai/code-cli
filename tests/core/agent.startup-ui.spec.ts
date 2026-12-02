@@ -4,6 +4,14 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import { describe, it, expect, vi } from 'vitest';
+import React from 'react';
+import { render } from 'ink-testing-library';
+import { InkRenderer } from '../../src/ui/ink/InkRenderer.js';
+import { initializeAgentUIManager } from '../../src/core/agent/AgentUIRuntime.js';
+import type { InkUIManagerOptions } from '../../src/ui/InkUIManager.js';
+import { ThemeProvider } from '../../src/ui/theme/ThemeContext.js';
+import { StatusLine } from '../../src/ui/ink/StatusLine.js';
+import { stripVTControlCharacters } from 'node:util';
 import { EventEmitter } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -2375,6 +2383,52 @@ describe('agent startup and active input UI', () => {
       restoreStdoutTTY();
       restoreStdinTTY();
     }
+  });
+
+  it('advances the Ink turn clock while the current activity is still pending', async () => {
+    vi.useFakeTimers();
+    const baseline = vi.getTimerCount();
+    const restoreOut = overrideStreamTTY(process.stdout, true);
+    const restoreIn = overrideStreamTTY(process.stdin, true);
+    const renderer = new InkRenderer({ onInstruction: vi.fn(), onEscape: vi.fn(), onCtrlC: vi.fn() });
+    const host = {
+      ui: null as { options: Pick<InkUIManagerOptions, 'onWorkingSpinnerFrame'> } | null,
+      runtime: { options: { bare: true }, config: {} }, useInkRenderer: true,
+      taskStartedAt: Date.now(), inkRenderer: renderer,
+    };
+    let timerCountAfterUnmount: number;
+    let screen: ReturnType<typeof render> | undefined;
+    try {
+      initializeAgentUIManager(host);
+      const row = () => React.createElement(ThemeProvider, null, React.createElement(StatusLine, {
+        ...renderer.getState(), onSpinnerFrame: host.ui?.options.onWorkingSpinnerFrame,
+      }));
+      renderer.setWorking(true, 'Gathering context...');
+      renderer.setElapsed('0m 00s');
+      screen = render(row());
+      renderer.setStatus('Running specialist ui-ux-tester...');
+      await vi.advanceTimersByTimeAsync(2100);
+      screen.rerender(row());
+      await vi.advanceTimersByTimeAsync(50);
+      expect(stripVTControlCharacters(screen.lastFrame() ?? '')).toContain('Running specialist ui-ux-tester... · (0m 02s)');
+
+      renderer.setStatus('Working...');
+      const command = renderer.startLiveCommand('npm test');
+      await vi.advanceTimersByTimeAsync(2000);
+      screen.rerender(row());
+      await vi.advanceTimersByTimeAsync(50);
+      expect(stripVTControlCharacters(screen.lastFrame() ?? '')).toContain('Working... · (0m 04s)');
+      renderer.finishLiveCommand(command, true);
+    } finally {
+      screen?.unmount();
+      await renderer.stop();
+      restoreIn();
+      restoreOut();
+      await vi.advanceTimersByTimeAsync(100);
+      timerCountAfterUnmount = vi.getTimerCount();
+      vi.useRealTimers();
+    }
+    expect(timerCountAfterUnmount).toBe(baseline);
   });
 
   it('wires the status-row spinner frames into the terminal tab title', () => {

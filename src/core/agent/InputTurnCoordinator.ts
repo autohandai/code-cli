@@ -26,7 +26,6 @@ type RawModeReadStream = NodeJS.ReadStream & {
 };
 
 interface InputInkRenderer {
-  setElapsed(elapsed: string): void;
   setStatus(status: string): void;
 }
 
@@ -55,6 +54,7 @@ export interface AgentInputTurnHost extends MessageTargetHost {
   executeImmediateShellCommandForComposer(command: string, routeOpts: ImmediateShellRouteOptions): Promise<ImmediateShellResult>;
   handleSlashCommand(command: string, args: string[]): Promise<string | null>;
   inkRenderer?: InputInkRenderer | null;
+  taskStartedAt?: number | null;
   isUsingTerminalRegionsForActiveTurn(): boolean;
   parseSlashCommand(input: string): { command: string; args: string[] };
   persistentConsoleBridgeCleanup: (() => void) | null;
@@ -386,14 +386,15 @@ export function installAgentPersistentConsoleBridge(host: AgentInputTurnHost): (
 
 export function startAgentPreparationStatus(host: AgentInputTurnHost, instruction: string): () => void {
     const label = describeInstruction(instruction);
-    const startedAt = Date.now();
+    if (host.inkRenderer) {
+      host.inkRenderer.setStatus(`Preparing to ${label}`);
+      return () => {};
+    }
+    const startedAt = host.taskStartedAt ?? Date.now();
     const update = () => {
       const elapsed = formatElapsedTime(startedAt);
       const status = `Preparing to ${label} (${elapsed} • esc to interrupt)`;
-      if (host.inkRenderer) {
-        host.inkRenderer.setStatus(status);
-        host.inkRenderer.setElapsed(elapsed);
-      } else if (host.runtime.spinner) {
+      if (host.runtime.spinner) {
         host.setSpinnerStatus(status);
       } else if (host.isUsingTerminalRegionsForActiveTurn()) {
         host.setPersistentInputActivityLine(status);

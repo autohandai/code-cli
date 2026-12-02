@@ -3,6 +3,8 @@
  * Copyright 2025 Autohand AI LLC
  * SPDX-License-Identifier: Apache-2.0
  */
+import { hasPendingGoalContinuation } from './PostTurnActionCoordinator.js';
+import { liveGoalCommand, type RunningGoalCommand } from '../../commands/goal.js';
 import { getAutohandAIModel, getProviderDefaultModel, validModelEffort, resolveModelEffort } from '../../providers/modelCatalog.js';
 import chalk from 'chalk';
 import fs from 'fs-extra';
@@ -38,6 +40,11 @@ import type { AgentProgramStatus } from './AgentProgramStatus.js';
 import { isAdaptiveSkillsEnabled } from '../../skills/feature.js';
 import { isWorkflowDiscoveryShortcut } from '../../discovery/preview.js';
 import { parseMobileSlashCommand } from '../../mobile/MobileCommand.js';
+
+export interface AdmittedInstruction {
+  controller: AbortController;
+  goalId?: string;
+}
 
 export interface AgentCommandRuntimeHost {
   [key: string]: any;
@@ -305,15 +312,39 @@ export async function runAgentSlashCommandWithInput(host: AgentCommandRuntimeHos
     }
   }
 
+export function hasInteractiveTurnWork(host: AgentCommandRuntimeHost): boolean {
+  return Boolean(host.isInstructionActive || host.admittedInstruction || host.processingInteractiveTurn
+    || host.pendingGoalControl || hasPendingGoalContinuation(host.pendingInkInstructions));
+}
+
 export async function handleAgentSlashCommand(
   host: AgentCommandRuntimeHost,
   command: string,
   args: string[] = [],
   surface: CommandUseSurface = 'interactive',
 ): Promise<string | null> {
-    const execute = () => handleStableAgentSlashCommand(host, command, args, surface);
-    return host.extensionReloadController
+    const admitted: AdmittedInstruction | undefined = host.admittedInstruction;
+    const liveControl = surface === 'interactive' && liveGoalCommand(command, args) === 'control' && hasInteractiveTurnWork(host);
+    const target = liveControl ? {
+      goalId: host.goalActivitySnapshot?.goal?.goalId,
+      interrupt: (stoppedGoalId: string) => {
+        if (admitted?.goalId === stoppedGoalId) admitted.controller.abort();
+      },
+    } : undefined;
+    const execute = () => handleStableAgentSlashCommand(host, command, args, surface, target);
+    const dispatch = () => host.extensionReloadController
       ? host.extensionReloadController.withStableExtensions(execute) : execute();
+    if (!target) return dispatch();
+
+    // Serialize rapid controls in submit order, retaining each command's original target.
+    const result: Promise<string | null> = host.pendingGoalControl ? host.pendingGoalControl.then(dispatch) : dispatch();
+    const settled = result.then(() => {}, () => {});
+    host.pendingGoalControl = settled;
+    try {
+      return await result;
+    } finally {
+      if (host.pendingGoalControl === settled) host.pendingGoalControl = undefined;
+    }
 }
 
 async function handleStableAgentSlashCommand(
@@ -321,6 +352,7 @@ async function handleStableAgentSlashCommand(
   command: string,
   args: string[],
   surface: CommandUseSurface,
+  target?: RunningGoalCommand,
 ): Promise<string | null> {
     if (host.runtime.options.daemon === false && ['/browser', '/chrome', '/mcp', '/mcp install', '/mcp-install', '/squad', '/traces', '/hooks', '/repeat'].includes(command)) {
       return NO_DAEMON_MESSAGE;
@@ -329,12 +361,14 @@ async function handleStableAgentSlashCommand(
       return BARE_SLASH_COMMANDS_DISABLED_MESSAGE;
     }
 
-    await host.telemetryManager?.trackCommand(buildCommandUseData({
+    const tracking = host.telemetryManager?.trackCommand(buildCommandUseData({
       command,
       args,
       knownSubcommands: host.slashHandler.getKnownSubcommands(command),
       surface,
     })).catch(() => {});
+
+    if (!target) await tracking;
 
     // /mcp depends on background startup state (notably MCP auto-connect).
     // Ensure startup init is settled before rendering server status/actions.
@@ -345,7 +379,7 @@ async function handleStableAgentSlashCommand(
 
     // A summary belongs to the command that set it; one whose result was never rendered must not outlive it.
     host.collapsedCommandResultSummary = undefined;
-    const result = await host.slashHandler.handle(command, args);
+    const result = target ? await host.slashHandler.handle(command, args, target) : await host.slashHandler.handle(command, args);
     if (command === '/mcp' || command === '/mcp install') {
       host.syncMcpTools();
     }

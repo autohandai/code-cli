@@ -151,6 +151,7 @@ describe('resource policy and authority', () => {
 
   it.each([
     { file: 'bun run build', args: [] },
+    { file: '  bun run build  ', args: [] },
     { file: '/bin/sh', args: ['-c', 'bun run build'] },
     { file: '/bin/zsh', args: ['-lc', 'CI=1 npm run test'] },
     { file: 'env', args: ['CI=1', 'cargo', 'check'] },

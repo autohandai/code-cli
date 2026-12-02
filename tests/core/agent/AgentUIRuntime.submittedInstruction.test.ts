@@ -28,6 +28,15 @@ function createHost(handleSlashCommand: ReturnType<typeof vi.fn>) {
 }
 
 describe('handleAgentInkSubmittedInstruction while an instruction is active', () => {
+  it('lists queued goals immediately and keeps enqueuing a new objective on the ordinary command path', async () => {
+    const host = createHost(vi.fn().mockResolvedValue('Queued goals'));
+    await handleAgentInkSubmittedInstruction(host, '/goals queue');
+    expect(host.handleSlashCommand).toHaveBeenCalledWith('/goals', ['queue']);
+    expect(host.inkRenderer.addQueuedInstruction).not.toHaveBeenCalled();
+    await handleAgentInkSubmittedInstruction(host, '/goals queue next objective');
+    expect(host.inkRenderer.addQueuedInstruction).toHaveBeenCalledWith('/goals queue next objective');
+  });
+
   it('dispatches /ps immediately instead of queueing it', async () => {
     const handleSlashCommand = vi.fn().mockResolvedValue('No background processes running.');
     const host = createHost(handleSlashCommand);

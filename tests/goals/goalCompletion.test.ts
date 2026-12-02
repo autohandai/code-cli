@@ -30,6 +30,44 @@ describe('goal completion evidence', () => {
 
     expect(result.ok).toBe(false);
     expect(result.message).toContain('completion evidence');
+    expect(result.message).toContain("checks: { criterion: string, status: 'passed' | 'failed' | 'notRun', evidence: string }[]");
+    expect((await manager.getSessionSnapshot()).goal?.status).toBe('active');
+  });
+
+  it.each([
+    [{ summary: 'Checked' }, 'completion_evidence.checks'],
+    [{ summary: 'Checked', checks: [{ criterion: 'Tests pass', passed: true, evidence: 'log' }] }, 'completion_evidence.checks[0].status'],
+    [{ summary: 'Checked', checks: [{ name: 'Tests pass', status: 'passed', evidence: 'log' }] }, 'completion_evidence.checks[0].criterion'],
+    [{ summary: 'Checked', checks: [{ criterion: 'First', status: 'passed', evidence: 'log' }, null] }, 'completion_evidence.checks[1]'],
+    [{ checks: [] }, 'completion_evidence.summary'],
+    [{ summary: 'Checked', checks: [{ criterion: 'Tests pass', status: 'passed' }] }, 'completion_evidence.checks[0].evidence'],
+  ] as const)('explains the invalid evidence at %j without completing the goal', async (input, field) => {
+    const manager = new GoalManager(workspaceRoot);
+    await manager.createGoal({ objective: 'verified work', acceptanceCriteria: ['Tests pass'] });
+    const result = await manager.prepareGoalCompletion({ completionEvidence: JSON.parse(JSON.stringify(input)) });
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain(field);
+    expect(result.message).toContain("{ summary: string, checks: { criterion: string, status: 'passed' | 'failed' | 'notRun', evidence: string }[] }");
+    expect((await manager.getSessionSnapshot()).goal?.status).toBe('active');
+  });
+
+  it.each([
+    ['Tests pass', 'Build passes'],
+    ['Tests pass', 'Long criterion '.repeat(130).trim()],
+  ])('shows the approved wording when a check paraphrases it', async (first, second) => {
+    const manager = new GoalManager(workspaceRoot);
+    await manager.createGoal({ objective: 'verified work', acceptanceCriteria: [first, second] });
+    const result = await manager.prepareGoalCompletion({ completionEvidence: {
+      summary: 'Checked', checks: [
+        { criterion: 'Tests passed', status: 'passed', evidence: 'log' },
+        { criterion: second, status: 'passed', evidence: 'build' },
+      ],
+    } });
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain(first);
+    expect(result.message).toContain(second.slice(0, 15));
+    expect(result.message.length).toBeLessThan(1500);
+    if (second.length > 1500) expect(result.message).toContain('get_goal');
     expect((await manager.getSessionSnapshot()).goal?.status).toBe('active');
   });
 

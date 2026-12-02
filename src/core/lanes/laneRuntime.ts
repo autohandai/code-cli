@@ -3,6 +3,8 @@
  * Copyright 2026 Autohand AI LLC
  * SPDX-License-Identifier: Apache-2.0
  */
+import { DEFAULT_SUBAGENT_MAX_ITERATIONS } from '../agents/subagentIterations.js';
+import { stripAnsiCodes } from '../../ui/displayUtils.js';
 import type { AgentRunsSnapshot } from '../agents/AgentRunStore.js';
 import type { DelegationExecutionOptions } from '../agents/AgentDelegator.js';
 import { createQueuedAgentInstruction, type PendingAgentInstruction } from '../agent/PostTurnActionCoordinator.js';
@@ -24,6 +26,8 @@ export interface LaneViewState {
 
 /** The parts of the agent runtime host that lanes read; all resolved lazily, at call time. */
 export interface LaneRuntimeHost {
+  goalActivityManager?: Pick<import('../../goals/GoalManager.js').GoalManager, 'getActiveGoalForSession' | 'updateGoal'>;
+  goalActivitySnapshot?: Pick<import('../../goals/types.js').GoalSessionSnapshot, 'goal' | 'sessionId'>;
   delegator: {
     delegateTaskForTool(agentName: string, task: string, options?: DelegationExecutionOptions): Promise<ToolActionOutcome>;
   };
@@ -35,7 +39,7 @@ export interface LaneRuntimeHost {
   toolManager: { listAllDefinitions(): ToolDefinition[]; register(definition: ToolDefinition): void };
   inkRenderer?: {
     setLanes?(lanes: Lane[]): void;
-    addNotification?(message: string): void;
+    addNotification?(message: string, options?: { placement: 'transcript' }): void;
     setLaneView?(view: LaneViewState | null): void;
   } | null;
   hookManager?: { executeHooks(event: HookEvent, context: Omit<HookContext, 'event' | 'workspace'>): Promise<unknown> } | null;
@@ -57,6 +61,8 @@ export interface LaneRuntimeEnvironment {
 export interface LaneRuntime {
   accepts(request: LaneRequest): boolean;
   open(request: LaneRequest): ToolActionOutcome;
+  pendingGoalLanes(goalId?: string): Lane[];
+  collectGoalReports(goalId: string, signal: AbortSignal): Promise<string[]>;
   /** Re-reads the experiment flag: updates the `delegate_task` schema and the lanes list. */
   sync(): void;
   list(): Lane[];
@@ -83,6 +89,14 @@ function reportToLead(host: LaneRuntimeHost, environment: LaneRuntimeEnvironment
   if (host.runtimeResourceShutdownController?.signal.aborted) return;
   // An ACP client is told through its lane updates and decides what to send next.
   if (environment.isAcpMode) return;
+  if (lane.goalId) {
+    const output = outcome.success ? outcome.output : outcome.error;
+    const detail = stripAnsiCodes(output ?? '').replace(/\s+/g, ' ').replace(/\p{Cc}/gu, '').trim().slice(0, 240);
+    const summary = [`Lane ${lane.name} ${lane.status}.`, detail].filter(Boolean).join(' ');
+    if (host.inkRenderer?.addNotification) host.inkRenderer.addNotification(summary, { placement: 'transcript' });
+    else console.log(summary);
+    return;
+  }
   host.inkRenderer?.addNotification?.(`Lane ${lane.name} ${lane.status}.`);
   host.pendingInkInstructions.push(createQueuedAgentInstruction({
     text: formatLaneReport(lane, outcome),
@@ -134,6 +148,8 @@ function fireLaneHook(host: LaneRuntimeHost, event: LaneLifecycleEvent): void {
   }
 }
 
+const MAX_GOAL_LANE_WAIT_MS = 120_000;
+
 export function createLaneRuntime(host: LaneRuntimeHost, environment: LaneRuntimeEnvironment): LaneRuntime {
   const isEnabled = (): boolean => areLanesAvailable(environment);
   // The callbacks below run only after construction, when `manager` is set.
@@ -147,6 +163,8 @@ export function createLaneRuntime(host: LaneRuntimeHost, environment: LaneRuntim
   };
   const manager: LaneManager = new LaneManager({
     isEnabled,
+    canRetainGoalReport: id => host.goalActivitySnapshot?.goal?.goalId === id
+      && host.goalActivitySnapshot.goal.status !== 'complete',
     runTask: (agentName, task, options) => host.delegator.delegateTaskForTool(agentName, task, options),
     runs: host.agentRunStore,
     onChange: (lanes) => {
@@ -163,9 +181,37 @@ export function createLaneRuntime(host: LaneRuntimeHost, environment: LaneRuntim
   manager.subscribe((lane) => {
     if (manager.viewing()?.id === lane.id) renderView();
   });
+  const activeGoalId = (): string | undefined => {
+    const snapshot = host.goalActivitySnapshot;
+    if (environment.isAcpMode || snapshot?.goal?.status !== 'active') return undefined;
+    return snapshot.sessionId === host.sessionManager?.getCurrentSession?.()?.metadata?.sessionId
+      ? snapshot.goal.goalId : undefined;
+  };
   const runtime: LaneRuntime = {
     accepts: request => manager.accepts(request),
-    open: request => manager.open(request),
+    open: request => manager.open(request, activeGoalId()),
+    pendingGoalLanes: (goalId = activeGoalId()) => manager.pendingGoalLanes(goalId),
+    collectGoalReports: async (goalId, signal) => {
+      const lanes = manager.pendingGoalLanes(goalId);
+      const configuredLimit = environment.config.agent?.subagentMaxIterations ?? DEFAULT_SUBAGENT_MAX_ITERATIONS;
+      const iterations = Math.max(1, ...lanes.filter(lane => lane.status === 'running')
+        .map(lane => Math.min(configuredLimit, lane.maxIterations ?? configuredLimit)));
+      const stepMs = environment.config.network?.timeout ?? 30_000;
+      const waitMs = Math.min(MAX_GOAL_LANE_WAIT_MS, iterations * stepMs);
+      await manager.waitForGoalLanes(goalId, signal, () => activeGoalId() === goalId, waitMs);
+      if (signal.aborted || activeGoalId() !== goalId) return [];
+      const goals = host.goalActivityManager;
+      if (goals && (await goals.getActiveGoalForSession())?.goalId !== goalId) return [];
+      if (signal.aborted) return [];
+      const running = manager.pendingGoalLanes(goalId).filter(lane => lane.status === 'running');
+      if (!running.length) return manager.takeGoalReports(goalId);
+      const reason = `Lane wait timed out. Still running: ${running.map(lane => lane.name).join(', ')}.`;
+      const resumeWhen = 'Review the lane reports, then use /goals resume.';
+      const waiting = await goals?.updateGoal({ expectedGoalId: goalId, expectedStatus: 'active',
+        status: 'waiting', stopReason: reason, resumeWhen });
+      if (waiting && !waiting.ok) return [];
+      return [`${reason} ${waiting ? 'The goal is waiting. ' : ''}${resumeWhen}`];
+    },
     sync: () => {
       syncLaneTool(host.toolManager, isEnabled());
       manager.refresh();

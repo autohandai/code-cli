@@ -28,7 +28,8 @@ import { GoalManager } from '../../goals/GoalManager.js';
 import type { SessionMessage, SessionTurnUsageInput } from '../../session/types.js';
 import type { MobileClaimedTurnContext } from '../../mobile/MobileRelay.js';
 import type { TurnMemoryReflectionOutcome } from '../../memory/extractSessionMemories.js';
-import type { QueuedInstructionPolicy } from './PostTurnActionCoordinator.js';
+import type { QualityResult } from '../CodeQualityPipeline.js';
+import type { GoalQualityFailure, QueuedInstructionPolicy } from './PostTurnActionCoordinator.js';
 import type { PeerCommunicationRuntime } from './PeerCommunicationRuntime.js';
 import type { AgentProgramStatus } from './AgentProgramStatus.js';
 import type { PeerReference } from '../../ui/peerMention.js';
@@ -187,7 +188,7 @@ export interface AgentInstructionHost {
     abortController: AbortController,
     control?: ReactLoopControl,
   ): Promise<ReactLoopResult>;
-  runQualityPipeline(): Promise<boolean>;
+  runQualityPipeline(): Promise<Pick<QualityResult, 'passed' | 'checks'>>;
   cleanupUI(keepInkAlive?: boolean): void | Promise<void>;
   runInstruction(instruction: string, options?: RunInstructionOptions): Promise<boolean>;
   isRetryableSessionError(error: Error): boolean;
@@ -216,6 +217,7 @@ export interface AgentInstructionHost {
 }
 
 export interface RunInstructionOptions extends QueuedInstructionPolicy {
+  onQualityFailure?(failure: GoalQualityFailure): void;
   /** Native read-only operations already supply their specialist contract. */
   specialistPreparation?: 'skip';
   peerReferences?: PeerReference[];
@@ -387,9 +389,11 @@ export class InstructionRunner {
 
     const turn = resolveTurnActivity(host);
     turn.admit();
+    host.taskStartedAt = Date.now();
     try {
       return await this.runAdmitted(instruction, turn, { abortController, options, deepResearch, finalizeResearch, turnStart });
     } finally {
+      host.taskStartedAt = null;
       turn.settle();
       if (host.activeAbortController === abortController) host.activeAbortController = null;
     }
@@ -516,7 +520,6 @@ export class InstructionRunner {
     }
 
     // Initialize task-level tracking
-    host.taskStartedAt = Date.now();
     host.beginTodoActivityTurn?.();
     host.toolManager?.resetUnattendedDenials?.();
     host.beginSpecialistTurn?.();
@@ -568,6 +571,7 @@ export class InstructionRunner {
     let awaitingReview = false;
     let success = true;
     let reflectionSuperseded = false;
+    let qualityFailure: GoalQualityFailure | undefined;
     let failureOutcome: Extract<TurnMemoryReflectionOutcome, { status: 'failed' }> | null = null;
     const recordReflectionFailure = (
       category: Extract<TurnMemoryReflectionOutcome, { status: 'failed' }>['category'],
@@ -735,8 +739,11 @@ export class InstructionRunner {
           }
           cleanupConsoleBridge();
           cleanupConsoleBridge = () => {}; // Prevent double-cleanup in finally
-          deepResearch.qualityPassed = await host.runQualityPipeline();
-          if (!deepResearch.qualityPassed) {
+          const quality = await host.runQualityPipeline();
+          deepResearch.qualityPassed = quality.passed;
+          if (!quality.passed) {
+            const failedChecks = quality.checks.filter(check => check.status === 'failed');
+            qualityFailure = { turnGoalId, failedChecks: [...new Set(failedChecks.map(check => check.command))].sort().join(', ') };
             success = false;
             recordReflectionFailure('quality', 'Quality checks failed');
             host.stopUI(true, 'Quality checks failed');
@@ -750,6 +757,7 @@ export class InstructionRunner {
       // "in progress" entry would otherwise sit above the composer forever.
       host.clearActivityForCompletedTurn?.();
     } catch (error) {
+      qualityFailure = undefined;
       success = false;
       if (abortController.signal.aborted) {
         host.clearActivityForCompletedTurn?.();
@@ -1031,7 +1039,6 @@ export class InstructionRunner {
 
       host.lastTurnOutcome = canceledByUser || abortController.signal.aborted ? 'interrupted'
         : success ? 'completed' : awaitingReview ? 'needs_review' : 'failed';
-      host.taskStartedAt = null;
       turn.settle();
       host.activeAbortController = null;
       host.clearExplorationLog();
@@ -1039,6 +1046,9 @@ export class InstructionRunner {
         && !host.runtime.isCommandMode && !host.runtime.options?.prompt && options.echoInTranscript !== false) {
         host.repositoryReadiness?.markTurnCompleted();
       }
+    }
+    if (qualityFailure && !canceledByUser && !abortController.signal.aborted) {
+      options.onQualityFailure?.(qualityFailure);
     }
     return success;
   }

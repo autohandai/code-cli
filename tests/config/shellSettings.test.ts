@@ -38,6 +38,11 @@ describe('shell.env config validation', () => {
     expect(getChildProcessEnvPolicy()).toEqual({ inherit: 'essential', include: ['NODE_*'], exclude: ['*_TOKEN'], set: { CI: '1' } });
   });
 
+  it('accepts an explicit fish dialect', async () => {
+    const config = await load({ executable: 'fish', dialect: 'fish' });
+    expect(config.shell?.dialect).toBe('fish');
+  });
+
   it.each([
     [{ executable: 42 }, 'shell.executable must be a non-empty string'],
     [{ executable: '' }, 'shell.executable must be a non-empty string'],

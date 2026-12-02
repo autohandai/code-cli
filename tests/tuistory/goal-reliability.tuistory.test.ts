@@ -205,8 +205,16 @@ describe('built CLI goal reliability', () => {
       ], { autohandHome: state.autohandHome, cwd: state.workspaceRoot });
       await waitForExit(session);
       expect(session.readAll()).toContain('completion evidence');
+      expect(session.readAll()).toContain('criterion: string');
       session.close();
       const evidence = { summary: 'Terminal evidence saved', checks: [{ criterion: 'Tests pass', status: 'passed', evidence: 'real CLI test log' }] };
+      const paraphrased = { ...evidence, checks: [{ ...evidence.checks[0], criterion: 'Tests passed' }] };
+      session = await launchBuiltAutohand([
+        '--path', state.workspaceRoot, '--config', state.configPath, '--goal', `complete ${JSON.stringify(paraphrased)}`,
+      ], { autohandHome: state.autohandHome, cwd: state.workspaceRoot });
+      await waitForExit(session);
+      expect(session.readAll()).toContain('"Tests pass"');
+      session.close();
       session = await launchBuiltAutohand([
         '--path', state.workspaceRoot, '--config', state.configPath, '--goal', `complete ${JSON.stringify(evidence)}`,
       ], { autohandHome: state.autohandHome, cwd: state.workspaceRoot });

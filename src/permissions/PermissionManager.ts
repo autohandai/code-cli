@@ -2,6 +2,7 @@
  * Permission Manager - Handles tool/command approval with allow/deny lists
  * @license Apache-2.0
  */
+import { formatShellCommand } from '../utils/shellExecution.js';
 import { matchesImportedClaudeRule, type ImportedClaudeRule } from './importedClaudeRules.js';
 import { isSimplePermissionCommand } from './commandParts.js';
 import { getCommandPrefix } from './types.js';
@@ -50,6 +51,11 @@ export const AUTO_APPROVAL_LIFECYCLE = defineStateMachine({
     expired: { arm: 'armed' },
   },
 });
+
+const EXPLICIT_DENIAL_REASONS = new Set<PermissionDecision['reason']>([
+  'blacklisted', 'rule_match', 'pattern_denied', 'excluded', 'run_scope_denied', 'user_denied',
+  'deny_list', 'user_deny_list', 'session_deny_list', 'project_deny_list',
+]);
 
 const READ_ONLY_REVIEW_TOOLS = new Set([
   'read_file', 'find_grep', 'fff_find', 'find', 'list_tree', 'list_dir',
@@ -418,7 +424,22 @@ export class PermissionManager {
    */
   checkPermission(context: PermissionContext): PermissionDecision {
     this.restoreExpiredAutoApproval();
+    const simpleCommand = !!context.command && isSimplePermissionCommand(context.command, context.args);
+    if (context.command && context.args?.length) {
+      const command = formatShellCommand(context.command, context.args);
+      const legacyCommand = [context.command, ...context.args].join(' ');
+      context = { ...context, command, args: undefined };
+      // Existing deny rules may match the old spelling, e.g. a path ending in .pem.
+      // Approvals must always match the actual argument boundaries.
+      if (legacyCommand !== command) {
+        const previous = this.evaluatePermission({ ...context, command: legacyCommand }, simpleCommand);
+        if (!previous.allowed && EXPLICIT_DENIAL_REASONS.has(previous.reason)) return previous;
+      }
+    }
+    return this.evaluatePermission(context, simpleCommand);
+  }
 
+  private evaluatePermission(context: PermissionContext, simpleCommand: boolean): PermissionDecision {
     // SECURITY: Always check security blacklist FIRST - cannot be bypassed by any mode
     if (this.isSecurityBlacklisted(context)) {
       return { allowed: false, reason: 'blacklisted' };
@@ -431,7 +452,7 @@ export class PermissionManager {
     }
 
     if ((context.tool === 'run_command' || context.tool === 'shell') && context.command
-      && !isSimplePermissionCommand(this.getFullCommand(context))
+      && !simpleCommand
       && this.getMergedSettings().importedClaudeRules?.some(rule => rule.pattern.startsWith(context.tool + ':'))) {
       const merged = this.getMergedSettings();
       const relevant = (pattern: string) => !pattern.includes(':') || pattern.startsWith(context.tool + ':') || pattern.startsWith('*:');
@@ -760,22 +781,8 @@ export class PermissionManager {
    * Convert context to a pattern string for whitelist/blacklist
    */
   private contextToPattern(context: PermissionContext): string {
-    const tool = context.tool;
-    let value: string;
-
-    if (context.command) {
-      // For commands, use exact command (no wildcards for safety)
-      const args = context.args?.join(' ') || '';
-      value = args ? `${context.command} ${args}` : context.command;
-    } else if (context.path) {
-      // For paths, use exact path
-      value = context.path;
-    } else {
-      // Fallback to tool name with wildcard
-      return `${tool}:*`;
-    }
-
-    return `${tool}:${value}`;
+    const target = context.command || context.path ? this.getFullCommand(context) : '*';
+    return `${context.tool}:${target}`;
   }
 
   /**
@@ -1056,8 +1063,7 @@ export class PermissionManager {
    */
   private getFullCommand(context: PermissionContext): string {
     if (context.command) {
-      const args = context.args?.join(' ') || '';
-      return args ? `${context.command} ${args}` : context.command;
+      return formatShellCommand(context.command, context.args);
     }
     if (context.path) {
       return context.path;
@@ -1083,11 +1089,7 @@ export class PermissionManager {
    * Generate cache key from context
    */
   private getCacheKey(context: PermissionContext): string {
-    const parts = [context.tool];
-    if (context.command) parts.push(context.command);
-    if (context.args?.length) parts.push(context.args.join(' '));
-    if (context.path) parts.push(context.path);
-    return parts.join('::');
+    return JSON.stringify([context.tool, context.command && this.getFullCommand(context), context.path]);
   }
 
   /**

@@ -418,6 +418,10 @@ export class PersistentInput extends EventEmitter {
     }
   }
 
+  getActivityLine(): string {
+    return this.activityLine;
+  }
+
   setActivityLine(status: string): void {
     this.activityLine = status;
     if (this.isActive && !this.isPaused && !this.silentMode) {

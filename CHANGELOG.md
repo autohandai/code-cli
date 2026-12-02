@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Fixed
+
+- `/goals pause`, `clear`, `complete` and `resume` act on the goal shown when you typed them, even while a turn is running. Pausing stops the running goal and keeps later goals queued.
+- `/goals`, `/goals view` and `/goals queue` open while the agent is working.
+- Auto mode keeps working on the active or next queued goal after failed project checks, and blocks it after three retries with the same failures and no new checkpoint progress.
+- A goal waits up to two minutes for the lanes it opened before checking its work. A timeout lists the unfinished lanes and leaves the goal waiting for `/goals resume`. Reports that arrive later appear without starting another turn.
+- Code mode shows the evidence fields, allowed statuses and exact criterion wording needed to complete a goal, and completion errors show the expected format and the approved criteria.
+- File-writing hints show `path` and `contents`, and tool errors name a misspelled argument.
+- Code mode hides examples for tools blocked during planning.
+- The lead handles `/agents` and generic fan-out requests itself; naming a specialist still routes to that role. Specialists keep the approved checkpoint when a goal resumes.
+- The status line names running specialists, restores the previous activity when they finish, and shows elapsed time from the start of the turn.
+- Shell tools keep each argument intact in nested commands such as `bash -lc "…"`, in approval prompts and in output, including fish.
+- Shell tools ask for a single command string when the shell or a Windows batch file cannot pass a separate argument safely.
+- Non-interactive commands get end-of-input immediately, so a command that reads standard input no longer hangs the session. Live shell output keeps terminal colours.
+- Imported Claude permissions recognise commands such as a Git commit whose message has spaces.
+- Moving a session from YOLO or Auto back to Edit or Plan over ACP asks for approval again. It used to stay unrestricted.
+
 ## 0.9.13 - 2026-12-02
 
 ### Added

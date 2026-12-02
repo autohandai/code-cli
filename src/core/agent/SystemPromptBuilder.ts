@@ -8,9 +8,10 @@ import { injectLocaleIntoPrompt, getCurrentLocale } from '../../i18n/index.js';
 import { getPlanModeManager } from '../../commands/plan.js';
 import { resolvePromptValue, SysPromptError } from '../../utils/sysPrompt.js';
 import type { AgentRuntime } from '../../types.js';
-import type { ToolDefinition } from '../toolManager.js';
+import { codeModeArgumentHints, type ToolDefinition } from '../toolManager.js';
 import { formatToolCapabilityCatalog } from '../toolFilter.js';
 import { configureAgentRegistry } from './dynamicRuntimeExtensions.js';
+import { COMPLETION_CRITERION_HINT } from '../../goals/GoalCompletion.js';
 import { isGoalFeatureEnabled } from '../../goals/feature.js';
 import type { SkillSource } from '../../skills/types.js';
 import type { AgentDefinition } from '../agents/AgentRegistry.js';
@@ -130,7 +131,10 @@ export class SystemPromptBuilder {
     const toolDefs = this.options.getToolDefinitions();
     const codeMode = isCodeModeEnabled(runtime.config);
     const toolCatalog = codeMode
-      ? 'File and code search, edits, shell commands, Git, goals, research, memory, skills, delegation, and connected tools are available through tools.<name>(args) in run_tool_script. Use tool_search for exact schemas.'
+      ? [
+        'Call available tools through tools.<name>(args) in run_tool_script. Use tool_search for exact schemas.',
+        ...codeModeArgumentHints(toolDefs),
+      ].join('\n')
       : formatToolCapabilityCatalog(toolDefs);
     const supportsNativeToolCalling = this.options.supportsNativeToolCalling === true;
     const goalPromptSection = isGoalFeatureEnabled(runtime.config)
@@ -141,7 +145,7 @@ export class SystemPromptBuilder {
         'Persistent goal execution is session-scoped. A fresh session must not continue or account work to another session’s goal. If `get_goal` reports offline peer goals, tell the user to inspect `/goal` or use `/goal recover <session-id>` to restore the original conversation. Recovery leaves the goal stopped; `/goal resume` is a separate deliberate action. Never recover a live owner or silently adopt an unscoped goal.',
         'If the user approves multiple goals, call `create_goal` for each approved objective in order. The first starts and later goals queue automatically while a non-terminal goal is active.',
         'When working under an active goal, use `get_goal` if you need to inspect objective, queue, status, budgets, floors, or elapsed metadata. Mark a goal complete only after the objective is genuinely satisfied.',
-        'Include acceptance_criteria only when the user approves those criteria. Goals with criteria require completion_evidence containing a summary and one matching passed check with non-empty evidence per criterion. Spending floors are not proof. Receipts record reported evidence, not independent verification; do not claim unrun or failed checks passed.',
+        `Include acceptance_criteria only when the user approves those criteria. Goals with criteria require completion_evidence containing a summary and one matching passed check with non-empty evidence per criterion. ${COMPLETION_CRITERION_HINT} Spending floors are not proof. Receipts record reported evidence, not independent verification; do not claim unrun or failed checks passed.`,
         'Use blocked for a genuine obstacle and waiting for a pending external condition, with stop_reason and resume_when. Save a checkpoint with progress, nextStep, and artifact references before stopping. These states stop automatic continuation until an explicit resume; a slow command alone is not a blocker. Resuming preserves the checkpoint and clears stop details.',
         'During a turn, `update_goal(status=complete)` prepares completion and leaves the current goal active. When completionPending is true, deliver the final answer with the completed work and evidence. The runtime completes the goal and starts queued work only after final review and answer delivery succeed. Do not repeat the completion request or begin its successor in the same turn.',
         'Before starting queued prose that looks like a reusable workflow, call `list_goal_templates`; use `create_goal_from_template` only when exactly one template fits and required values are available. Never discard queued work unless it is satisfied or explicitly removed.',
@@ -186,7 +190,8 @@ export class SystemPromptBuilder {
         '',
       ] : [];
 
-    const planPromptSection = getPlanModeManager().isEnabled() ? [
+    const planning = getPlanModeManager().isPlanning();
+    const planPromptSection = planning ? [
         '## Plan Mode',
         'Plan mode is active. The user indicated that they do not want you to execute yet —',
         'you MUST NOT make any edits, run non-readonly tools (including shell commands, git',
@@ -397,7 +402,7 @@ export class SystemPromptBuilder {
       '4. Use a bounded, relevant alternative when it can resolve the failure. Do not silently switch a configured search provider. If reliable evidence cannot be obtained, report the limitation honestly.',
       '5. In deep research, a failed search is not completed research; preserve citations and bounded uncertainty. In autoresearch, a failed experiment is evidence to record, not automatic completion of the session. Preserve goal acceptance checks and budgets.',
       '',
-      ...this.buildToolCallExamplesSection(supportsNativeToolCalling),
+      ...(codeMode && planning ? [] : this.buildToolCallExamplesSection(supportsNativeToolCalling)),
 
       '## Task Management',
       'Use the `todo_write` tool for ANY task with more than 2-3 steps. This keeps you organized and makes progress visible to the user.',

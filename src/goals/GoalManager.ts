@@ -25,7 +25,6 @@ import { parseQueueBlockItems } from './queueBlockParser.js';
 import { listGoalTemplateMetadata, resolveGoalTemplateByName, resolveGoalTemplateInvocation } from './templates.js';
 import type {
   CompletedGoal,
-  GoalCheckpoint,
   GoalCreateInput,
   GoalMutationResult,
   GoalPeer,
@@ -51,6 +50,9 @@ interface GoalSubscriptionGroup {
 const subscriptionGroups = new Map<string, GoalSubscriptionGroup>();
 
 export interface GoalManagerOptions {
+  signal?: AbortSignal;
+  /** Runs under the mutation lock once a stop or clear of an active goal is durable. */
+  onActiveGoalStopped?: (goalId: string) => void;
   resolveContinuityContext?: GoalContinuityResolver;
   getPinnedReferences?: () => readonly PinnedSkillReference[];
   sessionId?: string;
@@ -64,14 +66,7 @@ export interface GoalManagerOptions {
   isSessionAlive?: (sessionId: string) => Promise<boolean>;
 }
 
-export function buildGoalContinuationInstruction(objective: string, checkpoint?: GoalCheckpoint): string {
-  return [
-    `Active goal: ${objective}`,
-    'Continue working toward this persistent goal until it is complete, blocked, waiting, paused, cleared, or budget-limited.',
-    'Use get_goal or update_goal when you need to inspect or modify the goal state.',
-    ...(checkpoint ? [`Approved checkpoint: ${JSON.stringify(checkpoint)}`, 'Do not repeat external effects observed as completed. Continue from the recorded observations.'] : []),
-  ].join('\n');
-}
+export { buildGoalContinuationInstruction } from './goalContinuation.js';
 
 export class GoalManager {
   private readonly store: GoalSnapshotStore;
@@ -84,7 +79,7 @@ export class GoalManager {
 
   constructor(
     private readonly workspaceRoot: string,
-    options: GoalManagerOptions = {},
+    private readonly options: GoalManagerOptions = {},
   ) {
     this.store = new GoalSnapshotStore(this.statePath());
     this.sessionId = options.sessionId?.trim() || undefined;
@@ -420,7 +415,7 @@ export class GoalManager {
     const current = snapshot.goals[key] ? this.withLiveElapsed(snapshot.goals[key]) : null;
     if (!current) return this.result(snapshot, false, 'No goal exists for this session to update.');
     if (input.expectedGoalId !== undefined && current.goalId !== input.expectedGoalId) {
-      return this.result(snapshot, false, 'The active goal changed before completion. The current goal was not modified.');
+      return this.result(snapshot, false, 'The current goal changed before the update could be applied.');
     }
     if (input.expectedStatus !== undefined && current.status !== input.expectedStatus) {
       return this.result(snapshot, false, 'The goal status changed. The current goal was not modified.');
@@ -485,6 +480,9 @@ export class GoalManager {
     if (floorError) return this.result(snapshot, false, floorError);
 
     if (input.status !== undefined) {
+      if (input.status === 'paused' && current.status === 'paused' && changes.length === 0) {
+        return this.result(snapshot, true, 'Goal is already paused.');
+      }
       if (current.status === 'complete' && input.status === 'complete') {
         return this.result({ ...snapshot, goals: { ...snapshot.goals, [key]: current } }, false, 'Goal is already complete.');
       }
@@ -533,7 +531,7 @@ export class GoalManager {
         completed: completedRun,
         updatedAt: next.updatedAt,
       };
-      await this.writeSnapshot(updated);
+      await this.writeSnapshot(updated, current);
       const nextQueued = snapshot.queue[0];
       if (nextQueued) {
         const started = await this.startQueuedGoalFromSnapshot(updated, nextQueued);
@@ -562,17 +560,20 @@ export class GoalManager {
       goals: { ...snapshot.goals, [key]: next },
       updatedAt: next.updatedAt,
     };
-    await this.writeSnapshot(updated);
+    await this.writeSnapshot(updated, current);
     return this.result(updated, true, `Goal updated: ${changes.join(', ')}.`);
   }
 
-  async clearGoal(): Promise<GoalMutationResult> {
-    return this.withMutation(() => this.clearGoalUnlocked());
+  async clearGoal(expectedGoalId?: string): Promise<GoalMutationResult> {
+    return this.withMutation(() => this.clearGoalUnlocked(expectedGoalId));
   }
 
-  private async clearGoalUnlocked(): Promise<GoalMutationResult> {
+  private async clearGoalUnlocked(expectedGoalId?: string): Promise<GoalMutationResult> {
     const snapshot = await this.readSnapshot();
     const key = this.goalKey();
+    if (expectedGoalId !== undefined && snapshot.goals[key]?.goalId !== expectedGoalId) {
+      return this.result(snapshot, false, 'The current goal changed before it could be cleared.');
+    }
     const hadGoal = Boolean(snapshot.goals[key]);
     const goals = { ...snapshot.goals };
     delete goals[key];
@@ -581,7 +582,7 @@ export class GoalManager {
       goals,
       updatedAt: Date.now(),
     };
-    await this.writeSnapshot(next);
+    await this.writeSnapshot(next, snapshot.goals[key]);
     return this.result(next, true, hadGoal ? 'Goal cleared.' : 'No goal was set.');
   }
 
@@ -902,8 +903,11 @@ export class GoalManager {
     return this.store.read();
   }
 
-  private async writeSnapshot(snapshot: GoalSnapshot): Promise<void> {
+  private async writeSnapshot(snapshot: GoalSnapshot, previousGoal?: GoalState): Promise<void> {
     this.storageWarning = await this.store.write(snapshot);
+    if (previousGoal?.status === 'active' && snapshot.goals[this.goalKey()]?.status !== 'active') {
+      this.options.onActiveGoalStopped?.(previousGoal.goalId);
+    }
     await this.publishSnapshot();
   }
 
@@ -919,6 +923,7 @@ export class GoalManager {
     return withFileLock(
       `${this.statePath()}.lock`,
       () => {
+        this.options.signal?.throwIfAborted();
         this.storageWarning = undefined;
         return operation();
       },

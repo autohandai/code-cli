@@ -10,7 +10,7 @@ import { isAbsolute, join } from 'node:path';
 import { buildAutohandChildProcessEnv } from '../utils/childProcessEnv.js';
 import { prepareCommandCoordination } from '../session/peers/CommandCoordinationGate.js';
 import { CommandOutputCapture } from '../utils/commandOutputCapture.js';
-import { resolveShellExecution } from '../utils/shellExecution.js';
+import { formatShellCommand, resolveShellExecution } from '../utils/shellExecution.js';
 
 const DEFAULT_KILL_GRACE_PERIOD_MS = 1_000;
 
@@ -142,7 +142,8 @@ export async function runCommand(
   const workDir = options.directory
     ? (isAbsolute(options.directory) ? options.directory : join(cwd, options.directory))
     : cwd;
-  const shellExecution = options.shell ? resolveShellExecution([cmd, ...args].join(' ')) : undefined;
+  const env = buildAutohandChildProcessEnv(options.env);
+  const shellExecution = options.shell ? resolveShellExecution(formatShellCommand(cmd, args, workDir, env)) : undefined;
   const execution = shellExecution ?? { file: cmd, args };
   const coordinated = await prepareCommandCoordination({ file: cmd, args, cwd: workDir }, options.signal);
   if (options.signal?.aborted) {
@@ -159,15 +160,15 @@ export async function runCommand(
     const spawnOptions: SpawnOptions = {
       cwd: workDir,
       shell: false,
+      stdio: ['ignore', 'pipe', 'pipe'],
       windowsVerbatimArguments: shellExecution?.windowsVerbatimArguments,
-      env: buildAutohandChildProcessEnv(options.env),
+      env,
       ...(coordinated ? { detached: true } : {}),
     };
 
     // Handle background process
     if (options.background) {
       spawnOptions.detached = true;
-      spawnOptions.stdio = ['ignore', 'pipe', 'pipe'];
     } else if (options.interactive) {
       // Interactive mode: inherit stdio for password prompts, TUI apps, etc.
       spawnOptions.stdio = 'inherit';

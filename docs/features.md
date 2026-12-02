@@ -175,6 +175,8 @@ it retains the normal composer and request-cancellation behavior.
 | `/goals clear` | Clear this session's current goal while retaining the queue and other sessions' goals |
 | `/goals templates` | List reusable goal templates |
 
+The goals view and queue list open immediately during a turn. Pause, clear, complete, and resume target the goal shown when you submit the command, including between turns. Pause and clear keep later goals queued. Complete checks the goal’s completion requirements and starts its successor on success. These controls interrupt a turn only when it is working on the active goal being stopped. Repeating pause leaves the goal paused. Resume leaves an active goal running or schedules a stopped goal after the current turn finishes. If there is no unfinished current goal, use resume after the turn to start queued work.
+
 All subcommands accept either `/goal` or `/goals`. Bare `/goals` opens the view;
 bare `/goal` inspects or starts work according to the session state described above.
 For example, queue a follow-up task, inspect the queue, and reopen the panel:

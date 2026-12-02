@@ -11,7 +11,7 @@ import type { AgentRuntime } from '../../types.js';
 import type { MemoryManager } from '../../memory/MemoryManager.js';
 import type { BootstrapResult } from '../EnvironmentBootstrap.js';
 import type { IntentResult } from '../IntentDetector.js';
-import type { CodeQualityPipeline } from '../CodeQualityPipeline.js';
+import type { CodeQualityPipeline, QualityResult } from '../CodeQualityPipeline.js';
 import type { EnvironmentBootstrap } from '../EnvironmentBootstrap.js';
 import { isAutohandDebugEnabled, writeAutohandDebugLine } from '../../utils/debugLog.js';
 
@@ -280,7 +280,7 @@ export async function runAgentEnvironmentBootstrap(
   return result;
 }
 
-export async function runAgentQualityPipeline(host: AgentProjectOperationsHost): Promise<boolean> {
+export async function runAgentQualityPipeline(host: AgentProjectOperationsHost): Promise<QualityResult> {
   console.log(chalk.cyan('\n[QUALITY] Running quality checks...'));
 
   const result = await host.codeQualityPipeline.run(host.runtime.workspaceRoot);
@@ -311,5 +311,5 @@ export async function runAgentQualityPipeline(host: AgentProjectOperationsHost):
     console.log(chalk.red(`\n[FAIL] ${result.summary}`));
   }
 
-  return result.passed;
+  return result;
 }

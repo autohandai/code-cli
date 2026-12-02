@@ -3,7 +3,12 @@
  * Copyright 2025 Autohand AI LLC
  * SPDX-License-Identifier: Apache-2.0
  */
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { configureShellExecution } from '../src/utils/shellExecution.js';
+import { writeFileSync } from 'node:fs';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FileActionManager } from '../src/actions/filesystem.js';
 import * as commandActions from '../src/actions/command.js';
 import { ActionExecutor } from '../src/core/actionExecutor.js';
@@ -63,7 +68,17 @@ function createExecutor(options: {
 }
 
 describe('ActionExecutor live tool output display', () => {
+  // The real-shell cases run a login shell, which reads the developer's own profile and may
+  // colour output on a terminal. Give them an empty home and no colour so results match exactly.
+  beforeEach(async () => {
+    vi.stubEnv('HOME', await mkdtemp(path.join(tmpdir(), 'live-home-')));
+    vi.stubEnv('NO_COLOR', '1');
+    vi.stubEnv('FORCE_COLOR', '0');
+  });
+
   afterEach(() => {
+    vi.unstubAllEnvs();
+    configureShellExecution(undefined);
     vi.restoreAllMocks();
   });
 
@@ -88,6 +103,56 @@ describe('ActionExecutor live tool output display', () => {
     expect(onLiveCommandStart).toHaveBeenCalledWith('printf live-output');
     expect(onLiveCommandOutput).toHaveBeenCalledWith('live-1', 'stdout', 'live-output');
     expect(onLiveCommandRemove).toHaveBeenCalledWith('live-1');
+  });
+
+  it.each(['run_command', 'shell'] as const)('runs and displays the same quoted %s invocation', async type => {
+    const windows = process.platform === 'win32';
+    configureShellExecution({ executable: windows ? 'cmd.exe' : '/bin/sh' });
+    const onLiveCommandStart = vi.fn(() => 'live-argv');
+    const onLiveCommandOutput = vi.fn();
+    const executor = createExecutor({ onLiveCommandStart, onLiveCommandOutput, onLiveCommandRemove: vi.fn() });
+    const result = await executor.execute({
+      type, command: 'node', args: ['-e', 'process.stdout.write(process.argv[1])', 'two words'],
+    });
+    const command = windows
+      ? 'node -e "process.stdout.write(process.argv[1])" "two words"'
+      : "node -e 'process.stdout.write(process.argv[1])' 'two words'";
+    expect(onLiveCommandStart).toHaveBeenCalledWith(command);
+    expect(result).toBe(`$ ${command}\ntwo words`);
+    expect(onLiveCommandOutput).toHaveBeenCalledWith('live-argv', 'stdout', 'two words');
+  });
+
+  it('streams terminal output and lets a bare Node child finish with EOF', async () => {
+    configureShellExecution({ executable: process.platform === 'win32' ? 'cmd.exe' : '/bin/sh' });
+    const directory = await mkdtemp(path.join(tmpdir(), 'live-shell-'));
+    const descriptors = [process.stdin, process.stdout].map(stream => Object.getOwnPropertyDescriptor(stream, 'isTTY'));
+    const onLiveCommandOutput = vi.fn((_id: string, _stream: string, chunk: string) => {
+      if (chunk.includes('true true')) writeFileSync(path.join(directory, 'ack'), '');
+    });
+    const executor = createExecutor({ onLiveCommandStart: () => 'pty', onLiveCommandOutput, onLiveCommandRemove: vi.fn() });
+    try {
+      await writeFile(path.join(directory, 'terminal.cjs'), [
+        'console.log(process.stdout.isTTY, process.stderr.isTTY);',
+        'const timer = setInterval(() => {',
+        '  if (require("node:fs").existsSync("ack")) clearInterval(timer);',
+        '}, 10);',
+        'setTimeout(() => process.exit(1), 1500).unref();',
+      ].join('\n'));
+      for (const stream of [process.stdin, process.stdout]) {
+        Object.defineProperty(stream, 'isTTY', { configurable: true, value: true });
+      }
+      const result = await executor.executeForTool({
+        type: 'shell', command: 'node terminal.cjs && node', directory,
+      }, { approvalHandled: true, signal: AbortSignal.timeout(3000) });
+      expect(result).toMatchObject({ success: true });
+      expect(onLiveCommandOutput).toHaveBeenCalledWith('pty', 'stdout', expect.stringContaining('true true'));
+    } finally {
+      [process.stdin, process.stdout].forEach((stream, index) => {
+        if (descriptors[index]) Object.defineProperty(stream, 'isTTY', descriptors[index]!);
+        else Reflect.deleteProperty(stream, 'isTTY');
+      });
+      await rm(directory, { recursive: true, force: true });
+    }
   });
 
   it('does not stream run_command output when silent tool output is enabled', async () => {

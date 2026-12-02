@@ -50,15 +50,29 @@ export const goalsMetadata: SlashCommand = {
   description: 'Open the live goals queue and manage persistent goals',
 };
 
-export async function goal(ctx: GoalCommandContext, args: string[] = []): Promise<string> {
+export interface RunningGoalCommand {
+  goalId?: string;
+  interrupt?: (stoppedGoalId: string) => void;
+}
+
+export function liveGoalCommand(command: string, args: string[]): 'inspect' | 'control' | undefined {
+  if (command !== '/goal' && command !== '/goals') return;
+  const operation = args[0]?.toLowerCase();
+  if ((command === '/goals' && !operation) || (args.length === 1 && (operation === 'view' || operation === 'queue'))) return 'inspect';
+  if (operation && ['pause', 'clear', 'complete', 'resume'].includes(operation)) return 'control';
+}
+
+export async function goal(ctx: GoalCommandContext, args: string[] = [], running?: RunningGoalCommand): Promise<string> {
   if (!resolveGoalFeatureEnabled(ctx.config, ctx.isFeatureEnabled)) {
     return GOAL_FEATURE_DISABLED_MESSAGE;
   }
+  if (running && !running.goalId) return 'No current goal to manage during this turn. Use /goals to inspect the queue.';
   await ctx.trackFeatureActivation?.('slash_goal', { surface: 'slash_command' });
 
   const manager = new GoalManager(ctx.workspaceRoot, {
     sessionId: ctx.sessionManager?.getCurrentSession()?.metadata.sessionId,
     ...goalManagerContinuityOptions(ctx.goalContinuity),
+    onActiveGoalStopped: running?.interrupt,
   });
   const input = args.join(' ').trim();
   if (!input) {
@@ -108,7 +122,7 @@ export async function goal(ctx: GoalCommandContext, args: string[] = []): Promis
     case 'queue':
       return handleQueue(manager, rest);
     case 'pause': {
-      const paused = await manager.updateGoal({ status: 'paused' });
+      const paused = await manager.updateGoal({ status: 'paused', expectedGoalId: running?.goalId });
       reportGoal(ctx, paused, 'paused');
       return formatMutation(paused);
     }
@@ -129,6 +143,13 @@ export async function goal(ctx: GoalCommandContext, args: string[] = []): Promis
     }
     case 'resume': {
       const snapshot = await manager.getSessionSnapshot();
+      if (running) {
+        if (snapshot.goal?.goalId !== running.goalId) return 'The current goal changed before resume.';
+        if (snapshot.goal?.status === 'active') return 'The current goal is already running.';
+        if (snapshot.goal?.status === 'complete' || snapshot.goal?.status === 'budgetLimited') {
+          return 'The current goal has stopped. Use /goals resume after this turn finishes to start queued work.';
+        }
+      }
       const canStartQueued = !snapshot.goal || snapshot.goal.status === 'complete' || snapshot.goal.status === 'budgetLimited';
       if (canStartQueued && snapshot.queue.length > 0) {
         const started = await manager.startQueuedGoal();
@@ -155,7 +176,7 @@ export async function goal(ctx: GoalCommandContext, args: string[] = []): Promis
           return `Invalid completion evidence: ${error instanceof Error ? error.message : 'expected JSON'}`;
         }
       }
-      const completed = await manager.updateGoal({ status: 'complete', completionEvidence });
+      const completed = await manager.updateGoal({ status: 'complete', completionEvidence, expectedGoalId: running?.goalId });
       reportGoal(ctx, completed, 'completed');
       if (completed.ok && completed.started && completed.goal?.status === 'active') {
         queueGoalContinuation(ctx, completed.goal);
@@ -163,7 +184,7 @@ export async function goal(ctx: GoalCommandContext, args: string[] = []): Promis
       return formatMutation(completed);
     }
     case 'clear': {
-      const cleared = await manager.clearGoal();
+      const cleared = await manager.clearGoal(running?.goalId);
       reportGoal(ctx, cleared, 'cancelled');
       return formatMutation(cleared);
     }
@@ -315,7 +336,7 @@ async function handleQueue(manager: GoalManager, rest: string): Promise<string> 
 
 function queueGoalContinuation(ctx: GoalCommandContext, goal: GoalState): void {
   activateGoalAutoMode(ctx);
-  ctx.queueInstruction?.(buildGoalContinuationInstruction(goal.objective, goal.checkpoint));
+  ctx.queueInstruction?.(buildGoalContinuationInstruction(goal.objective, goal.checkpoint), undefined, { goalId: goal.goalId });
 }
 
 function formatMutation(result: GoalMutationResult): string {

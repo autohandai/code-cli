@@ -188,6 +188,44 @@ describe('LaneManager', () => {
     expect(h.settled[0].outcome).toMatchObject({ success: false, error: 'provider unavailable' });
   });
 
+  it('bounds retained goal reports by deferring new lanes until collection', async () => {
+    const h = harness();
+    for (let index = 0; index < MAX_RETAINED_LANES; index++) {
+      h.manager.open(request({ lane_name: `cart-${index}` }), 'goal');
+      h.tasks[index].settle({ success: true, output: 'done' });
+      await Promise.resolve();
+      await Promise.resolve();
+    }
+    expect(h.manager.open(request(), 'goal').success).toBe(false);
+    expect(h.manager.takeGoalReports('goal')).toHaveLength(MAX_RETAINED_LANES);
+    expect(h.manager.open(request(), 'goal').success).toBe(true);
+  });
+
+  it('keeps uncollected goal evidence under retention pressure and on name reuse', async () => {
+    const h = harness();
+    h.manager.open(request(), 'cart-goal');
+    h.tasks[0].settle({ success: true, output: 'cart passed' });
+    await vi.waitFor(() => expect(h.settled).toHaveLength(1));
+    for (let index = 1; index <= MAX_RETAINED_LANES; index++) {
+      h.manager.open(request({ lane_name: `lane-${index}` }));
+      h.tasks[index].settle({ success: true, output: 'ok' });
+      await Promise.resolve();
+      await Promise.resolve();
+    }
+    expect(h.manager.pendingGoalLanes('cart-goal')).toHaveLength(1);
+    expect(h.manager.open(request(), 'cart-goal').success).toBe(false);
+    expect(h.manager.takeGoalReports('cart-goal').join(' ')).toContain('cart passed');
+    expect(h.manager.open(request(), 'cart-goal').success).toBe(true);
+    expect(h.latest()).toHaveLength(MAX_RETAINED_LANES);
+  });
+
+  it('gives the lead hand-off instructions for the type of lane it actually opened', () => {
+    expect(harness().manager.open(request())).toMatchObject({ success: true,
+      output: expect.stringContaining('Do not wait for it, poll it, or repeat its work: carry on with the user') });
+    expect(harness().manager.open(request(), 'goal')).toMatchObject({ success: true,
+      output: expect.stringMatching(/yield for the lane reports/i) });
+  });
+
   it('keeps finished lanes listed but evicts the oldest finished one past the retention bound', async () => {
     const h = harness();
     for (let index = 0; index < MAX_RETAINED_LANES + 2; index += 1) {

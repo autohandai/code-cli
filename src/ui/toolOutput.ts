@@ -3,6 +3,7 @@
  * Copyright 2025 Autohand AI LLC
  * SPDX-License-Identifier: Apache-2.0
  */
+import { describeShellCommand } from '../utils/shellExecution.js';
 import type { AgentAction } from '../types.js';
 import * as path from 'path';
 import stringWidth from 'string-width';
@@ -231,9 +232,7 @@ export function formatToolOutputForDisplay(options: FileToolOutputOptions): Tool
 
   // For run_command and shell, show the command being executed
   if ((tool === 'run_command' || tool === 'shell') && command) {
-    const fullCommand = commandArgs?.length
-      ? `${command} ${commandArgs.join(' ')}`
-      : command;
+    const fullCommand = describeShellCommand(command, commandArgs);
     if (compact) {
       return compactDisplay(content, `$ ${fullCommand}`, 'head');
     }

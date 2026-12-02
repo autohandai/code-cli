@@ -3,7 +3,8 @@
  * Copyright 2025 Autohand AI LLC
  * SPDX-License-Identifier: Apache-2.0
  */
-import { describe, it, expect, vi } from 'vitest';
+import { configureShellExecution } from '../src/utils/shellExecution.js';
+import { describe, it, expect, onTestFinished, vi } from 'vitest';
 import {
   DEFAULT_TOOL_DEFINITIONS,
   GOAL_TOOL_DEFINITIONS,
@@ -174,10 +175,23 @@ describe('ToolManager', () => {
       expect(GOAL_TOOL_DEFINITIONS.find((tool) => tool.name === name)?.parameters?.properties.acceptance_criteria)
         .toMatchObject({ type: 'array', items: { type: 'string' } });
     }
-    expect(GOAL_TOOL_DEFINITIONS.find((tool) => tool.name === 'update_goal')?.parameters?.properties.completion_evidence)
+    const updateGoal = GOAL_TOOL_DEFINITIONS.map(ToolManager.toFunctionDefinition).find(tool => tool.name === 'update_goal');
+    expect(updateGoal?.parameters?.properties.completion_evidence.description).toContain("checks: { criterion: string, status: 'passed' | 'failed' | 'notRun', evidence: string }[]");
+    expect(updateGoal?.parameters?.properties.completion_evidence)
       .toMatchObject({ type: 'object', required: ['summary', 'checks'], properties: { checks: {
-        items: { required: ['criterion', 'status', 'evidence'], properties: { status: { enum: ['passed', 'failed', 'notRun'] } } },
+        items: { required: ['criterion', 'status', 'evidence'], properties: {
+          criterion: { description: expect.stringMatching(/approved acceptance criterion verbatim/i) },
+          status: { enum: ['passed', 'failed', 'notRun'] },
+        } },
       } } });
+  });
+
+  it('includes the evidence shape when update_goal rejects a non-object before dispatch', async () => {
+    const executor = vi.fn();
+    const manager = new ToolManager({ executor, confirmApproval: vi.fn(), definitions: GOAL_TOOL_DEFINITIONS });
+    const [result] = await manager.execute([{ tool: 'update_goal', args: { status: 'complete', completion_evidence: 'Tests passed' } }]);
+    expect(result).toMatchObject({ success: false, error: expect.stringContaining("checks: { criterion: string, status: 'passed' | 'failed' | 'notRun', evidence: string }[]") });
+    expect(executor).not.toHaveBeenCalled();
   });
 
   it('exposes explicit stop states, resumption conditions, and checkpoints to goal tools', () => {
@@ -348,6 +362,18 @@ describe('ToolManager', () => {
       success: false,
       kind: 'validation',
       error: expect.stringContaining('missing required field'),
+    });
+    expect(executor).not.toHaveBeenCalled();
+  });
+
+  it('identifies the misspelled write argument before dispatch', async () => {
+    const executor = vi.fn();
+    const manager = new ToolManager({ executor, confirmApproval: vi.fn(), definitions: [defaultToolDefinition('write_file')] });
+    const [result] = await manager.execute([{ tool: 'write_file', args: { path: 'cart.js', content: 'new' } }]);
+
+    expect(result).toMatchObject({
+      success: false, kind: 'validation',
+      error: "Input for 'write_file' is missing required field 'contents'. Unexpected field 'content'; expected: path, contents.",
     });
     expect(executor).not.toHaveBeenCalled();
   });
@@ -862,6 +888,8 @@ describe('ToolManager', () => {
     ] as const)(
       'honors a permission-request hook %s decision at the canonical prompt boundary',
       async (decision, shouldConfirm, shouldExecute) => {
+        configureShellExecution({ executable: 'sh' });
+        onTestFinished(() => configureShellExecution(undefined));
         const confirmApproval = vi.fn().mockResolvedValue({ decision: 'allow_once' });
         const executor = vi.fn().mockResolvedValue(successfulOutcome('updated'));
         const runPermissionRequestHooks = vi.fn().mockResolvedValue([
@@ -883,17 +911,24 @@ describe('ToolManager', () => {
         const [result] = await manager.execute([{
           id: 'permission-call',
           tool: 'run_command',
-          args: { command: 'printf', args: ['%s', 'hook'] },
+          args: { command: 'printf', args: ['%s', 'hook input'] },
         }]);
 
+        const command = "printf %s 'hook input'";
         expect(result.success).toBe(shouldExecute);
         expect(confirmApproval).toHaveBeenCalledTimes(shouldConfirm ? 1 : 0);
+        if (shouldConfirm) {
+          expect(confirmApproval).toHaveBeenCalledWith(
+            expect.stringContaining(`$ ${command}`),
+            expect.objectContaining({ command }),
+          );
+        }
         expect(executor).toHaveBeenCalledTimes(shouldExecute ? 1 : 0);
         expect(runPermissionRequestHooks).toHaveBeenCalledWith({
           tool: 'run_command',
           toolCallId: 'permission-call',
-          command: 'printf %s hook',
-          args: { command: 'printf', args: ['%s', 'hook'] },
+          command,
+          args: { command: 'printf', args: ['%s', 'hook input'] },
           path: undefined,
         });
       },
@@ -1140,20 +1175,22 @@ describe('ToolManager', () => {
       const manager = new ToolManager({
         executor,
         confirmApproval: vi.fn(),
-        definitions: [defaultToolDefinition('read_file')],
+        definitions: [defaultToolDefinition('write_file')],
         authorization: {
           permissionManager: new PermissionManager({ mode: 'interactive' }),
           runPreToolHooks: vi.fn().mockResolvedValue([
-            hookResult({ response: { updatedInput: { unexpected: true } } }),
+            hookResult({ response: { updatedInput: { content: 'rewritten' } } }),
           ]),
         },
       });
 
       const [result] = await manager.execute([
-        { tool: 'read_file', args: { path: 'README.md' } },
+        { tool: 'write_file', args: { path: 'README.md', contents: 'original' } },
       ]);
 
       expect(result.success).toBe(false);
+      expect(result.error).toContain("Updated input for 'write_file'");
+      expect(result.error).toContain("Unexpected field 'content'; expected: path, contents.");
       expect(executor).not.toHaveBeenCalled();
     });
 

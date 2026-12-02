@@ -1,3 +1,4 @@
+import { describeShellCommand } from '../../utils/shellExecution.js';
 import { createHash } from 'node:crypto';
 import type { LLMProvider } from '../../providers/LLMProvider.js';
 import type { LLMMessage, LLMResponse, LLMUsage, ToolCallRequest, ToolExecutionResult } from '../../types.js';
@@ -31,7 +32,7 @@ export function checkpointForCalls(calls: ToolCallRequest[]): AdvisorCheckpoint 
 }
 
 function shellCommand(call: ToolCallRequest): string {
-  return [call.args?.command, ...(Array.isArray(call.args?.args) ? call.args.args : [])].join(' ');
+  return describeShellCommand(String(call.args?.command ?? ''), Array.isArray(call.args?.args) ? call.args.args.map(String) : []);
 }
 
 function unavailableReview(message: string, stage: string, response?: LLMResponse): AdvisorReview {

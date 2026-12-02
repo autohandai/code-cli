@@ -112,6 +112,84 @@ describe('lane runtime', () => {
     expect(h.lanes.at(-1)?.[0].status).toBe('completed');
   });
 
+  function activate(h: ReturnType<typeof harness>, goalId: string) {
+    h.host.goalActivitySnapshot = { goal: { goalId, objective: goalId, status: 'active',
+      tokensUsed: 0, timeUsedSeconds: 0, createdAt: 0, updatedAt: 0 } };
+  }
+
+  it.each(['deadline', 'cap', 'pause'] as const)('releases a wait on a never-settling lane at %s', async reason => {
+    vi.useFakeTimers();
+    const controller = new AbortController();
+    try {
+      const h = harness({ config: { ...config(true), network: { timeout: reason === 'cap' ? 300_000 : 2_000 } } });
+      activate(h, 'current');
+      h.runtime.open({ ...request, maxIterations: 2 });
+      const received = vi.fn();
+      const waiting = h.runtime.collectGoalReports('current', controller.signal).then(received);
+      if (reason === 'pause') h.host.goalActivitySnapshot!.goal!.status = 'paused';
+      await vi.advanceTimersByTimeAsync(reason === 'pause' ? 1_000 : reason === 'cap' ? 119_999 : 3_999);
+      if (reason !== 'pause') {
+        expect(received).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+      }
+      expect(received).toHaveBeenCalledOnce();
+      if (reason !== 'pause') expect(received.mock.calls[0][0].join(' ')).toMatch(/still running.*fix-it/i);
+      expect(vi.getTimerCount()).toBe(0);
+      await waiting;
+    } finally {
+      controller.abort();
+      vi.useRealTimers();
+    }
+  });
+
+  it('releases an interrupted goal wait and keeps the report available on resume', async () => {
+    const h = harness({ config: config(true) });
+    activate(h, 'current');
+    h.runtime.open(request);
+    const controller = new AbortController();
+    const waiting = h.runtime.collectGoalReports('current', controller.signal);
+    controller.abort();
+    await expect(waiting).resolves.toEqual([]);
+    h.settle[0]({ success: true, output: 'Finished during the interruption' });
+    await vi.waitFor(() => expect(h.runtime.find('fix-it')?.status).toBe('completed'));
+    expect((await h.runtime.collectGoalReports('current', new AbortController().signal)).join(' ')).toContain('Finished during the interruption');
+  });
+
+  it('collects all goal lane results before verification, without spawning follow-up turns', async () => {
+    const h = harness({ config: config(true) });
+    activate(h, 'goal-1');
+    h.runtime.open(request);
+    h.runtime.open({ ...request, lane_name: 'slug' });
+    activate(h, 'goal-2');
+    h.runtime.open({ ...request, lane_name: 'unrelated' });
+    activate(h, 'goal-1');
+    expect(h.runtime.pendingGoalLanes('goal-1').map(lane => lane.name)).toEqual(['fix-it', 'slug']);
+    const received = vi.fn();
+    const waiting = h.runtime.collectGoalReports('goal-1', new AbortController().signal).then(received);
+    h.settle[0]({ success: true, output: 'Fixed cart' });
+    await vi.waitFor(() => expect(h.runtime.find('fix-it')?.status).toBe('completed'));
+    expect(received).not.toHaveBeenCalled();
+    h.settle[1]({ success: false, kind: 'operational', error: 'Slug tests failed' });
+    await waiting;
+    expect(received.mock.calls[0][0].join(' ')).toMatch(/Fixed cart[\s\S]*Slug tests failed/);
+    expect(h.runtime.pendingGoalLanes('goal-1')).toEqual([]);
+    expect(h.host.pendingInkInstructions).toEqual([]);
+  });
+
+  it('shows the result of a goal lane even when its goal finished before hand-back', async () => {
+    const h = harness({ config: config(true) });
+    activate(h, 'finished-goal');
+    h.runtime.open(request);
+    const pending = h.runtime.collectGoalReports('finished-goal', new AbortController().signal);
+    activate(h, 'successor');
+    h.settle[0]({ success: true, output: 'Patched src/cart.js' });
+    await vi.waitFor(() => expect(h.runtime.find('fix-it')?.status).toBe('completed'));
+    expect(h.notifications.join(' ')).toContain('Patched src/cart.js');
+    await expect(pending).resolves.toEqual([]);
+    expect(h.host.pendingInkInstructions).toEqual([]);
+    expect(h.wake).not.toHaveBeenCalled();
+  });
+
   it('reports a failed lane as failed', async () => {
     const h = harness({ config: config(true) });
     h.runtime.open(request);

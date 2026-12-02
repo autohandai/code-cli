@@ -73,6 +73,7 @@ import {
   ToolManager,
 } from './toolManager.js';
 import { ActionExecutor } from './actionExecutor.js';
+import { GoalManager } from '../goals/GoalManager.js';
 import { SlashCommandHandler } from './slashCommandHandler.js';
 import { SessionManager } from '../session/SessionManager.js';
 import { ProjectManager } from '../session/ProjectManager.js';
@@ -230,6 +231,7 @@ import {
 } from './agent/AgentLifecycleRunner.js';
 import { promptForAgentInstruction, type AgentPromptInstructionHost } from './agent/PromptInstructionReader.js';
 import {
+  type AdmittedInstruction,
   applyAgentAcpConfigOption,
   applyAgentAcpMode,
   applyAgentAcpModel,
@@ -283,6 +285,7 @@ import {
   setAgentPersistentInputActivityLine,
   setAgentSpinnerStatus,
   setAgentUIStatus,
+  createSpecialistStatus,
   shouldAgentPreferPtyForImmediateShellCommands,
   showAgentTurnStarting,
   startAgentStatusUpdates,
@@ -379,6 +382,7 @@ import { TerminalResearchPublicationPrompts } from '../research/TerminalResearch
 import {
   executePendingPostTurnAction,
   createQueuedAgentInstruction,
+  hasPendingGoalContinuation,
   type PendingAgentInstruction,
   type PendingPostTurnAction,
   type PostTurnActionHost,
@@ -440,6 +444,7 @@ export class AutohandAgent {
   private hookManager!: HookManager;
   private computerUseLifecycle?: ComputerUseLifecycle;
   private delegator!: AgentDelegator;
+  private readonly showSpecialistStatus = createSpecialistStatus(this);
   private specialistOrchestrator!: SpecialistOrchestrator;
   private feedbackManager!: FeedbackManager;
   private feedbackSurvey!: FeedbackSurveyController;
@@ -504,7 +509,8 @@ export class AutohandAgent {
   private peerRuntime?: AgentPeerRuntime;
   private instructionAdmission?: Promise<void>;
   private instructionAdmissionCount = 0;
-  private admittedInstructionAbort?: AbortController;
+  private admittedInstruction?: AdmittedInstruction;
+  private pendingGoalControl?: Promise<void>;
   private promptPeerReferences?: import('../ui/peerMention.js').PeerReference[];
   private promptSeedDraft?: import('../ui/inputPrompt.js').PromptDraft;
   private get peerMessaging() { return this.peerRuntime?.messaging; }
@@ -1176,15 +1182,27 @@ export class AutohandAgent {
       const controller = new AbortController();
       const signals = [controller.signal, options?.signal, this.runtimeResourceShutdownController?.signal].filter((signal): signal is AbortSignal => !!signal);
       const signal = AbortSignal.any(signals);
-      this.admittedInstructionAbort = controller;
+      this.admittedInstruction = { controller, goalId: options?.goalId };
+      let succeeded: boolean;
       try {
+        if (options?.goalId) {
+          while (this.pendingGoalControl) await this.pendingGoalControl;
+          const active = await new GoalManager(this.runtime.workspaceRoot, {
+            sessionId: this.sessionManager.getCurrentSession()?.metadata.sessionId,
+          }).getActiveGoalForSession();
+          // A later resume carries the latest checkpoint for this goal.
+          if (active?.goalId !== options.goalId || hasPendingGoalContinuation(this.pendingInkInstructions, options.goalId)) return false;
+        }
         if (signal.aborted || this.shouldExit) return false;
         const execute = () => this.executeAdmittedInstruction(instruction, { ...options, signal });
-        return await (this.programStatus?.run(execute, { signal }) ?? execute());
+        succeeded = await (this.programStatus?.run(execute, { signal }) ?? execute());
       } finally {
-        if (this.admittedInstructionAbort === controller) this.admittedInstructionAbort = undefined;
+        // A live goal control may still be acquiring the storage lock as this turn settles.
+        while (this.pendingGoalControl) await this.pendingGoalControl;
+        this.admittedInstruction = undefined;
         this.instructionAdmissionCount--;
       }
+      return succeeded && !signal.aborted;
     });
     this.instructionAdmission = execution.then(() => {}, () => {});
     return execution;
@@ -1457,6 +1475,7 @@ export class AutohandAgent {
     const agent = this;
 
     return {
+      get goalLanes() { return agent.laneRuntime; },
       get activeProvider() { return agent.activeProvider; },
       get accountTier() { return agent.accountPlan?.tier; },
       autoReportManager: agent.autoReportManager,
@@ -1624,7 +1643,8 @@ export class AutohandAgent {
     signal = this.activeAbortController?.signal,
   ): Promise<{ results: string; completed: boolean }> {
     signal?.throwIfAborted();
-    const plan = await this.specialistOrchestrator.resolve(request);
+    const restoreStatus = this.showSpecialistStatus('Preparing specialists...');
+    const plan = await this.specialistOrchestrator.resolve(request).finally(restoreStatus);
     signal?.throwIfAborted();
     console.log(`\n${formatSpecialistRoster(plan)}\n`);
     const stagedInstallation = this.specialistOrchestrator.stageCatalogInstallation(plan);
@@ -1665,7 +1685,10 @@ export class AutohandAgent {
           this.runtime,
         );
       },
-      getToolDefinitions: () => this.toolManager?.listDefinitions() ?? [],
+      getToolDefinitions: () => {
+        const definitions = this.toolManager?.listDefinitions() ?? [];
+        return this.permissionManager?.filterAdvertisedTools(definitions) ?? definitions;
+      },
       getContextMemories: () => this.memoryManager.getContextMemories(),
       loadInstructionFiles: () => this.loadInstructionFiles(),
       listSkills: () => this.skillsRegistry.listSkills(),
@@ -2260,7 +2283,7 @@ export class AutohandAgent {
   /**
    * Run code quality pipeline after file modifications
    */
-  private async runQualityPipeline(): Promise<boolean> {
+  private async runQualityPipeline() {
     return runAgentQualityPipeline(this.createProjectOperationsHost());
   }
 
@@ -2417,7 +2440,7 @@ export class AutohandAgent {
    */
   cancelCurrentInstruction(): void {
     this.peerCommunicationRuntime?.setPaused('cancelled', true);
-    this.admittedInstructionAbort?.abort();
+    this.admittedInstruction?.controller.abort();
     this.activeAbortController?.abort();
   }
 
@@ -2451,12 +2474,9 @@ export class AutohandAgent {
         modeId === 'yolo' ||
         modeId === 'automode'
       ) {
+        // The controller derives permissions from the baseline. Saving what YOLO or
+        // Auto granted as the new baseline would keep it after leaving that mode.
         this.setInteractionMode(modeId);
-        this.baseYesMode = this.runtime.options.yes === true;
-        this.baseUnrestrictedMode = this.runtime.options.unrestricted === true;
-        this.baseRestrictedMode = this.runtime.options.restricted === true;
-        this.baseDryRunMode = this.runtime.options.dryRun === true;
-        this.basePermissionMode = this.permissionManager.getMode();
         return;
       }
       this.setInteractionMode('default');

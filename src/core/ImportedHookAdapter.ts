@@ -1,3 +1,4 @@
+import { formatShellCommand } from '../utils/shellExecution.js';
 import path from 'node:path';
 import type { HookContext } from './HookManager.js';
 import type { HookDefinition, HookResponse, ImportedHookOrigin } from '../types.js';
@@ -27,8 +28,7 @@ function toolName(origin: ImportedHookOrigin, context: HookContext): string {
 function shellCommand(context: HookContext): string {
   const args = context.args ?? {};
   const command = string(args.command) ?? context.command ?? '';
-  const quote = (value: string): string => /^[\w./:=+-]+$/.test(value) ? value : `'${value.replace(/'/g, `'\\''`)}'`;
-  return [command, ...(Array.isArray(args.args) ? args.args.filter((arg): arg is string => typeof arg === 'string').map(quote) : [])].join(' ');
+  return formatShellCommand(command, Array.isArray(args.args) ? args.args.filter((arg): arg is string => typeof arg === 'string') : []);
 }
 function toolInput(context: HookContext): Record<string, unknown> {
   const args = context.args ?? {};

@@ -82,6 +82,30 @@ describe('runCommand', () => {
     expect(result.code).toBe(0);
   });
 
+  it('gives a non-interactive Node process EOF before its timeout', async () => {
+    const result = await runCommand('node', [], testDir, { shell: true, timeout: 2_000 });
+    expect(result).toMatchObject({ code: 0, signal: null, stdout: '', stderr: '' });
+  });
+
+  it.skipIf(process.platform === 'win32')('runs the bash -lc dates test pipeline as one argument', async () => {
+    mkdirSync(join(testDir, 'test'));
+    writeFileSync(join(testDir, 'test/dates.test.js'), "import('node:test').then(({ test }) => test('dates regression marker', () => {}));");
+    const result = await runCommand('bash', ['-lc', 'node --test test/dates.test.js 2>&1 | tail -20'], testDir, {
+      shell: true, timeout: 2_000,
+    });
+    expect(result.stdout).toContain('dates regression marker');
+    expect(result.code).toBe(0);
+  });
+
+  it('preserves literal argument boundaries through the configured shell', async () => {
+    const values = ["it's literal", '', 'two words', '$VALUE', '|', '*'];
+    const result = await runCommand('node', ['-e', 'console.log(JSON.stringify(process.argv.slice(1)))', ...values], testDir, {
+      shell: true, timeout: 2_000,
+    });
+    expect(result.stdout.trim()).toBe(JSON.stringify(values));
+    expect(result.code).toBe(0);
+  });
+
   it('captures stderr', async () => {
     const result = await runCommand('node', ['-e', 'console.error("err")'], testDir);
     expect(result.stderr.trim()).toBe('err');

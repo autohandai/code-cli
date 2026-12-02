@@ -168,7 +168,27 @@ describe('SubAgent', () => {
     expect(String(output?.content)).toContain('"refused": true');
     expect(executeForTool).toHaveBeenCalledTimes(1);
     expect(requests[0].messages[0].content).not.toContain('read_file(');
+    expect(requests[0].messages[0].content).not.toContain('tools.write_file(');
     expect(requests[2].messages.filter(message => message.role === 'system')).toHaveLength(1);
+  });
+
+  it('shows a writer the allowed script calls for writes and goal completion', async () => {
+    const complete = vi.fn().mockResolvedValue({ id: 'fixture', created: 0, raw: null, content: 'Ready.' });
+    const agent = new SubAgent({
+      name: 'writer', description: 'Writer', systemPrompt: 'Verify assigned work.',
+      tools: ['write_file', 'update_goal'], path: '/fixture/writer.md',
+    }, {
+      getName: () => 'autohandai', complete, getCapabilities: () => ({ nativeToolCalling: true }),
+      listModels: async () => [], isAvailable: async () => true, setModel: () => {},
+    }, {} as ActionExecutor, {
+      clientContext: 'cli', depth: 1, maxDepth: 1,
+      featureConfig: { features: { codeMode: true, slashGoal: true } } as LoadedConfig,
+    });
+    await agent.run('Check readiness.');
+    const prompt = complete.mock.calls[0][0].messages[0].content;
+    expect(prompt).toContain('tools.write_file({ path, contents })');
+    expect(prompt).toContain("tools.update_goal({ status: 'complete', completion_evidence })");
+    expect(prompt).toContain("status: 'passed' | 'failed' | 'notRun'");
   });
 
   it.each([true, false])('preserves user scope and uses plain-text startup output (native tools: %s)', async nativeToolCalling => {

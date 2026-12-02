@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import { describe, expect, it, vi } from 'vitest';
-import { showAgentTurnStarting, stopAgentUI, type AgentUIRuntimeHost } from '../../../src/core/agent/AgentUIRuntime.js';
+import { createSpecialistStatus, setAgentUIStatus, showAgentTurnStarting, stopAgentUI, type AgentUIRuntimeHost } from '../../../src/core/agent/AgentUIRuntime.js';
 
 function createHost(): AgentUIRuntimeHost {
   return {
@@ -99,5 +99,34 @@ describe('showAgentTurnStarting', () => {
 
     expect(host.inkRenderer.setWorking).not.toHaveBeenCalled();
     expect(host.terminalTitle.setState).not.toHaveBeenCalled();
+  });
+});
+
+describe('specialist status', () => {
+  it.each(['ink', 'spinner', 'regions'] as const)('restores the %s activity when overlapping specialists finish out of order', mode => {
+    let status = 'Lead activity';
+    const write = (value: string) => { status = value; };
+    const spinner = { get text() { return status; }, set text(value: string) { write(value); } };
+    const host: AgentUIRuntimeHost = {
+      inkRenderer: mode === 'ink' ? { getState: () => ({ status }), setStatus: write } : undefined,
+      runtime: { spinner: mode === 'spinner' ? spinner : undefined },
+      setSpinnerStatus: (value: string) => write(`Spinner: ${value}`),
+      isUsingTerminalRegionsForActiveTurn: () => mode === 'regions',
+      persistentInput: { getActivityLine: () => status, setActivityLine: write },
+      setPersistentInputActivityLine: write,
+      setUIStatus: (value: string) => setAgentUIStatus(host, value),
+    };
+    const show = createSpecialistStatus(host);
+    const finishFirst = show('Running first specialist');
+    const finishSecond = show('Running second specialist');
+    finishFirst();
+    expect(status).toContain('Running second specialist');
+    finishSecond();
+    expect(status).toBe('Lead activity');
+
+    const finishLast = show('Running specialist');
+    write('Answering');
+    finishLast();
+    expect(status).toBe('Answering');
   });
 });

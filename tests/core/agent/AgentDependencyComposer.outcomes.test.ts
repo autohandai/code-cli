@@ -6,6 +6,7 @@ import { executeReviewWithLifecycle } from '../../../src/review/reviewLifecycle.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as inputPrompt from '../../../src/ui/inputPrompt.js';
+import { buildGoalContinuationInstruction } from '../../../src/goals/GoalManager.js';
 import { AutohandAgent } from '../../../src/core/agent.js';
 import type { FileActionManager } from '../../../src/actions/filesystem.js';
 import {
@@ -20,6 +21,7 @@ import { getAuthClient } from '../../../src/auth/index.js';
 import * as configModule from '../../../src/config.js';
 import * as communityMcpInstaller from '../../../src/commands/mcp-install.js';
 import type { AgentRunStore } from '../../../src/core/agents/AgentRunStore.js';
+import type { SpecialistOrchestrator } from '../../../src/core/agents/SpecialistOrchestrator.js';
 import type { SessionThreadBudget } from '../../../src/core/agents/SessionThreadBudget.js';
 import type { SlashCommandHandler } from '../../../src/core/slashCommandHandler.js';
 import type { SubagentStartContext, SubagentStopContext } from '../../../src/core/agents/AgentDelegator.js';
@@ -63,6 +65,8 @@ interface AgentOutcomeInternals {
   getInteractionMode(): string;
   inkRenderer?: {
     upsertActivityItem: ReturnType<typeof vi.fn>;
+    setStatus?: (status: string) => void;
+    getState?: () => { status: string };
   };
   specialistOrchestrator: {
     beginTurn(): void;
@@ -71,6 +75,7 @@ interface AgentOutcomeInternals {
     installStagedCatalogSelections: ReturnType<typeof vi.fn>;
   };
   prepareSpecialists(instruction: string): Promise<string | undefined>;
+  setUIStatus(status: string): void;
   orchestrateSpecialistsFromTool: ReturnType<typeof vi.fn>;
   teamManager: {
     getTeam: ReturnType<typeof vi.fn>;
@@ -947,6 +952,57 @@ describe('AgentDependencyComposer typed tool outcomes', () => {
     expect(confirmApproval).not.toHaveBeenCalled();
     expect(internals.specialistOrchestrator.installStagedCatalogSelections).toHaveBeenCalledOnce();
     expect(result.success).toBe(true);
+  });
+
+  it('displays the selected specialist while pre-dispatch is still running', async () => {
+    const { internals } = createAgent({ offline: true }, 'unrestricted', true);
+    const setStatus = vi.spyOn(internals, 'setUIStatus').mockImplementation(() => {});
+    const orchestrator = internals.specialistOrchestrator as unknown as SpecialistOrchestrator;
+    vi.spyOn(orchestrator, 'resolve').mockImplementation(async request => ({
+      ...request, matchReason: 'installed tester', unresolvedRoles: [],
+      selectedAgents: [{ requestedRole: 'testing', agentName: 'ui-ux-tester', source: 'user', matchReason: 'installed tester' }],
+    }));
+    internals.delegator.delegateTaskForTool = vi.fn(async () => {
+      expect(setStatus).toHaveBeenLastCalledWith('Running specialist ui-ux-tester...');
+      return { success: true, output: 'Checked the screen.' };
+    });
+
+    const continuation = buildGoalContinuationInstruction('Ask a testing specialist to check the login screen.', {
+      summary: 'The login fixture was already created.', recordedAt: 1,
+    });
+    expect(await internals.prepareSpecialists(continuation)).toContain('Checked the screen.');
+    expect(internals.delegator.delegateTaskForTool).toHaveBeenCalledWith(
+      'ui-ux-tester', expect.stringContaining(continuation), expect.anything(),
+    );
+  });
+
+  it.each(['success', 'error', 'abort'] as const)('restores the lead status after mid-turn orchestration ends in %s', async outcome => {
+    const { internals } = createAgent({ offline: true }, 'unrestricted', true);
+    const controller = new AbortController();
+    let status = 'Inspecting changes...';
+    internals.inkRenderer = {
+      upsertActivityItem: vi.fn(),
+      getState: () => ({ status }),
+      setStatus: value => { status = value; },
+    };
+    const orchestrator = internals.specialistOrchestrator as unknown as SpecialistOrchestrator;
+    vi.spyOn(orchestrator, 'resolve').mockImplementation(async request => ({
+      ...request, matchReason: 'installed tester', unresolvedRoles: [],
+      selectedAgents: [{ requestedRole: 'testing', agentName: 'ui-ux-tester', source: 'user', matchReason: 'installed tester' }],
+    }));
+    const delegate = vi.fn(async () => {
+      expect(status).toBe('Running specialist ui-ux-tester...');
+      if (outcome === 'error') throw new Error('Specialist failed');
+      if (outcome === 'abort') controller.abort();
+      return { success: true, output: 'Checked the screen.' };
+    });
+    internals.delegator.delegateTaskForTool = delegate;
+    const result = internals.orchestrateSpecialistsFromTool('Check the screen.', ['testing'], controller.signal);
+    if (outcome === 'success') await expect(result).resolves.toContain('Checked the screen.');
+    if (outcome === 'error') await expect(result).rejects.toThrow('Specialist failed');
+    if (outcome === 'abort') await expect(result).rejects.toMatchObject({ name: 'AbortError' });
+    expect(delegate).toHaveBeenCalledOnce();
+    expect(status).toBe('Inspecting changes...');
   });
 
   it('suppresses specialist preparation inside a read-only review and restores it afterwards', async () => {

@@ -1839,7 +1839,7 @@ Choose the shell used by `run_command`, foreground and background `!` commands, 
 | Field         | Type     | Default | Description                                                                                          |
 | ------------- | -------- | ------- | ---------------------------------------------------------------------------------------------------- |
 | `executable` | string | auto | Shell executable or full path, such as `C:\\Program Files\\Git\\bin\\bash.exe`, `pwsh.exe`, or `/bin/zsh` |
-| `dialect` | string | inferred | `posix`, `cmd`, or `powershell`; requires `executable`. Controls command invocation and the syntax described to the agent |
+| `dialect` | string | inferred | One of `posix`, `fish`, `cmd`, or `powershell`. Requires `executable`. Controls command invocation and the syntax described to the agent |
 | `env.inherit` | string   | `all`   | `all` passes the whole parent environment; `essential` keeps PATH, HOME, USER, SHELL, TMPDIR, locale and terminal variables (plus their Windows equivalents); `none` starts empty |
 | `env.include` | string[] | `[]`    | Variable names or globs to add back on top of the inherited set                                      |
 | `env.exclude` | string[] | `[]`    | Variable names or globs removed after inheritance and includes                                        |

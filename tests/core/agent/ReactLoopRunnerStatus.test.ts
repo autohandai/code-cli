@@ -2413,7 +2413,68 @@ describe('programmatic runtime operations', () => {
 });
 
 describe('goal completion delivery', () => {
-  it.each((['unavailable', 'changes_requested', 'approved', 'disabled', 'delivery_failure', 'cancelled', 'concurrent_goal_change', 'duplicate_completion'] as const)
+  it('finishes normally and applies steering if the goal changes during lane collection', async () => {
+    const complete = vi.fn().mockResolvedValueOnce({ content: 'Initial response' }).mockResolvedValue({ content: 'Answered the steer' });
+    const host = createReactLoopTestHost(complete, new ReactionParser());
+    const lane = { id: 'cart', name: 'cart', goalId: 'old', agentName: 'worker', status: 'running' as const,
+      startedAt: 0, description: 'Fix cart' };
+    const messages: string[] = [];
+    host.steering = { drain: () => messages.splice(0) };
+    host.goalLanes = {
+      pendingGoalLanes: vi.fn().mockReturnValueOnce([lane]).mockReturnValue([]),
+      collectGoalReports: async () => { messages.push('Answer my new question'); return []; },
+    };
+    expect((await runAgentReactLoop(host, new AbortController())).status).toBe('completed');
+    expect(host.saveUserMessage).toHaveBeenCalledWith('Answer my new question');
+    expect(host.lastAssistantResponseForNotification).toBe('Answered the steer');
+  });
+
+  it('delivers steering received during a lane wait on the last model iteration', async () => {
+    const complete = vi.fn().mockResolvedValue({ content: 'Here is the status' });
+    const host = createReactLoopTestHost(complete, new ReactionParser());
+    host.runtime.config.agent = { maxIterations: 1 };
+    const messages: string[] = [];
+    host.steering = { drain: () => messages.splice(0) };
+    host.goalLanes = {
+      pendingGoalLanes: () => [{ id: 'cart', name: 'cart', goalId: 'current', agentName: 'worker',
+        status: 'running', startedAt: 0, description: 'Fix cart' }],
+      collectGoalReports: async () => {
+        messages.push('Include the slug status');
+        return ['Lane wait timed out. Still running: cart.'];
+      },
+    };
+    expect(await runAgentReactLoop(host, new AbortController())).toMatchObject({ status: 'incomplete', reason: 'iteration_limit' });
+    expect(host.saveUserMessage).toHaveBeenCalledWith('Include the slug status');
+    expect(messages).toEqual([]);
+  });
+
+  it('waits for lane evidence before sending a final answer for review', async () => {
+    const complete = vi.fn()
+      .mockResolvedValueOnce({ content: JSON.stringify({ toolCalls: [{ tool: 'get_goal', args: {} }] }) })
+      .mockResolvedValueOnce({ content: 'Verification pending' })
+      .mockResolvedValue({ content: 'Verified the lane result' });
+    const host = createReactLoopTestHost(complete, new ReactionParser());
+    const lane = { id: 'cart', name: 'cart', goalId: 'current', agentName: 'worker',
+      status: 'running' as const, startedAt: 0, description: 'Fix cart' };
+    const pendingGoalLanes = vi.fn().mockReturnValueOnce([lane]).mockReturnValue([]);
+    const collectGoalReports = vi.fn(async () => ['Cart tests passed in the lane']);
+    host.goalLanes = { pendingGoalLanes, collectGoalReports };
+    const review = vi.fn(async () => {
+      expect(collectGoalReports).toHaveBeenCalledOnce();
+      expect(host.saveUserMessage).toHaveBeenCalledWith(expect.stringContaining('Cart tests passed in the lane'));
+      return { verdict: 'approved' as const, feedback: 'Verified' };
+    });
+    host.createCheckpointAdvisor = () => ({ observeFailure: () => false, review });
+    host.captureAdvisorDiff = async () => 'No changes';
+    const result = await runAgentReactLoop(host, new AbortController());
+    expect(result.status).toBe('completed');
+    expect(review).toHaveBeenCalledOnce();
+    expect(collectGoalReports).toHaveBeenCalledWith('current', expect.any(AbortSignal));
+    expect(host.conversation.addMessage).toHaveBeenCalledWith({ role: 'user', content: expect.stringContaining('Cart tests passed in the lane') });
+    expect(host.lastAssistantResponseForNotification).toBe('Verified the lane result');
+  });
+
+  it.each((['unavailable', 'changes_requested', 'approved', 'disabled', 'delivery_failure', 'cancelled', 'concurrent_goal_change', 'duplicate_completion', 'running_lane', 'lane_after_prepare', 'stale_lane'] as const)
     .flatMap(mode => [{ mode, scripted: false }, { mode, scripted: true }]))(
     'preserves the original goal until successful delivery: $mode (scripted: $scripted)', async ({ mode, scripted }) => {
       const fs = (await import('fs-extra')).default;
@@ -2442,6 +2503,23 @@ describe('goal completion delivery', () => {
         const host = createReactLoopTestHost(complete, new ReactionParser());
         host.runtime.workspaceRoot = root;
         host.runtime.config.features = { slashGoal: true };
+        if (mode === 'running_lane' || mode === 'lane_after_prepare') {
+          const goalId = (await manager.getActiveGoalForSession())!.goalId;
+          const lane = { id: 'cart', goalId, name: 'cart', agentName: 'worker', status: 'running' as const,
+            startedAt: 0, description: 'Fix cart' };
+          host.goalLanes = {
+            pendingGoalLanes: mode === 'lane_after_prepare' ? vi.fn().mockReturnValueOnce([]).mockReturnValueOnce([lane]).mockReturnValue([]) : id => id === goalId ? [lane] : [],
+            collectGoalReports: async () => ['Cart passed'],
+          };
+        }
+        if (mode === 'stale_lane') {
+          const lane = { id: 'old', goalId: 'previous-goal', name: 'old', agentName: 'worker',
+            status: 'running' as const, startedAt: 0, description: 'Previous task' };
+          host.goalLanes = {
+            pendingGoalLanes: id => id === undefined ? [lane] : [],
+            collectGoalReports: async () => [],
+          };
+        }
         host.runtime.commandOutputCaptured = true;
         const executor = new ActionExecutor({ runtime: host.runtime, files: new FileActionManager(root),
           resolveWorkspacePath: (relative) => path.resolve(root, relative),
@@ -2462,7 +2540,7 @@ describe('goal completion delivery', () => {
           expect(state.completed).toHaveLength(0);
           expect(state.queue).toHaveLength(1);
         };
-        if (mode !== 'disabled' && mode !== 'delivery_failure') {
+        if (mode !== 'disabled' && mode !== 'delivery_failure' && mode !== 'running_lane' && mode !== 'lane_after_prepare' && mode !== 'stale_lane') {
           host.createCheckpointAdvisor = () => ({ observeFailure: () => false, review: async () => {
             await assertPending();
             if (mode === 'cancelled') controller.abort();
@@ -2481,17 +2559,21 @@ describe('goal completion delivery', () => {
           await expect(runAgentReactLoop(host, controller)).rejects.toThrow('Output unavailable');
         } else {
           const result = await runAgentReactLoop(host, controller);
-          expect(result.status).toBe(mode === 'approved' || mode === 'disabled' || mode === 'duplicate_completion' ? 'completed'
+          expect(result.status).toBe(mode === 'approved' || mode === 'disabled' || mode === 'duplicate_completion' || mode === 'running_lane' || mode === 'lane_after_prepare' || mode === 'stale_lane' ? 'completed'
             : mode === 'cancelled' ? 'aborted' : 'incomplete');
         }
         const completionTool = scripted ? 'run_tool_script' : 'update_goal';
-        expect(host.saveToolMessage).toHaveBeenCalledWith(completionTool, expect.stringContaining('"ok": true'), expect.any(String));
+        expect(host.saveToolMessage).toHaveBeenCalledWith(completionTool, expect.stringContaining(
+          mode === 'running_lane' ? 'cart' : '"ok": true'), expect.any(String));
         const state = await manager.getSessionSnapshot();
         if (mode === 'unavailable' || mode === 'changes_requested') {
           expect(host.emitOutput).toHaveBeenCalledWith(expect.objectContaining({ type: 'message',
             content: expect.stringContaining(mode === 'unavailable' ? 'Unreviewed draft' : 'Unapproved draft') }));
           expect(vi.mocked(host.emitOutput).mock.calls.some(([event]) => event.type === 'message'
             && event.content?.includes('DELIVERED_CHANGELOG') && event.content.includes('Work remains pending Moa review'))).toBe(true);
+        }
+        if (mode === 'lane_after_prepare') {
+          expect(host.saveUserMessage).toHaveBeenCalledWith(expect.stringMatching(/call update_goal.*again/i));
         }
         if (mode === 'duplicate_completion') {
           expect(host.saveToolMessage).toHaveBeenCalledWith(completionTool, expect.stringContaining('already prepared'), expect.any(String));
@@ -2500,7 +2582,7 @@ describe('goal completion delivery', () => {
           expect(state.completed).toHaveLength(1);
           expect(state.goal).toMatchObject({ objective: 'Repair installer', status: 'active' });
           expect(host.emitOutput).toHaveBeenCalledWith(expect.objectContaining({ type: 'message', content: expect.stringContaining('Goal completion remains pending') }));
-        } else if (mode === 'approved' || mode === 'disabled' || mode === 'duplicate_completion') {
+        } else if (mode === 'approved' || mode === 'disabled' || mode === 'duplicate_completion' || mode === 'stale_lane') {
           expect(delivered).toBe(true);
           expect(state.completed).toHaveLength(1);
           expect(state.goal?.objective).toBe('Repair installer');

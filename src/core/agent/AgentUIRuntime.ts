@@ -5,6 +5,7 @@ import { allowedPeerScopes } from '../../session/peers/PeerScope.js';
  * SPDX-License-Identifier: Apache-2.0
  */
 import chalk from 'chalk';
+import { liveGoalCommand } from '../../commands/goal.js';
 import { isAxoInput } from '../../ui/axo/axoCommand.js';
 import { resolveMouseComposerCursor } from '../../ui/mouseReporting.js';
 import { shouldUseFullScreen } from '../../ui/terminal/alternateScreen.js';
@@ -37,7 +38,7 @@ import {
   type LineExtension,
 } from '../../ui/ink/StatusLine.js';
 import { createQueuedAgentInstruction } from './PostTurnActionCoordinator.js';
-import { renderAgentSlashCommandResult } from './AgentCommandRuntime.js';
+import { hasInteractiveTurnWork, renderAgentSlashCommandResult } from './AgentCommandRuntime.js';
 import { GoalManager } from '../../goals/GoalManager.js';
 import { parsePeerInput, type PeerInstructionMetadata } from '../../ui/peerMention.js';
 import type { PeerClient } from '../../session/peers/PeerMessaging.js';
@@ -155,13 +156,14 @@ function echoInkSubmittedInstructionImmediately(host: AgentUIRuntimeHost, text: 
 
 /**
  * Slash commands safe to run concurrently with an active instruction turn:
- * read-only or self-contained side effects that don't touch turn/conversation
- * state, so they can bypass the instruction queue instead of waiting for the
- * current turn to finish. /ps and /stop exist specifically to inspect/kill a
- * background process while the agent is busy, so queueing them defeats their purpose.
+ * inspections, goal controls bound to the submitted turn, and self-contained actions.
  */
-function isConcurrentSafeSlashCommand(text: string): boolean {
+function shouldDispatchLiveCommand(host: AgentUIRuntimeHost, text: string): boolean {
   const trimmed = text.trim();
+  if (!trimmed.startsWith('/')) return false;
+  const [command, ...args] = trimmed.split(/\s+/);
+  if (liveGoalCommand(command, args)) return hasInteractiveTurnWork(host);
+  if (!host.isInstructionActive && !host.admittedInstruction) return false;
   return /^\/deep-(?:research|search)\s+status\s*$/i.test(trimmed)
     || /^\/(?:agents|squad)\s+view\s*$/i.test(trimmed)
     || /^\/ps\s*$/i.test(trimmed)
@@ -278,7 +280,13 @@ export function initializeAgentUIManager(host: AgentUIRuntimeHost): void {
         onInstruction: (text, metadata) => { void handleAgentInkSubmittedInstruction(host, text, metadata); },
         onSteer: (text: string) => { void steerAgentActiveInstruction(host, text); },
         onSteerQueuedMessage: (text: string) => trySteerAgentActiveInstruction(host, text),
-        onWorkingSpinnerFrame: (frame: number) => host.terminalTitle?.setFrame(frame),
+        onWorkingSpinnerFrame: (frame: number) => {
+          host.terminalTitle?.setFrame(frame);
+          const state = host.inkRenderer?.getState();
+          if (host.taskStartedAt == null || !state?.isWorking) return;
+          const elapsed = formatElapsedTime(host.taskStartedAt);
+          if (elapsed !== state.elapsed) host.inkRenderer.setElapsed(elapsed);
+        },
         ...(isPeerCommunicationAvailable(host.runtime?.config?.sessions?.communication) ? {
           peerScopes: allowedPeerScopes(host.runtime?.config?.sessions?.communication?.scope ?? 'workspace'),
           peersProvider: scope => composerPeerTargets(host.peerMessaging, scope ?? 'workspace'),
@@ -485,6 +493,55 @@ export function setAgentUIStatus(host: AgentUIRuntimeHost, status: string): void
     }
   }
 
+function statusSurface(host: AgentUIRuntimeHost) {
+  const renderer = host.inkRenderer;
+  if (renderer) return {
+    target: renderer,
+    read: (): string => renderer.getState().status,
+    restore: (value: string) => renderer.setStatus(value),
+  };
+  const input = host.persistentInput;
+  if (host.isUsingTerminalRegionsForActiveTurn()) return {
+    target: input,
+    read: (): string => input.getActivityLine(),
+    restore: (value: string) => input.setActivityLine(value),
+  };
+  const spinner = host.runtime.spinner;
+  if (spinner) return {
+    target: spinner,
+    read: (): string => spinner.text,
+    restore: (value: string) => { spinner.text = value; },
+  };
+}
+
+export function createSpecialistStatus(host: AgentUIRuntimeHost) {
+  const active = new WeakMap<object, { previous: string; displayed: string }[]>();
+  return (message: string): (() => void) => {
+    const surface = statusSurface(host);
+    const previous = surface?.read();
+    host.setUIStatus(message);
+    if (!surface || previous === undefined) return () => {};
+
+    const scopes = active.get(surface.target) ?? [];
+    const scope = { previous, displayed: surface.read() };
+    scopes.push(scope);
+    active.set(surface.target, scopes);
+    return () => {
+      const index = scopes.indexOf(scope);
+      if (index < 0) return;
+      scopes.splice(index, 1);
+      // An overlapping call still on screen inherits the underlying activity.
+      const next = scopes[index];
+      if (next) {
+        if (next.previous === scope.displayed) next.previous = scope.previous;
+      } else if (surface.read() === scope.displayed) {
+        surface.restore(scope.previous);
+      }
+      if (scopes.length === 0) active.delete(surface.target);
+    };
+  };
+}
+
 export function setAgentComposerIdle(host: AgentUIRuntimeHost): void {
     if (host.inkRenderer?.isRunning()) {
       host.inkRenderer.setWorking(false);
@@ -501,7 +558,7 @@ export function showAgentTurnStarting(host: AgentUIRuntimeHost): () => void {
     if (!host.inkRenderer?.isRunning?.()) {
       return () => {};
     }
-    host.inkRenderer.setElapsed(formatElapsedTime(Date.now()));
+    host.inkRenderer.setElapsed(formatElapsedTime(host.taskStartedAt ?? Date.now()));
     host.inkRenderer.setWorking(true, 'Starting...');
     host.terminalTitle?.setState('working');
     return () => setAgentComposerIdle(host);
@@ -686,6 +743,22 @@ function isMainOnlyLaneInput(text: string): boolean {
 export async function handleAgentInkSubmittedInstruction(host: AgentUIRuntimeHost, text: string, metadata?: PeerInstructionMetadata): Promise<void> {
     // `~axo` is the composer's easter egg; the UI handles it, and it never reaches the model.
     if (isAxoInput(text)) return;
+    if (shouldDispatchLiveCommand(host, text)) {
+      const normalized = text.trim();
+      const { command, args } = host.parseSlashCommand(normalized);
+      host.inkRenderer?.addUserMessage?.(normalized);
+      try {
+        const result = await host.handleSlashCommand(command, args);
+        if (result) {
+          renderAgentSlashCommandResult(host, command, result);
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        host.inkRenderer?.addAssistantMessage?.(`Command error: ${message}`);
+      }
+      return;
+    }
+
     // While a lane is in view the composer talks to that lane; commands, `!` and `:alias` keep their meaning.
     const viewedLane = host.laneRuntime?.viewing?.();
     if (viewedLane && !isMainOnlyLaneInput(text)) {
@@ -711,22 +784,6 @@ export async function handleAgentInkSubmittedInstruction(host: AgentUIRuntimeHos
     }
     if (isShellCommand(text)) {
       await host.executeImmediateShellCommand(parseShellCommand(text));
-      return;
-    }
-
-    if (host.isInstructionActive && isConcurrentSafeSlashCommand(text)) {
-      const normalized = text.trim();
-      const { command, args } = host.parseSlashCommand(normalized);
-      host.inkRenderer?.addUserMessage?.(normalized);
-      try {
-        const result = await host.handleSlashCommand(command, args);
-        if (result) {
-          renderAgentSlashCommandResult(host, command, result);
-        }
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        host.inkRenderer?.addAssistantMessage?.(`Command error: ${message}`);
-      }
       return;
     }
 
@@ -861,7 +918,6 @@ export function forceRenderAgentSpinner(host: AgentUIRuntimeHost): void {
     if (host.inkRenderer) {
       // InkRenderer handles its own state updates
       host.inkRenderer.setStatus(`${verb}...`);
-      host.inkRenderer.setElapsed(elapsed);
       host.inkRenderer.setTokens(tokens);
       return;
     }

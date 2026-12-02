@@ -1469,8 +1469,8 @@ function validateShellSettings(config: AutohandConfig, configPath: string): void
   if (executable !== undefined && (typeof executable !== 'string' || !executable.trim() || /[\r\n\0]/u.test(executable))) {
     throw new Error(`shell.executable must be a non-empty string in ${configPath}`);
   }
-  if (config.shell.dialect !== undefined && (typeof config.shell.dialect !== 'string' || !['posix', 'cmd', 'powershell'].includes(config.shell.dialect))) {
-    throw new Error(`shell.dialect must be posix, cmd, or powershell in ${configPath}`);
+  if (config.shell.dialect !== undefined && (typeof config.shell.dialect !== 'string' || !['posix', 'fish', 'cmd', 'powershell'].includes(config.shell.dialect))) {
+    throw new Error(`shell.dialect must be posix, fish, cmd, or powershell in ${configPath}`);
   }
   if (config.shell.dialect !== undefined && executable === undefined) {
     throw new Error(`shell.dialect requires shell.executable in ${configPath}`);

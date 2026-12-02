@@ -23,6 +23,7 @@ import {
     DEFAULT_TOOL_DEFINITIONS,
     GOAL_TOOL_DEFINITIONS,
     searchToolDefinitions,
+    codeModeArgumentHints,
     type ToolAuthorizationOptions,
     type ToolDefinition,
     type ToolManagerOptions,
@@ -331,7 +332,7 @@ export class SubAgent {
 
         // Build enhanced system prompt with tool signatures
         const enhancedSystemPrompt = [
-            this.buildSystemPrompt(config.systemPrompt, definitions),
+            this.buildSystemPrompt(config.systemPrompt, this.toolManager.listDefinitions()),
             options.researchOnly ? RESEARCH_WORKER_INSTRUCTIONS : '',
             options.workspaceRoot ? `## Execution workspace\nYour tools execute in: ${JSON.stringify(options.workspaceRoot)}\nUse this selected repository, not the terminal launch directory. Read applicable repository instructions before making changes. If the request refers to another repository or the scope is ambiguous, report the mismatch to the lead instead of guessing or switching repositories.` : '',
             'The delegated task is a bounded part of the original user request. Preserve the user\'s constraints; a review or diagnosis does not authorize edits. Report conflicts between the delegated task and the original request to the lead.',
@@ -371,9 +372,12 @@ export class SubAgent {
      */
     private buildSystemPrompt(basePrompt: string, tools: ToolDefinition[]): string {
         const codeMode = tools.some(tool => tool.name === CODE_MODE_TOOL_NAME);
-        if (codeMode) tools = tools.filter(tool => !isScriptCallableTool(tool.name) || tool.name === 'tool_search');
+        if (codeMode) {
+            basePrompt += '\nUse run_tool_script as the default dispatch path. Call tools.<name>(args) in plain JavaScript, await dependent work in order, and return concise evidence. tool_search returns exact schemas for only your allowed tools; discovery never expands your permissions or the native registry. Each nested call passes through the normal policy and hooks. If a result has images: true, return so you can inspect the attached evidence before proceeding.';
+            basePrompt = [basePrompt, ...codeModeArgumentHints(tools)].join('\n');
+            tools = tools.filter(tool => !isScriptCallableTool(tool.name) || tool.name === 'tool_search');
+        }
         const toolSignatures = tools.map(def => this.formatToolSignature(def)).join('\n');
-        if (codeMode) basePrompt += '\nUse run_tool_script as the default dispatch path. Call tools.<name>(args) in plain JavaScript, await dependent work in order, and return concise evidence. tool_search returns exact schemas for only your allowed tools; discovery never expands your permissions or the native registry. Each nested call passes through the normal policy and hooks. If a result has images: true, return so you can inspect the attached evidence before proceeding.';
 
         if (this.supportsNativeToolCalling) {
             return [

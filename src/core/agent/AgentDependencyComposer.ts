@@ -1103,6 +1103,7 @@ export function initializeAgentDependencies(
       }
     });
     host.specialistOrchestrator = new SpecialistOrchestrator(host.delegator, {
+      onBatchStart: names => host.showSpecialistStatus(`Running specialist${names.length === 1 ? '' : 's'} ${names.join(', ')}...`),
       maxParallel: runtime.config.teams?.maxTeammates,
       offline: runtime.options.offline === true || runtime.options.bare === true || runtime.options.daemon === false,
       getAllowedTools: () => new Set(

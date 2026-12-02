@@ -1,3 +1,4 @@
+import { formatShellCommand } from '../utils/shellExecution.js';
 import { describeUnattendedApproval, summarizeUnattendedApprovals, UnattendedApprovalTracker } from '../permissions/unattended.js';
 /**
  * @license
@@ -36,6 +37,7 @@ import { HOOK_TOOL_NAMES } from './hookTools.js';
 import { CODE_MODE_TOOL_NAME } from './codemode/feature.js';
 import { PEER_TOOL_DEFINITIONS } from './peerTools.js';
 import { GOAL_STATUSES } from '../goals/types.js';
+import { COMPLETION_CRITERION_HINT, COMPLETION_EVIDENCE_SHAPE } from '../goals/GoalCompletion.js';
 import { extractPatchTarget } from '../utils/patchValidator.js';
 
 const TOOL_IMAGE_REF = /^tool-image:[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -305,7 +307,7 @@ const acceptanceCriteriaParameter: ToolParameter = {
 
 const completionEvidenceParameter: ToolParameter = {
   type: 'object',
-  description: 'Reported evidence for completion, required when the goal has acceptance criteria; spending is not proof',
+  description: `Reported evidence for completion, required when the goal has acceptance criteria. Spending is not proof. Expected completion_evidence: ${COMPLETION_EVIDENCE_SHAPE}.`,
   properties: {
     summary: { type: 'string', description: 'Completion summary, at most 2000 characters' },
     checks: {
@@ -313,7 +315,7 @@ const completionEvidenceParameter: ToolParameter = {
       items: {
         type: 'object', required: ['criterion', 'status', 'evidence'],
         properties: {
-          criterion: { type: 'string', description: 'Exact approved criterion' },
+          criterion: { type: 'string', description: COMPLETION_CRITERION_HINT },
           status: { type: 'string', description: 'Actual check outcome; only passed permits completion', enum: ['passed', 'failed', 'notRun'] },
           evidence: { type: 'string', description: 'Observed result or artifact reference, at most 4000 characters' },
         },
@@ -338,6 +340,20 @@ export function searchToolDefinitions<T extends { name: string; description: str
   }).filter(({ score }) => score > 0)
     .sort((left, right) => right.score - left.score || left.tool.name.localeCompare(right.tool.name))
     .slice(0, limit).map(({ tool }) => tool);
+}
+
+export function codeModeArgumentHints(tools: readonly ToolDefinition[]): string[] {
+  if (!tools.some(tool => tool.name === CODE_MODE_TOOL_NAME)) return [];
+  const plan = getPlanModeManager();
+  const available = tools.filter(tool => plan.allowsTool(tool.name));
+  const hints: string[] = [];
+  if (available.some(tool => tool.name === 'write_file')) {
+    hints.push('Write a file with `await tools.write_file({ path, contents })`. Both arguments are strings.');
+  }
+  if (available.some(tool => tool.name === 'update_goal')) {
+    hints.push(`For a goal with approved criteria, call \`await tools.update_goal({ status: 'complete', completion_evidence })\`. The required evidence has type \`${COMPLETION_EVIDENCE_SHAPE}\`. Include one passed check per criterion. ${COMPLETION_CRITERION_HINT}`);
+  }
+  return hints;
 }
 
 /** Every nested action is independently authorized through ToolManager. */
@@ -703,7 +719,7 @@ export const DEFAULT_TOOL_DEFINITIONS: ToolDefinition[] = [
       type: 'object',
       properties: {
         command: { type: 'string', description: 'Command to execute. Supports pipes (|), redirects (>), env vars ($HOME), globs (*), and chaining (&&).' },
-        args: { type: 'array', description: 'Command arguments. Joined with the command into a single shell string. For complex commands with pipes/redirects, put everything in the command field instead.', items: { type: 'string', description: 'Single argument' } },
+        args: { type: 'array', description: 'Literal arguments passed to the command. Put shell syntax such as pipes and redirects in the command field.', items: { type: 'string', description: 'Single argument' } },
         directory: { type: 'string', description: 'Directory relative to workspace root to execute in' },
         description: { type: 'string', description: 'Brief description of what this command does (shown to user)' },
         background: { type: 'boolean', description: 'Run process in background (returns PID, useful for dev servers)' }
@@ -720,7 +736,7 @@ export const DEFAULT_TOOL_DEFINITIONS: ToolDefinition[] = [
       type: 'object',
       properties: {
         command: { type: 'string', description: 'Command to execute. Supports pipes (|), redirects (>), env vars ($HOME), globs (*), and chaining (&&).' },
-        args: { type: 'array', description: 'Command arguments. Joined with the command into a single shell string.', items: { type: 'string', description: 'Single argument' } },
+        args: { type: 'array', description: 'Literal arguments passed to the command. Put shell syntax such as pipes and redirects in the command field.', items: { type: 'string', description: 'Single argument' } },
         directory: { type: 'string', description: 'Directory relative to workspace root to execute in' },
         description: { type: 'string', description: 'Brief description of what this command does (shown to user)' },
         background: { type: 'boolean', description: 'Run process in background (detached). Returns immediately with PID. Use for dev servers, long-running processes, or when you don\'t need to wait for completion.' }
@@ -2792,7 +2808,6 @@ export class ToolManager {
 
     // Get plan mode manager to check read-only enforcement
     const planModeManager = getPlanModeManager();
-    const readOnlyTools = new Set(planModeManager.getReadOnlyTools());
 
     // Phase 1: Pre-flight + Approval (sequential)
     // Categorize each call as rejected, denied, or ready-to-execute
@@ -2848,7 +2863,7 @@ export class ToolManager {
       }
 
       try {
-        this.assertValidUpdatedInput(definition, {}, this.getCallArgs(call));
+        this.assertValidInput(definition, this.getCallArgs(call), 'Input');
       } catch (error) {
         reject(error instanceof Error ? error.message : String(error), 'validation');
         continue;
@@ -2932,7 +2947,7 @@ export class ToolManager {
                 ...this.getCallArgs(call),
                 ...response.updatedInput,
               };
-              call = this.normalizeUpdatedToolInput(call, definition, response.updatedInput, mergedArgs);
+              call = this.normalizeUpdatedToolInput(call, definition, response.updatedInput, mergedArgs, 'Updated input');
               action = this.toAction(call);
               permissionContexts = this.resolvePermissionContexts(action);
               policyEvaluation = this.evaluatePermissionContexts(permissionContexts);
@@ -2969,8 +2984,7 @@ export class ToolManager {
           policyRequiresPrompt = policyEvaluation.requiresPrompt
             && shouldPromptForToolPermission(call.tool, requiresApproval, permissionContext.tool);
         }
-        if (planModeManager.isEnabled() && planModeManager.getPhase() === 'planning'
-          && !readOnlyTools.has(call.tool)) {
+        if (!planModeManager.allowsTool(call.tool)) {
           reject(`Tool '${call.tool}' is not available in plan mode. Only read-only tools are allowed during planning. Use 'plan' tool to create a plan, then accept it to execute write operations.`, 'authorization');
           continue;
         }
@@ -3022,7 +3036,7 @@ export class ToolManager {
                 ...this.getCallArgs(call),
                 ...response.updatedInput,
               };
-              call = this.normalizeUpdatedToolInput(call, definition, response.updatedInput, mergedArgs);
+              call = this.normalizeUpdatedToolInput(call, definition, response.updatedInput, mergedArgs, 'Updated input');
               action = this.toAction(call);
               permissionContexts = this.resolvePermissionContexts(action);
               policyEvaluation = this.evaluatePermissionContexts(permissionContexts);
@@ -3076,7 +3090,7 @@ export class ToolManager {
 
           if (decision.decision === 'alternative') {
             const alternativeArgs = this.applyAlternative(call, decision.alternative!);
-            call = this.normalizeUpdatedToolInput(call, definition, alternativeArgs.changed, alternativeArgs.args);
+            call = this.normalizeUpdatedToolInput(call, definition, alternativeArgs.changed, alternativeArgs.args, 'Alternative input');
             action = this.toAction(call);
             permissionContexts = this.resolvePermissionContexts(action);
             policyEvaluation = this.evaluatePermissionContexts(permissionContexts);
@@ -3201,9 +3215,10 @@ export class ToolManager {
     definition: ToolDefinition,
     changed: Record<string, unknown>,
     args: Record<string, unknown>,
+    label: 'Updated input' | 'Alternative input',
   ): ToolCallRequest {
     const updated = this.repairPatchInput(this.cloneToolCall(call, args));
-    this.assertValidUpdatedInput(definition, changed, this.getCallArgs(updated));
+    this.assertValidInput(definition, this.getCallArgs(updated), label, changed);
     return updated;
   }
 
@@ -3334,37 +3349,39 @@ export class ToolManager {
     }
   }
 
-  private assertValidUpdatedInput(
+  private assertValidInput(
     definition: ToolDefinition,
-    changed: Record<string, unknown>,
-    args: Record<string, unknown>
+    args: Record<string, unknown>,
+    label: 'Input' | 'Updated input' | 'Alternative input',
+    changed?: Record<string, unknown>,
   ): void {
-    for (const forbiddenKey of ['type', 'tool', '__proto__', 'prototype', 'constructor']) {
-      if (Object.prototype.hasOwnProperty.call(changed, forbiddenKey)) {
-        throw new Error(`Updated tool input cannot change reserved field '${forbiddenKey}'.`);
+    const subject = `${label} for '${definition.name}'`;
+    if (changed) {
+      for (const field of ['type', 'tool', '__proto__', 'prototype', 'constructor']) {
+        if (Object.hasOwn(changed, field)) throw new Error(`${subject} cannot change reserved field '${field}'.`);
       }
     }
 
     const parameters = definition.parameters;
     if (!parameters) {
-      if (Object.keys(changed).length > 0) {
-        throw new Error(`Tool '${definition.name}' does not accept updated input fields.`);
-      }
+      if (changed && Object.keys(changed).length) throw new Error(`${subject} cannot add fields.`);
       return;
     }
-    for (const field of Object.keys(changed)) {
-      if (!Object.prototype.hasOwnProperty.call(parameters.properties, field)) {
-        throw new Error(`Updated input field '${field}' is not supported by '${definition.name}'.`);
-      }
-    }
+
+    const unexpected = Object.keys(changed ?? args).filter(field => !Object.hasOwn(parameters.properties, field));
+    const unexpectedDetail = unexpected.length
+      ? ` Unexpected field${unexpected.length === 1 ? '' : 's'} ${unexpected.map(field => `'${field}'`).join(', ')}; expected: ${Object.keys(parameters.properties).join(', ') || 'no fields'}.`
+      : '';
     for (const required of parameters.required ?? []) {
       if (args[required] === undefined || args[required] === null) {
-        throw new Error(`Updated input for '${definition.name}' is missing required field '${required}'.`);
+        throw new Error(`${subject} is missing required field '${required}'.${unexpectedDetail}`);
       }
     }
+    if (changed && unexpected.length) throw new Error(`${subject} contains unsupported fields.${unexpectedDetail}`);
     for (const [name, schema] of Object.entries(parameters.properties)) {
       if (args[name] !== undefined && !this.matchesParameterSchema(args[name], schema)) {
-        throw new Error(`Updated input field '${name}' is invalid for '${definition.name}'.`);
+        const detail = schema.properties && schema.description ? ` ${schema.description}` : '';
+        throw new Error(`${subject} has an invalid value for '${name}'.${detail}${unexpectedDetail}`);
       }
     }
   }
@@ -3458,8 +3475,7 @@ export class ToolManager {
     }
     if (call.tool === 'run_command' || call.tool === 'shell') {
       const command = String(args.command ?? '');
-      const commandArgs = Array.isArray(args.args) ? args.args.join(' ') : '';
-      const fullCommand = commandArgs ? `${command} ${commandArgs}` : command;
+      const fullCommand = formatShellCommand(command, Array.isArray(args.args) ? args.args : []);
       const directory = args.directory ? ` (in ${String(args.directory)})` : '';
       return call.tool === 'shell'
         ? `Run this shell command with live output${directory}?\n  $ ${fullCommand}`
@@ -3479,11 +3495,10 @@ export class ToolManager {
   }
 
   private toPromptContext(context: PermissionContext): { tool?: string; path?: string; command?: string } {
-    const args = context.args?.join(' ') ?? '';
     return {
       tool: context.tool,
       path: context.path,
-      command: context.command ? (args ? `${context.command} ${args}` : context.command) : undefined,
+      command: context.command ? formatShellCommand(context.command, context.args) : undefined,
     };
   }
 

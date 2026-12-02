@@ -5,6 +5,7 @@
  */
 import { extensionRuntimeHost } from '../../extensions/ExtensionRuntimeHost.js';
 import chalk from 'chalk';
+import type { RunInstructionOptions } from './InstructionRunner.js';
 import { GoalManager } from '../../goals/GoalManager.js';
 import { goalManagerContinuityOptions } from '../../goals/GoalContinuity.js';
 import { resetSessionGitSnapshot, type SessionGitState } from '../../actions/gitSessionSnapshot.js';
@@ -53,9 +54,11 @@ import {
 import { formatAgentSlashCommandResultForStdout, renderAgentSlashCommandResult } from './AgentCommandRuntime.js';
 import {
   createQueuedAgentInstruction,
+  hasPendingGoalContinuation,
   resolveActiveGoalContinuation,
   unpackQueuedAgentInstruction,
   type PendingPostTurnAction,
+  type GoalQualityFailure,
   type QueuedInstructionPolicy,
   type SequencedQueuedAgentInstruction,
   type QueuedMobileComposerCommand,
@@ -110,7 +113,7 @@ export interface ExecuteAgentInstructionTurnOptions {
   echoInTranscript?: boolean;
   postTurnAction?: PendingPostTurnAction;
   mobileTurn?: MobileClaimedTurnContext;
-  executionPolicy?: QueuedInstructionPolicy;
+  executionPolicy?: RunInstructionOptions;
 }
 
 export async function executeAgentInstructionTurn(
@@ -1764,6 +1767,7 @@ async function initializeInteractiveComposer(host: AgentLifecycleHost): Promise<
 
 export async function runAgentInteractiveLoop(host: AgentLifecycleHost): Promise<void> {
     await initializeInteractiveComposer(host);
+    const qualityRetries = { attempts: 0 };
 
     while (true) {
       // Check if we should exit immediately (SIGINT/SIGTERM received)
@@ -1792,6 +1796,7 @@ export async function runAgentInteractiveLoop(host: AgentLifecycleHost): Promise
           instruction = nextQueuedWork.queued.text ?? null;
           echoInTranscript = nextQueuedWork.queued.echoInTranscript;
           executionPolicy = nextQueuedWork.queued.executionPolicy;
+          host.processingInteractiveTurn = Boolean(executionPolicy?.goalId);
           peerReferences = nextQueuedWork.queued.peerReferences;
           postTurnAction = nextQueuedWork.queued.postTurnAction;
           mobileTurn = nextQueuedWork.queued.mobileTurn;
@@ -1806,6 +1811,10 @@ export async function runAgentInteractiveLoop(host: AgentLifecycleHost): Promise
         }
 
         if (!instruction && !mobileCommand) {
+          if (host.pendingGoalControl) {
+            await host.pendingGoalControl;
+            continue;
+          }
           if (host.persistentInputActiveTurn) {
             host.promptSeedInput = host.persistentInput.getCurrentInput();
             host.persistentInput.stop();
@@ -2051,11 +2060,16 @@ export async function runAgentInteractiveLoop(host: AgentLifecycleHost): Promise
           return;
         }
 
+        host.processingInteractiveTurn = true;
         const turnStartTime = Date.now();
         await autoNameAgentSessionFromInstruction(host, instruction);
+        let qualityFailure: GoalQualityFailure | undefined;
+        const turnPolicy: RunInstructionOptions | undefined = host.goalActivityManager || host.interactiveAutomodeEnabled
+          ? { ...executionPolicy, onQualityFailure: failure => { qualityFailure = failure; } }
+          : executionPolicy;
         const turnSucceeded = await executeAgentInstructionTurn(host, instruction, {
           ...(peerReferences?.length ? { peerReferences } : {}),
-          ...(executionPolicy ? { executionPolicy } : {}),
+          ...(turnPolicy ? { executionPolicy: turnPolicy } : {}),
           ...(mobileTurn ? { mobileTurn } : {}),
           ...(echoInTranscript !== undefined ? { echoInTranscript } : {}),
           ...(postTurnAction ? { postTurnAction } : {}),
@@ -2081,18 +2095,18 @@ export async function runAgentInteractiveLoop(host: AgentLifecycleHost): Promise
         const goalContinuation = await resolveActiveGoalContinuation(
           {
             runtime: host.runtime,
+            notifyUser: host.notifyUser?.bind(host),
             sessionId: host.sessionManager.getCurrentSession()?.metadata.sessionId,
             shouldExit: host.shouldExit,
             interactiveAutomodeEnabled: host.interactiveAutomodeEnabled,
             runtimeResourceShutdownController: host.runtimeResourceShutdownController,
           },
           turnSucceeded,
+          qualityRetries,
+          qualityFailure,
         );
-        if (goalContinuation) {
-          host.pendingInkInstructions.push(createQueuedAgentInstruction({
-            text: goalContinuation,
-            echoInTranscript: false,
-          }));
+        if (goalContinuation && !hasPendingGoalContinuation(host.pendingInkInstructions, goalContinuation.executionPolicy?.goalId)) {
+          host.pendingInkInstructions.push(createQueuedAgentInstruction(goalContinuation));
         }
         host.flushMcpStartupSummaryIfPending();
 
@@ -2240,6 +2254,8 @@ export async function runAgentInteractiveLoop(host: AgentLifecycleHost): Promise
         console.error(chalk.gray(`Error logged to: ${host.errorLogger.getLogPath()}\n`));
 
         continue;
+      } finally {
+        host.processingInteractiveTurn = false;
       }
     }
   }

@@ -1,3 +1,4 @@
+import { describeShellCommand } from '../../utils/shellExecution.js';
 import { summarizeUnattendedApprovals } from '../../permissions/unattended.js';
 /**
  * @license
@@ -192,6 +193,7 @@ export interface ReactLoopInkRenderer {
 }
 
 export interface AgentReactLoopHost {
+  goalLanes?: Pick<import('../lanes/laneRuntime.js').LaneRuntime, 'pendingGoalLanes' | 'collectGoalReports'>;
   skillsRegistry?: SkillsRegistry;
   accountTier?: string;
   createCheckpointAdvisor?(): TurnAdvisor | undefined;
@@ -360,7 +362,7 @@ function getStringArg(args: ToolCallRequest['args'] | undefined, key: string): s
 function getStringArrayArg(args: ToolCallRequest['args'] | undefined, key: string): string[] {
   const value = args?.[key];
   return Array.isArray(value)
-    ? value.filter((item): item is string => typeof item === 'string' && item.trim().length > 0).map((item) => item.trim())
+    ? value.filter((item): item is string => typeof item === 'string')
     : [];
 }
 
@@ -438,10 +440,10 @@ export function formatToolCallLogDetail(call: ToolCallRequest): string {
     return truncateToolCallDetail(path);
   }
 
-  const command = getStringArg(args, 'command') ?? getStringArg(args, 'cmd');
-  if (command) {
+  const command = args?.command ?? args?.cmd;
+  if (typeof command === 'string' && command) {
     const commandArgs = getStringArrayArg(args, 'args');
-    return truncateToolCallDetail([command, ...commandArgs].join(' '));
+    return truncateToolCallDetail(describeShellCommand(command, commandArgs));
   }
 
   const query = getStringArg(args, 'query') ?? getStringArg(args, 'pattern') ?? getStringArg(args, 'search_query');
@@ -561,7 +563,7 @@ export async function runAgentReactLoop(
     // enabled and we are in the planning phase. This ensures the LLM literally
     // cannot call these tools unless the user entered plan mode, preventing
     // unsolicited plan generation.
-    if (planModeManager.isEnabled() && planModeManager.getPhase() === 'planning') {
+    if (planModeManager.isPlanning()) {
       if (!host.toolManager.listToolNames().includes('plan')) {
         host.toolManager.register(PLAN_TOOL_DEFINITION);
       }
@@ -670,7 +672,7 @@ export async function runAgentReactLoop(
       if (previousOrchestrationNote?.content !== note) host.conversation.addSystemNote(note);
     }
     let hadToolWork = false;
-    let pendingGoalCompletion: { commit: () => Promise<GoalMutationResult> } | undefined;
+    let pendingGoalCompletion: { goalId?: string; commit: () => Promise<GoalMutationResult> } | undefined;
     let advisorRejections = 0;
     const consultAdvisor = async (checkpoint: AdvisorCheckpoint, evidence: string): Promise<AdvisorReview> => {
       host.setSpinnerStatus(`Moa reviewing ${checkpoint.replaceAll('_', ' ')}... (esc to interrupt)`);
@@ -887,9 +889,8 @@ export async function runAgentReactLoop(
 
       // Filter tools for plan mode (read-only tools only during planning phase)
       const planModeManager = getPlanModeManager();
-      if (planModeManager.isEnabled() && planModeManager.getPhase() === 'planning') {
-        const readOnlyTools = new Set(planModeManager.getReadOnlyTools());
-        tools = tools.filter(t => readOnlyTools.has(t.name));
+      if (planModeManager.isPlanning()) {
+        tools = tools.filter(tool => planModeManager.allowsTool(tool.name));
         if (debugMode) {
           host.writeDebugLine(`[AGENT DEBUG] Plan mode active: filtered to ${tools.length} read-only tools`);
         }
@@ -1170,6 +1171,34 @@ export async function runAgentReactLoop(
         cleanupModelResponse: host.cleanupModelResponse,
         responseCompletionHooks: host.responseCompletionHooks,
       });
+
+      const goalLanes = host.goalLanes;
+      const draft = turnOutcome.type === 'finish' ? turnOutcome.response
+        : turnOutcome.type === 'repair' ? turnOutcome.rejectedResponse : undefined;
+      const pendingLanes = draft ? goalLanes?.pendingGoalLanes(pendingGoalCompletion?.goalId) : undefined;
+      const laneGoalId = pendingLanes?.[0]?.goalId;
+      if (draft && goalLanes && pendingLanes && laneGoalId) {
+        const prepared = pendingGoalCompletion;
+        pendingGoalCompletion = undefined;
+        const names = pendingLanes.map(lane => lane.name).join(', ');
+        host.setSpinnerStatus(`Waiting for goal lane reports: ${names} (esc to interrupt)`);
+        const reports = await goalLanes.collectGoalReports(laneGoalId, abortController.signal);
+        if (abortController.signal.aborted) return { status: 'aborted' };
+        if (reports.length) {
+          await renderProvisionalResponse(draft, `collecting lane reports for ${names} before verification.`);
+          const verification = prepared
+            ? 'The prepared completion was cleared. Once the goal is active and verified, call update_goal(status=complete) again.'
+            : 'Verify the lane results before submitting completion evidence for an active goal.';
+          const content = [...reports, verification].join('\n\n');
+          await host.saveUserMessage(content);
+          host.conversation.addMessage({ role: 'user', content });
+          continue;
+        }
+        const running = goalLanes.pendingGoalLanes(laneGoalId).filter(lane => lane.status === 'running');
+        const remaining = running.map(lane => lane.name).join(', ') || 'none';
+        const note = prepared ? ' The prepared completion was cleared. If this goal resumes, call update_goal(status=complete) again after verification.' : '';
+        host.conversation.addSystemNote(`Lane collection ended for the previous goal. Still running: ${remaining}.${note}`);
+      }
 
       if (turnOutcome.type === 'repair') {
         if (turnOutcome.reason === 'truncated_response') {
@@ -1683,9 +1712,12 @@ export async function runAgentReactLoop(
                 return output;
               },
               deferGoalCompletion: (prepared, commit) => {
+                const lanes = host.goalLanes?.pendingGoalLanes(prepared.goal?.goalId) ?? [];
+                if (lanes.length) return { ...prepared, ok: false, completionPending: false,
+                  message: `Goal completion must wait for lane reports: ${lanes.map(lane => lane.name).join(', ')}. Finish independent work, then yield for their results.` };
                 if (pendingGoalCompletion) return { ...prepared, ok: false, completionPending: false,
                   message: 'Goal completion is already prepared for this turn. Deliver the final response before completing another goal.' };
-                pendingGoalCompletion = { commit };
+                pendingGoalCompletion = { goalId: prepared.goal?.goalId, commit };
                 return prepared;
               },
               registerToolImages: host.registerToolImages,
@@ -2024,6 +2056,8 @@ export async function runAgentReactLoop(
     host.stopStatusUpdates();
     host.runtime.spinner?.stop();
     console.log(chalk.yellow(`\n⚠ Task exceeded ${maxIterations} tool iterations without completing.`));
+
+    await drainSteering();
 
     // Try to get a final summary from the LLM instead of hard-throwing
     try {

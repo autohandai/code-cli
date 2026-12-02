@@ -7,7 +7,7 @@ import { readFile } from 'node:fs/promises';
 import { describe, expect, it, vi } from 'vitest';
 import { SystemPromptBuilder } from '../../../src/core/agent/SystemPromptBuilder.js';
 import path from 'node:path';
-import { CODE_MODE_TOOL_DEFINITION, DEFAULT_TOOL_DEFINITIONS, ToolManager } from '../../../src/core/toolManager.js';
+import { CODE_MODE_TOOL_DEFINITION, DEFAULT_TOOL_DEFINITIONS, GOAL_TOOL_DEFINITIONS, ToolManager } from '../../../src/core/toolManager.js';
 import { selectCodeModeTools } from '../../../src/core/agent/CodeModeRunner.js';
 import { estimateMessagesTokens, estimateTokens } from '../../../src/core/context/tokenizer.js';
 import { getPlanModeManager } from '../../../src/commands/plan.js';
@@ -56,6 +56,46 @@ describe('SystemPromptBuilder', () => {
       expect(tokens).toBeLessThanOrEqual(8_000);
     },
   );
+
+  it.each([true, false])('shows the argument contracts before a script calls either tool (native=%s)', async supportsNativeToolCalling => {
+    const prompt = await createBuilder({ supportsNativeToolCalling,
+      runtime: { options: {}, workspaceRoot: process.cwd(), config: { features: { codeMode: true, slashGoal: true } } },
+      getToolDefinitions: () => [CODE_MODE_TOOL_DEFINITION, ...DEFAULT_TOOL_DEFINITIONS, ...GOAL_TOOL_DEFINITIONS],
+    }).build();
+    expect(prompt).toContain("tools.update_goal({ status: 'complete', completion_evidence })");
+    expect(prompt).toContain("{ summary: string, checks: { criterion: string, status: 'passed' | 'failed' | 'notRun', evidence: string }[] }");
+    const goalHint = prompt.split('\n').find(line => line.includes('tools.update_goal('));
+    expect(goalHint).toMatch(/approved acceptance criterion verbatim/i);
+    expect(prompt).toContain('tools.write_file({ path, contents })');
+  });
+
+  it('omits script examples when the bridge is unavailable in this context', async () => {
+    const prompt = await createBuilder({ getToolDefinitions: () => DEFAULT_TOOL_DEFINITIONS }).build();
+    expect(prompt).not.toContain('tools.write_file(');
+  });
+
+  it('omits blocked script calls during planning and restores them when planning ends', async () => {
+    const plan = getPlanModeManager();
+    const builder = createBuilder({
+      getToolDefinitions: () => [CODE_MODE_TOOL_DEFINITION, ...DEFAULT_TOOL_DEFINITIONS, ...GOAL_TOOL_DEFINITIONS],
+    });
+    const original = plan.getState();
+    try {
+      plan.enable();
+      const planning = await builder.build();
+      expect(planning).toContain('tool_search');
+      expect(planning).not.toContain('tools.write_file(');
+      expect(planning).not.toContain('{"tool": "write_file"');
+      expect(planning).not.toContain('tools.update_goal(');
+
+      plan.disable();
+      const editing = await builder.build();
+      expect(editing).toContain('tools.write_file(');
+      expect(editing).toContain('tools.update_goal(');
+    } finally {
+      plan.restore(original);
+    }
+  });
 
   it('preserves the complete persistent-goal stop, ownership, and evidence contract', async () => {
     // The frozen slice ends at Response Format; the default-on peer section would otherwise sit inside it.

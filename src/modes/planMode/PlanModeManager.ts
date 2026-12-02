@@ -87,6 +87,14 @@ export class PlanModeManager extends EventEmitter {
     return this.state.enabled;
   }
 
+  isPlanning(): boolean {
+    return this.state.enabled && this.state.phase === 'planning';
+  }
+
+  allowsTool(name: string): boolean {
+    return !this.isPlanning() || READ_ONLY_TOOLS.includes(name);
+  }
+
   /**
    * Get current phase
    */

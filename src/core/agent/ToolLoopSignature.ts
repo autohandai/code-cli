@@ -3,6 +3,7 @@
  * Copyright 2025 Autohand AI LLC
  * SPDX-License-Identifier: Apache-2.0
  */
+import { describeShellCommand } from '../../utils/shellExecution.js';
 import type { AgentAction, ToolCallRequest } from '../../types.js';
 
 export interface ToolLoopResult {
@@ -15,7 +16,14 @@ export interface ToolLoopResult {
 export function buildToolLoopCallSignature(calls: ToolCallRequest[]): string {
   return calls
     .map((call) => {
-      const args = call.args === undefined ? '' : stableSerializeForLoop(call.args);
+      let input = call.args;
+      if ((call.tool === 'run_command' || call.tool === 'shell') && typeof input?.command === 'string') {
+        const { args, command, ...options } = input;
+        if (args === undefined || (Array.isArray(args) && args.every(arg => typeof arg === 'string'))) {
+          input = { ...options, command: describeShellCommand(command, args) };
+        }
+      }
+      const args = input === undefined ? '' : stableSerializeForLoop(input);
       return `${call.tool}:${args}`;
     })
     .sort()
@@ -30,8 +38,7 @@ export function getToolCallLabel(call: { tool: string; args?: Record<string, unk
 
   if (args.command) {
     const cmd = String(args.command);
-    const cmdArgs = Array.isArray(args.args) ? args.args.join(' ') : '';
-    return cmdArgs ? `${cmd} ${cmdArgs}` : cmd;
+    return describeShellCommand(cmd, Array.isArray(args.args) ? args.args.map(String) : []);
   }
 
   if (args.query) return String(args.query);

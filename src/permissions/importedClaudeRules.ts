@@ -1,3 +1,4 @@
+import { formatShellCommand } from '../utils/shellExecution.js';
 import path from 'node:path';
 import { lstatSync, realpathSync } from 'node:fs';
 import type { PermissionContext } from './types.js';
@@ -54,7 +55,7 @@ export function matchesImportedClaudeRule(context: PermissionContext, rule: Impo
     return rule.action === 'deny' ? matches(requested) || matches(resolved) : matches(requested) && matches(resolved);
   }
   if (!context.command) return false;
-  const command = [context.command, ...(context.args ?? [])].join(' ');
+  const command = formatShellCommand(context.command, context.args);
   if (rule.kind === 'command-exact') return command === target;
   const prefix = target.endsWith('*') ? target.slice(0, -1) : target;
   return command === prefix || command.startsWith(prefix + ' ');

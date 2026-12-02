@@ -8,6 +8,7 @@ import chalk from 'chalk';
 import terminalLink from 'terminal-link';
 import type { SlashCommand } from './slashCommands.js';
 
+import type { RunningGoalCommand } from '../commands/goal.js';
 import type { SlashCommandContext } from './slashCommandTypes.js';
 import type { ExtensionRuntimeHost } from '../extensions/ExtensionRuntimeHost.js';
 import { parseMobileSlashCommand } from '../mobile/MobileCommand.js';
@@ -45,7 +46,7 @@ export class SlashCommandHandler {
     return this.commandMap.get(command)?.subcommands?.map(({ name }) => name) ?? [];
   }
 
-  async handle(command: string, args: string[] = []): Promise<string | null> {
+  async handle(command: string, args: string[] = [], runningGoal?: RunningGoalCommand): Promise<string | null> {
     const mobile = parseMobileSlashCommand([command, ...args].join(' '));
     if (mobile && command !== '/mobile') return this.handle('/mobile', mobile.args);
     if (command === LEGACY_BROWSER_SLASH_COMMAND) {
@@ -881,13 +882,10 @@ export class SlashCommandHandler {
           const { sessionTree } = await import('../commands/sessionBranching.js');
           return sessionTree(this.ctx);
         }
-        case '/goal': {
-          const { goal } = await import('../commands/goal.js');
-          return goal(this.ctx, args);
-        }
+        case '/goal':
         case '/goals': {
           const { goal } = await import('../commands/goal.js');
-          return goal(this.ctx, args.length > 0 ? args : ['view']);
+          return goal(this.ctx, command === '/goals' && !args.length ? ['view'] : args, runningGoal);
         }
         case '/squad': {
           const { squad } = await import('../commands/squad.js');

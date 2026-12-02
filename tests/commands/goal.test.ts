@@ -7,7 +7,16 @@ import fs from 'fs-extra';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { goal, metadata, runGoalCli } from '../../src/commands/goal.js';
+import { goal, goalsMetadata, metadata, runGoalCli } from '../../src/commands/goal.js';
+import { handleAgentInkSubmittedInstruction } from '../../src/core/agent/AgentUIRuntime.js';
+import { handleAgentSlashCommand, parseAgentSlashCommand, type AdmittedInstruction } from '../../src/core/agent/AgentCommandRuntime.js';
+import { GoalSnapshotStore } from '../../src/goals/GoalSnapshotStore.js';
+import { runAgentInteractiveLoop } from '../../src/core/agent/AgentLifecycleRunner.js';
+import type { RunInstructionOptions } from '../../src/core/agent/InstructionRunner.js';
+import { createQueuedAgentInstruction, type PendingAgentInstruction, resolveActiveGoalContinuation } from '../../src/core/agent/PostTurnActionCoordinator.js';
+import { AutohandAgent } from '../../src/core/agent.js';
+import { withFileLock } from '../../src/utils/atomicFile.js';
+import { SlashCommandHandler } from '../../src/core/slashCommandHandler.js';
 import type { SlashCommandContext } from '../../src/core/slashCommandTypes.js';
 import { GoalManager } from '../../src/goals/GoalManager.js';
 import { ActiveAgentRegistry } from '../../src/session/ActiveAgentRegistry.js';
@@ -46,6 +55,253 @@ describe('/goal command', () => {
   afterEach(async () => {
     vi.restoreAllMocks();
     await fs.remove(workspaceRoot);
+  });
+
+  async function runningGoal() {
+    const manager = new GoalManager(workspaceRoot, { sessionId: 'session-current' });
+    const pendingInkInstructions: PendingAgentInstruction[] = [];
+    ctx.queueInstruction = (text, postTurnAction, executionPolicy) => {
+      queued.push(text);
+      pendingInkInstructions.push(createQueuedAgentInstruction({ text, executionPolicy, postTurnAction, echoInTranscript: false }));
+    };
+    for (const objective of ['Cart', 'Slug', 'Dates']) await goal(ctx, ['queue', objective]);
+    await goal(ctx, ['resume']);
+    const snapshot = await manager.getSessionSnapshot();
+    const controller = new AbortController();
+    const host = {
+      runtime: { options: {}, workspaceRoot },
+      isInstructionActive: true,
+      sessionManager: ctx.sessionManager,
+      pendingInkInstructions,
+      admittedInstruction: { controller, goalId: snapshot.goal?.goalId } as AdmittedInstruction | undefined,
+      goalActivitySnapshot: snapshot,
+      slashHandler: new SlashCommandHandler(ctx, [metadata, goalsMetadata]),
+      inkRenderer: { addQueuedInstruction: vi.fn(), addAssistantMessage: vi.fn(), isRunning: () => true },
+      parseSlashCommand: (text: string) => parseAgentSlashCommand(host, text),
+      handleSlashCommand: (command: string, args: string[]) => handleAgentSlashCommand(host, command, args),
+    };
+    const submit = (text: string) => handleAgentInkSubmittedInstruction(host, text);
+    return { manager, controller, host, submit, snapshot };
+  }
+
+  it.each(['pause', 'clear', 'complete', 'resume'])('applies /goals %s to the running goal', async (command) => {
+    const { manager, controller, host, submit, snapshot } = await runningGoal();
+    await submit('/goals ' + command);
+    expect(host.inkRenderer.addQueuedInstruction).not.toHaveBeenCalled();
+    const after = await manager.getSessionSnapshot();
+    expect(controller.signal.aborted).toBe(command !== 'resume');
+    expect(after.queue.map(item => item.objective)).toEqual(command === 'complete' ? ['Dates'] : ['Slug', 'Dates']);
+    if (command === 'clear') expect(after.goal).toBeNull();
+    else if (command === 'complete') {
+      expect(after.completed.map(item => item.goalId)).toEqual([snapshot.goal!.goalId]);
+      expect(after.goal?.objective).toBe('Slug');
+    } else {
+      expect(after.goal).toMatchObject({ goalId: snapshot.goal!.goalId, status: command === 'pause' ? 'paused' : 'active' });
+    }
+    expect(queued).toHaveLength(command === 'complete' ? 2 : 1);
+    if (command === 'pause') {
+      expect(await resolveActiveGoalContinuation({ runtime: host.runtime, sessionId: 'session-current',
+        interactiveAutomodeEnabled: true, shouldExit: false }, true)).toBeNull();
+    }
+  });
+
+  it('waits for a submitted pause before reporting a successful turn or admitting another', async () => {
+    const { manager, host, submit } = await runningGoal();
+    const finish = Promise.withResolvers<boolean>();
+    const execute = vi.fn().mockImplementationOnce(() => finish.promise).mockResolvedValueOnce(true);
+    // Use the admission boundary that the interactive loop awaits, with a controlled model response.
+    const agent = Object.assign(host, { executeAdmittedInstruction: execute });
+    const run = (text: string, options?: RunInstructionOptions) => AutohandAgent.prototype.runInstruction.call(agent as unknown as AutohandAgent, text, options);
+    host.pendingInkInstructions.shift();
+    const firstTurn = run('Work on Cart', { goalId: host.goalActivitySnapshot.goal!.goalId });
+    await vi.waitFor(() => expect(execute).toHaveBeenCalledTimes(1));
+    const secondTurn = run('User follow-up');
+    let pause!: Promise<void>;
+    await withFileLock(path.join(workspaceRoot, '.autohand/goals.local.json.lock'), async () => {
+      pause = submit('/goals pause');
+      finish.resolve(true);
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(execute).toHaveBeenCalledTimes(1);
+    });
+    await pause;
+    expect(await firstTurn).toBe(false);
+    expect(await secondTurn).toBe(true);
+    expect((await manager.getSessionSnapshot()).goal).toMatchObject({ objective: 'Cart', status: 'paused' });
+  });
+
+  it.each(['resume', 'clear', 'complete', 'pause'])('keeps a normal prompt running through /goals %s on a paused goal', async (command) => {
+    const { manager, host, submit, controller } = await runningGoal();
+    await manager.updateGoal({ status: 'paused' });
+    host.goalActivitySnapshot = await manager.getSessionSnapshot();
+    host.admittedInstruction!.goalId = undefined;
+    await submit('/goals ' + command);
+    expect(controller.signal.aborted).toBe(false);
+    const after = await manager.getSessionSnapshot();
+    if (command === 'clear') expect(after.goal).toBeNull();
+    if (command === 'complete') expect(after.goal?.objective).toBe('Slug');
+    if (command === 'pause') expect(after.goal?.status).toBe('paused');
+    if (command === 'resume') expect(after.goal?.status).toBe('active');
+  });
+
+  it('does not interrupt work admitted for a different goal when the displayed active goal is cleared', async () => {
+    const { manager, host, submit, controller } = await runningGoal();
+    host.admittedInstruction!.goalId = 'previous-goal';
+    await submit('/goals clear');
+    expect((await manager.getSessionSnapshot()).goal).toBeNull();
+    expect(controller.signal.aborted).toBe(false);
+  });
+
+  it('does not rewrite storage when the user pauses an already paused goal', async () => {
+    const { manager, submit, controller } = await runningGoal();
+    await manager.updateGoal({ status: 'paused' });
+    const write = vi.spyOn(GoalSnapshotStore.prototype, 'write');
+    await submit('/goals pause');
+    expect(write).not.toHaveBeenCalled();
+    expect(controller.signal.aborted).toBe(false);
+  });
+
+  it('checks the stored status before interrupting a goal whose view still says active', async () => {
+    const { manager, submit, controller } = await runningGoal();
+    await manager.updateGoal({ status: 'waiting', stopReason: 'Needs input', resumeWhen: 'Input arrives' });
+    await submit('/goals clear');
+    expect((await manager.getSessionSnapshot()).goal).toBeNull();
+    expect(controller.signal.aborted).toBe(false);
+  });
+
+  function interactiveHost(host: Awaited<ReturnType<typeof runningGoal>>['host'],
+    execute: (instruction: string, options: RunInstructionOptions) => Promise<boolean>) {
+    host.admittedInstruction = undefined;
+    host.isInstructionActive = false;
+    const runtime = { ...host.runtime, config: { ui: { terminalBell: false, showCompletionNotification: false } } };
+    return Object.assign(host, {
+      runtime,
+      interactiveAutomodeEnabled: true,
+      shouldExit: false,
+      executeAdmittedInstruction: execute,
+      runInstruction: vi.fn((text: string, options?: RunInstructionOptions) =>
+        AutohandAgent.prototype.runInstruction.call(host as unknown as AutohandAgent, text, options)),
+      logQueuedProcessingMessage: vi.fn(),
+      ensureInitComplete: vi.fn(async () => {}),
+      flushMcpStartupSummaryIfPending: vi.fn(),
+      getStatusSnapshot: () => ({}),
+      hookManager: ctx.hookManager,
+      feedbackManager: { recordInteraction: vi.fn(), shouldPrompt: () => false },
+      telemetryManager: { recordInteraction: vi.fn(), trackCommand: vi.fn(async () => {}) },
+      ensureStdinReady: vi.fn(),
+      // End at the first idle wait, after post-turn resolution and queue draining.
+      inkInstructionResolver: null as (() => void) | null,
+      setComposerIdle() {
+        this.shouldExit = true;
+        queueMicrotask(() => this.inkInstructionResolver?.());
+      },
+      closeSession: vi.fn(),
+      getDisplayErrorMessage(error: Error): never { throw error; },
+    });
+  }
+
+  it('runs a scheduled continuation through the interactive loop and stops at pause without advancing', async () => {
+    const { manager, host, submit, snapshot } = await runningGoal();
+    const goalId = snapshot.goal!.goalId;
+    const signals: boolean[] = [];
+    const execute = vi.fn(async (_text: string, options: RunInstructionOptions) => {
+      if (signals.length === 1) await submit('/goals pause');
+      if (signals.length > 1) throw new Error('Unexpected extra goal turn');
+      signals.push(options.signal!.aborted);
+      return true;
+    });
+    const loopHost = interactiveHost(host, execute);
+    await runAgentInteractiveLoop(loopHost);
+    expect(signals).toEqual([false, true]);
+    expect(loopHost.runInstruction.mock.calls.map(([, options]) => options?.goalId)).toEqual([goalId, goalId]);
+    expect(await loopHost.runInstruction.mock.results[1]!.value).toBe(false);
+    expect(await manager.getSessionSnapshot()).toMatchObject({
+      goal: { goalId, status: 'paused' }, queue: [{ objective: 'Slug' }, { objective: 'Dates' }], completed: [],
+    });
+    expect(host.pendingInkInstructions).toEqual([]);
+  });
+
+  it('finishes an unrelated prompt and admits the resumed goal exactly once', async () => {
+    const { manager, host, submit, snapshot } = await runningGoal();
+    await manager.updateGoal({ status: 'paused' });
+    host.goalActivitySnapshot = await manager.getSessionSnapshot();
+    host.pendingInkInstructions.splice(0, 1, 'User edit');
+    const execute = vi.fn(async (text: string, options: RunInstructionOptions) => {
+      if (text === 'User edit') await submit('/goals resume');
+      else await submit('/goals pause');
+      return !options.signal!.aborted;
+    });
+    const loopHost = interactiveHost(host, execute);
+    await runAgentInteractiveLoop(loopHost);
+    const admissions = loopHost.runInstruction.mock.calls.map(([, options]) => options?.goalId);
+    expect(admissions).toEqual([undefined, snapshot.goal!.goalId]);
+    expect(await loopHost.runInstruction.mock.results[0]!.value).toBe(true);
+    expect((await manager.getSessionSnapshot()).goal?.status).toBe('paused');
+  });
+
+  it('runs only the fresh continuation when a goal is paused and resumed before admission', async () => {
+    const { manager, host, submit } = await runningGoal();
+    const execute = vi.fn(async () => false);
+    const loopHost = interactiveHost(host, execute);
+    await submit('/goals pause');
+    await manager.updateGoal({ checkpoint: { summary: 'Cart edit saved', nextStep: 'Verify the cart total' } });
+    await submit('/goals resume');
+    await runAgentInteractiveLoop(loopHost);
+    expect(execute).toHaveBeenCalledWith(expect.stringContaining('Verify the cart total'), expect.anything());
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect((await manager.getSessionSnapshot()).goal?.status).toBe('active');
+  });
+
+  it.each(['queued', 'dequeued'])('honors a pause while a continuation is %s and waiting for admission', async (phase) => {
+    const { manager, host, submit } = await runningGoal();
+    const execute = vi.fn(async () => false);
+    const loopHost = interactiveHost(host, execute);
+    const allowControl = Promise.withResolvers<void>();
+    ctx.trackFeatureActivation = () => allowControl.promise;
+    let pause: Promise<void>;
+    if (phase === 'queued') pause = submit('/goals pause');
+    else loopHost.ensureInitComplete.mockImplementationOnce(async () => { pause = submit('/goals pause'); });
+    const loop = runAgentInteractiveLoop(loopHost);
+    await vi.waitFor(() => expect(loopHost.runInstruction).toHaveBeenCalledOnce());
+    allowControl.resolve();
+    await loop;
+    await pause!;
+    expect(execute).not.toHaveBeenCalled();
+    expect(host.inkRenderer.addQueuedInstruction).not.toHaveBeenCalled();
+    expect(await manager.getSessionSnapshot()).toMatchObject({
+      goal: { objective: 'Cart', status: 'paused' }, queue: [{ objective: 'Slug' }, { objective: 'Dates' }],
+    });
+  });
+
+  it('keeps a turn running if explicit completion requirements are unmet', async () => {
+    const { manager, host, submit, controller } = await runningGoal();
+    await manager.updateGoal({ minTokensBeforeWrapUp: 100 });
+    await submit('/goals complete');
+    expect(host.inkRenderer.addAssistantMessage).toHaveBeenCalledWith(expect.stringContaining('Completion floor'), false);
+    expect(controller.signal.aborted).toBe(false);
+    expect(await manager.getSessionSnapshot()).toMatchObject({ goal: { objective: 'Cart', status: 'active' }, completed: [] });
+    expect(queued).toHaveLength(1);
+  });
+
+  it('applies a rapid pause and resume in order and schedules the resumed goal once', async () => {
+    const { manager, submit, controller } = await runningGoal();
+    await Promise.all([submit('/goal pause'), submit('/goal resume')]);
+    expect(controller.signal.aborted).toBe(true);
+    expect(await manager.getSessionSnapshot()).toMatchObject({ goal: { objective: 'Cart', status: 'active' }, completed: [] });
+    expect(queued).toHaveLength(2);
+    expect(queued.at(-1)).toContain('Active goal: Cart');
+  });
+
+  it.each(['pause', 'clear', 'complete', 'resume'])('never applies a stale /goals %s to the successor', async (command) => {
+    const { manager, host, submit, controller } = await runningGoal();
+    // Simulate a completion racing dispatch while the composer still displays the first goal.
+    await manager.updateGoal({ status: 'complete' });
+    await submit('/goals ' + command);
+    expect(host.inkRenderer.addQueuedInstruction).not.toHaveBeenCalled();
+    expect(await manager.getSessionSnapshot()).toMatchObject({
+      goal: { objective: 'Slug', status: 'active' }, queue: [{ objective: 'Dates' }],
+    });
+    expect(controller.signal.aborted).toBe(false);
+    expect(queued).toHaveLength(1);
   });
 
   it('establishes current automode permissions before resume preflight and rolls back a refused resume', async () => {

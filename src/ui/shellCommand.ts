@@ -541,13 +541,12 @@ export async function executeShellCommandAsync(
   timeout: number = DEFAULT_SHELL_TIMEOUT_MS,
   options: ExecuteShellCommandAsyncOptions = {}
 ): Promise<ShellCommandResult> {
-  const trimmedCommand = command.trim();
   if (options.signal?.aborted) {
     throw new ShellCommandAbortedError();
   }
 
-  const execution = resolveShellExecution(trimmedCommand);
-  const child = await spawnCoordinatedProcess({ file: trimmedCommand, args: [], cwd: cwd ?? process.cwd() }, {
+  const execution = resolveShellExecution(command);
+  const child = await spawnCoordinatedProcess({ file: command, args: [], cwd: cwd ?? process.cwd() }, {
     windowsVerbatimArguments: execution.windowsVerbatimArguments,
     shell: false, detached: SUPPORTS_PROCESS_GROUP_SIGNALS, stdio: ['ignore', 'pipe', 'pipe'], env: buildAutohandChildProcessEnv(),
   }, options.signal, execution);
@@ -690,12 +689,29 @@ export function supportsPtyExecution(
   return (runtimeVersions as { bun?: string }).bun === undefined;
 }
 
+// node-pty attaches all three streams to the terminal. Give the command EOF
+// on input while keeping its output streams attached to the same terminal.
+function nonInteractivePtyExecution(command: string): { file: string; args: string[] } {
+  const execution = resolveShellExecution(command);
+  if (process.platform !== 'win32') {
+    return { file: '/bin/sh', args: ['-c', 'exec "$@" </dev/null', 'sh', execution.file, ...execution.args] };
+  }
+  // ConPTY cannot redirect just one handle. A Node host can launch any
+  // configured shell with NUL stdin without interpreting its source in cmd.
+  const launcher = [
+    'const {file, args, windowsVerbatimArguments} = JSON.parse(process.argv[1]);',
+    'const result = require("node:child_process").spawnSync(file, args, {stdio: ["ignore", "inherit", "inherit"], windowsVerbatimArguments});',
+    'if (result.error) throw result.error;',
+    'process.exitCode = result.status ?? 1;',
+  ].join('\n');
+  return { file: process.execPath, args: ['-e', launcher, JSON.stringify(execution)] };
+}
+
 export async function executeStreamingShellCommand(
   command: string,
   cwd?: string,
   options: ExecuteStreamingShellCommandOptions = {}
 ): Promise<ShellCommandResult> {
-  const trimmedCommand = command.trim();
   if (options.signal?.aborted) {
     throw new ShellCommandAbortedError();
   }
@@ -703,7 +719,7 @@ export async function executeStreamingShellCommand(
   // Handle background mode - spawn detached process and return immediately
   if (options.background) {
     try {
-      const result = await runCommand(trimmedCommand, [], cwd ?? process.cwd(), {
+      const result = await runCommand(command, [], cwd ?? process.cwd(), {
         shell: true,
         background: true,
         signal: options.signal,
@@ -735,7 +751,7 @@ export async function executeStreamingShellCommand(
     && supportsPtyExecution();
 
   if (!shouldUsePty) {
-    return executeShellCommandAsync(trimmedCommand, cwd, DEFAULT_SHELL_TIMEOUT_MS, options);
+    return executeShellCommandAsync(command, cwd, DEFAULT_SHELL_TIMEOUT_MS, options);
   }
 
   const nodePty = await loadNodePty();
@@ -744,15 +760,15 @@ export async function executeStreamingShellCommand(
   }
   if (!nodePty) {
     writeAutohandDebugLine('[pty] unavailable, using non-PTY execution');
-    return executeShellCommandAsync(trimmedCommand, cwd, DEFAULT_SHELL_TIMEOUT_MS, options);
+    return executeShellCommandAsync(command, cwd, DEFAULT_SHELL_TIMEOUT_MS, options);
   }
 
-  const { file, args, windowsVerbatimArguments } = resolveShellExecution(trimmedCommand);
-  const coordinated = await prepareCommandCoordination({ file: trimmedCommand, args: [], cwd: cwd ?? process.cwd() }, options.signal);
+  const { file, args } = nonInteractivePtyExecution(command);
+  const coordinated = await prepareCommandCoordination({ file: command, args: [], cwd: cwd ?? process.cwd() }, options.signal);
   let ptyProcess: PtyProcess;
   try {
     options.signal?.throwIfAborted();
-    ptyProcess = nodePty.spawn(file, windowsVerbatimArguments ? args.join(' ') : args, {
+    ptyProcess = nodePty.spawn(file, args, {
       name: process.env.TERM || 'xterm-256color',
       cols: Math.max(20, options.columns ?? process.stdout.columns ?? 80),
       rows: Math.max(10, options.rows ?? process.stdout.rows ?? 24),
@@ -765,7 +781,7 @@ export async function executeStreamingShellCommand(
     writeAutohandDebugLine(
       `[pty] spawn failed, using non-PTY execution: ${error instanceof Error ? error.message : String(error)}`,
     );
-    return executeShellCommandAsync(trimmedCommand, cwd, DEFAULT_SHELL_TIMEOUT_MS, options);
+    return executeShellCommandAsync(command, cwd, DEFAULT_SHELL_TIMEOUT_MS, options);
   }
   coordinated?.observePty(ptyProcess);
 
@@ -775,7 +791,7 @@ export async function executeStreamingShellCommand(
   const ptyStartedAt = Date.now();
   const sincePtyStart = (): number => Date.now() - ptyStartedAt;
   writeAutohandDebugLine(
-    `[pty] spawn pid=${ptyProcess.pid ?? 'unknown'} shell=${file} cwd=${cwd ?? process.cwd()} cmd=${JSON.stringify(trimmedCommand)}`,
+    `[pty] spawn pid=${ptyProcess.pid ?? 'unknown'} shell=${file} cwd=${cwd ?? process.cwd()} cmd=${JSON.stringify(command)}`,
   );
 
   return new Promise((resolve, reject) => {

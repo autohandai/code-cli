@@ -588,6 +588,9 @@ describe('SpecialistOrchestrator execution', () => {
     await orchestrator.execute(plan);
     expect(orchestrator.hasActiveInterview()).toBe(true);
 
+    expect(await orchestrator.continueInterview('Use /agents to review three fixes.')).toBeNull();
+    expect(delegate.delegateTaskForTool).toHaveBeenCalledTimes(1);
+
     const controller = new AbortController();
     const continuation = await orchestrator.continueInterview('The primary user is an engineer.', { signal: controller.signal });
 

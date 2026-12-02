@@ -4,13 +4,15 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { describe, expect, it } from 'vitest';
+import { configureShellExecution } from '../../../src/utils/shellExecution.js';
+import { describe, expect, it, onTestFinished } from 'vitest';
 import React from 'react';
 import { render } from 'ink-testing-library';
 import { PassThrough } from 'node:stream';
 import chalk from 'chalk';
 import { AgentUI, createInitialUIState } from '../../../src/ui/ink/AgentUI.js';
 import { ExpandedToolOutput, LiveCommandBlock, ToolOutputBatchStatic, ToolOutputStatic, WorkspaceChangesOutput } from '../../../src/ui/ink/ToolOutput.js';
+import { formatToolOutputForDisplay } from '../../../src/ui/toolOutput.js';
 import { ThemeProvider } from '../../../src/ui/theme/ThemeContext.js';
 import { I18nProvider } from '../../../src/ui/i18n/index.js';
 
@@ -46,6 +48,20 @@ function renderAgentUI(state: ReturnType<typeof createInitialUIState>) {
 }
 
 describe('AgentUI live command block', () => {
+  it('shows the pipeline as a single bash argument in command results', () => {
+    configureShellExecution({ executable: 'sh' });
+    onTestFinished(() => configureShellExecution(undefined));
+    const display = formatToolOutputForDisplay({
+      tool: 'run_command', command: 'bash', commandArgs: ['-lc', 'node --test | tail'],
+      content: 'dates passed', charLimit: 1000,
+    });
+    const view = render(<ThemeProvider><ToolOutputStatic entry={{
+      id: 'dates', tool: 'run_command', success: true, output: display.output, timestamp: 0,
+    }} /></ThemeProvider>);
+    expect(stripAnsi(view.lastFrame())).toContain("bash -lc 'node --test | tail'");
+    view.unmount();
+  });
+
   it('renders malformed stored Computer Use history without crashing', () => {
     const view = render(<ThemeProvider><ToolOutputStatic entry={{
       id: 'corrupt-history', tool: 'computer_use', success: false,

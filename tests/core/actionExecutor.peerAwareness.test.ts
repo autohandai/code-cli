@@ -118,7 +118,7 @@ describe('ActionExecutor peer awareness', () => {
     await fixture.executor.execute({
       type: 'write_file',
       path: 'src.ts',
-      content: 'after',
+      contents: 'after',
     }, { approvalHandled: true });
 
     expect(fixture.recordRead).toHaveBeenCalledWith('src.ts', expect.any(Number));
@@ -139,7 +139,7 @@ describe('ActionExecutor peer awareness', () => {
     const output = await fixture.executor.execute({
       type: 'write_file',
       path: 'src.ts',
-      content: 'after',
+      contents: 'after',
     }, { approvalHandled: true });
 
     expect(output).toContain('Skipped');
@@ -163,7 +163,7 @@ describe('ActionExecutor peer awareness', () => {
     await fixture.executor.execute({
       type: 'write_file',
       path: 'src.ts',
-      content: 'after',
+      contents: 'after',
     }, { approvalHandled: true });
 
     expect(await fse.readFile(path.join(workspaceRoot, 'src.ts'), 'utf8')).toBe('after');

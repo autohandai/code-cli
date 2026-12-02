@@ -14,6 +14,7 @@ import { nextQueuedWorkSequence } from '../../utils/queuedWorkSequence.js';
 import type { Intent } from '../IntentDetector.js';
 
 export interface QueuedInstructionPolicy {
+  goalId?: string;
   peerAutomatic?: boolean;
   environmentBootstrap?: 'skip';
   qualityPipeline?: 'agent-managed';
@@ -57,6 +58,13 @@ export interface QueuedAgentInstruction {
 export type PendingAgentInstruction = string | QueuedAgentInstruction;
 export type SequencedQueuedAgentInstruction = QueuedAgentInstruction & { sequence: number };
 
+export function hasPendingGoalContinuation(pending: readonly PendingAgentInstruction[] = [], goalId?: string): boolean {
+  return pending.some(item => {
+    const id = typeof item === 'string' ? undefined : item.executionPolicy?.goalId;
+    return id !== undefined && (goalId === undefined || id === goalId);
+  });
+}
+
 export function createQueuedAgentInstruction(
   instruction: Omit<QueuedAgentInstruction, 'sequence'>,
 ): SequencedQueuedAgentInstruction {
@@ -94,6 +102,7 @@ export interface PostTurnActionHost {
 }
 
 export interface ActiveGoalContinuationHost {
+  notifyUser?(message: string): void;
   runtime: {
     workspaceRoot: string;
   };
@@ -161,12 +170,27 @@ export async function executePendingPostTurnAction(
   return host.requestResearchPublication(action.reportPath);
 }
 
+export interface GoalQualityFailure {
+  turnGoalId: string | null;
+  failedChecks: string;
+}
+
+const GOAL_QUALITY_RETRY_LIMIT = 3;
+
+interface GoalQualityRetries {
+  fingerprint?: string;
+  attempts: number;
+}
+
 export async function resolveActiveGoalContinuation(
   host: ActiveGoalContinuationHost,
   turnSucceeded: boolean,
-): Promise<string | null> {
+  retries: GoalQualityRetries = { attempts: 0 },
+  qualityFailure?: GoalQualityFailure,
+): Promise<QueuedAgentInstruction | null> {
+  if (turnSucceeded || !qualityFailure) retries.attempts = 0;
   if (
-    !turnSucceeded
+    (!turnSucceeded && !qualityFailure)
     || !host.interactiveAutomodeEnabled
     || host.shouldExit
     || host.runtimeResourceShutdownController?.signal.aborted
@@ -175,14 +199,45 @@ export async function resolveActiveGoalContinuation(
   }
 
   try {
-    const goal = await new GoalManager(host.runtime.workspaceRoot, {
+    const manager = new GoalManager(host.runtime.workspaceRoot, {
       sessionId: host.sessionId,
-    }).getActiveGoalForSession();
+    });
+    const goal = await manager.getActiveGoalForSession();
     if (!goal) {
       return null;
     }
-    return buildGoalContinuationInstruction(goal.objective);
-  } catch {
+    const instruction = buildGoalContinuationInstruction(goal.objective);
+    const continuation = (text: string): QueuedAgentInstruction => ({
+      text, echoInTranscript: false, executionPolicy: { goalId: goal.goalId },
+    });
+    if (turnSucceeded || !qualityFailure) return continuation(instruction);
+
+    const { turnGoalId, failedChecks } = qualityFailure;
+    const reason = `Project quality checks failed${failedChecks ? ` (${failedChecks})` : ''}.`;
+    const checkpoint = goal.checkpoint;
+    // Usage and checkpoint timestamps change even when the work does not.
+    const fingerprint = JSON.stringify([goal.goalId, failedChecks, checkpoint?.summary, checkpoint?.nextStep, checkpoint?.artifacts]);
+    if (retries.fingerprint !== fingerprint) {
+      retries.fingerprint = fingerprint;
+      retries.attempts = 0;
+    }
+    // A successor's first turn does not spend a retry on its predecessor's checks.
+    if (turnGoalId === null || turnGoalId === goal.goalId) {
+      if (retries.attempts >= GOAL_QUALITY_RETRY_LIMIT) {
+        const stopReason = `${reason} The same checks still fail after ${GOAL_QUALITY_RETRY_LIMIT} retries without checkpoint progress.`;
+        const blocked = await manager.updateGoal({
+          expectedGoalId: goal.goalId, expectedStatus: 'active', status: 'blocked', stopReason,
+          resumeWhen: 'Review the failed checks, then use /goals resume.',
+        });
+        retries.attempts = 0;
+        host.notifyUser?.(blocked.ok ? `Goal blocked. ${stopReason} Use /goals resume to retry.` : blocked.message ?? stopReason);
+        return null;
+      }
+      retries.attempts++;
+    }
+    return continuation(`${instruction}\n${reason} Verify the checks relevant to this objective and stay within its requested scope. Record verified progress in a goal checkpoint if more work remains.`);
+  } catch (error) {
+    if (qualityFailure) host.notifyUser?.(`Could not continue the goal after failed quality checks. ${error instanceof Error ? error.message : String(error)}`);
     return null;
   }
 }

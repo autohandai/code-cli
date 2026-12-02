@@ -3,7 +3,12 @@
  * Copyright 2026 Autohand AI LLC
  * SPDX-License-Identifier: Apache-2.0
  */
-import React from 'react';
+import React, { useState } from 'react';
+import { handleAgentInkSubmittedInstruction } from '../../../src/core/agent/AgentUIRuntime.js';
+import { parseAgentSlashCommand } from '../../../src/core/agent/AgentCommandRuntime.js';
+import { SlashCommandHandler } from '../../../src/core/slashCommandHandler.js';
+import type { SlashCommandContext } from '../../../src/core/slashCommandTypes.js';
+import { goalsMetadata, metadata } from '../../../src/commands/goal.js';
 import { fileURLToPath } from 'node:url';
 import { cleanup, render } from 'ink-testing-library';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -119,6 +124,32 @@ function wrap(element: React.ReactElement): React.ReactElement {
 }
 
 describe('live goal panel', () => {
+  it.each([
+    ['/goals', true], ['/goals view', true], ['/goal view', true], ['/goals view', false],
+  ] as const)('opens %s and closes with Ctrl+G while working=%s with a pending goal', async (command, working) => {
+    const addQueuedInstruction = vi.fn();
+    const goalActivity = snapshot();
+    function WorkingComposer() {
+      const [visible, setVisible] = useState(false);
+      const handler = new SlashCommandHandler({ workspaceRoot: process.cwd(), isFeatureEnabled: () => true,
+        onToggleGoalView: setVisible } as SlashCommandContext, [metadata, goalsMetadata]);
+      const host = { isInstructionActive: working, pendingInkInstructions: [{ executionPolicy: { goalId: 'first' } }], parseSlashCommand: (text: string) => parseAgentSlashCommand({}, text),
+        handleSlashCommand: handler.handle.bind(handler), inkRenderer: { addQueuedInstruction } };
+      return <AgentUI state={{ ...createInitialUIState(), goalActivity, goalPanelVisible: visible, isWorking: working }}
+        onToggleGoalPanel={() => setVisible(value => !value)} enableQueueInput slashCommands={[metadata, goalsMetadata]}
+        onInstruction={text => { void handleAgentInkSubmittedInstruction(host, text); }}
+        onCtrlC={vi.fn()} onEscape={vi.fn()} />;
+    }
+    const ui = render(wrap(<WorkingComposer />));
+    ui.stdin.write(command);
+    await vi.waitFor(() => expect(ui.lastFrame()).toContain(command));
+    ui.stdin.write('\r');
+    await vi.waitFor(() => expect(ui.lastFrame()).toContain('Goals · 3 total'));
+    ui.stdin.write('\x07');
+    await vi.waitFor(() => expect(ui.lastFrame()).not.toContain('Goals · 3 total'));
+    expect(addQueuedInstruction).not.toHaveBeenCalled();
+  });
+
   it('keeps an unavailable-goal warning above a four-row draft when the full-screen footer is crowded', async () => {
     const source = createLongGoalsSnapshot();
     const original: GoalSessionSnapshot = { ...source, goal: null,
@@ -192,6 +223,28 @@ describe('live goal panel', () => {
       expect(ui.lastFrame()).toContain(detail);
     }
     await expect(`${ui.lastFrame()?.trim()}\n`).toMatchFileSnapshot(fileURLToPath(new URL('../../../src/testing/snapshots/goal-panel.txt', import.meta.url)));
+  });
+
+  it('shows why an auto-mode goal stopped after exhausting quality retries', async () => {
+    const { GoalManager } = await import('../../../src/goals/GoalManager.js');
+    const { resolveActiveGoalContinuation } = await import('../../../src/core/agent/PostTurnActionCoordinator.js');
+    const fs = (await import('fs-extra')).default;
+    const { tmpdir } = await import('node:os');
+    const workspaceRoot = await fs.mkdtemp(path.join(tmpdir(), 'quality-goal-panel-'));
+    try {
+      const manager = new GoalManager(workspaceRoot);
+      const { goal } = await manager.createGoal({ objective: 'Fix cart' });
+      const retries = { attempts: 0 };
+      for (let turn = 0; turn < 4; turn++) {
+        await resolveActiveGoalContinuation({ runtime: { workspaceRoot }, interactiveAutomodeEnabled: true, shouldExit: false },
+          false, retries, { turnGoalId: goal!.goalId, failedChecks: 'npm test' });
+      }
+      const ui = render(wrap(<GoalPanel selectedIndex={null} snapshot={await manager.getSessionSnapshot()} />));
+      expect(stripAnsi(ui.lastFrame() ?? '')).toMatch(/Stopped: Project quality checks failed/);
+      expect((await manager.getSessionSnapshot()).goal?.stopReason).toContain('3 retries without checkpoint progress');
+    } finally {
+      await fs.remove(workspaceRoot);
+    }
   });
 
   it('labels the latest completion receipt as reported evidence after queue advancement', async () => {

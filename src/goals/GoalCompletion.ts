@@ -5,6 +5,14 @@
  */
 import type { GoalCompletionCheck, GoalCompletionEvidence, GoalCompletionReceipt } from './types.js';
 
+export const COMPLETION_CRITERION_HINT = "Copy each approved acceptance criterion verbatim into its check's criterion field.";
+export const COMPLETION_EVIDENCE_SHAPE =
+  "{ summary: string, checks: { criterion: string, status: 'passed' | 'failed' | 'notRun', evidence: string }[] }";
+
+function invalidEvidence(message: string): TypeError {
+  return new TypeError(`${message} Expected completion_evidence: ${COMPLETION_EVIDENCE_SHAPE}.`);
+}
+
 export function parseAcceptanceCriteria(value: unknown): string[] | undefined {
   if (value === undefined) return undefined;
   if (!Array.isArray(value) || value.length === 0 || value.length > 20) {
@@ -16,47 +24,50 @@ export function parseAcceptanceCriteria(value: unknown): string[] | undefined {
 }
 
 export function parseCompletionEvidence(value: unknown): GoalCompletionEvidence {
-  const raw = record(value);
-  const summary = boundedText(raw.summary, 'completion summary', 2000);
+  const raw = record(value, 'completion_evidence');
+  const summary = boundedText(raw.summary, 'completion_evidence.summary', 2000, invalidEvidence);
   if (!Array.isArray(raw.checks) || raw.checks.length === 0 || raw.checks.length > 20) {
-    throw new TypeError('completion evidence must contain between 1 and 20 checks.');
+    throw invalidEvidence('completion_evidence.checks must be an array of 1 to 20 checks.');
   }
-  const checks = raw.checks.map((item: unknown): GoalCompletionCheck => {
-    const check = record(item);
+  const checks = raw.checks.map((item: unknown, index: number): GoalCompletionCheck => {
+    const path = `completion_evidence.checks[${index}]`;
+    const check = record(item, path);
     if (check.status !== 'passed' && check.status !== 'failed' && check.status !== 'notRun') {
-      throw new TypeError('completion check status must be passed, failed, or notRun.');
+      throw invalidEvidence(`${path}.status must be passed, failed, or notRun.`);
     }
     return {
-      criterion: boundedText(check.criterion, 'criterion', 2000),
+      criterion: boundedText(check.criterion, `${path}.criterion`, 2000, invalidEvidence),
       status: check.status,
-      evidence: boundedText(check.evidence, 'check evidence', 4000),
+      evidence: boundedText(check.evidence, `${path}.evidence`, 4000, invalidEvidence),
     };
   });
   if (new Set(checks.map((check) => check.criterion)).size !== checks.length) {
-    throw new TypeError('completion checks must be unique.');
+    throw invalidEvidence('completion_evidence.checks must use each criterion only once.');
   }
   return { summary, checks };
 }
 
 export function buildCompletionReceipt(value: unknown, criteria?: string[]): GoalCompletionReceipt | undefined {
   if (value === undefined) {
-    if (criteria) throw new TypeError('Provide completion evidence for every approved acceptance criterion.');
+    if (criteria) throw invalidEvidence('Provide completion evidence for every approved acceptance criterion.');
     return undefined;
   }
   const evidence = parseCompletionEvidence(value);
   if (evidence.checks.some((check) => check.status !== 'passed')) {
-    throw new TypeError('Every completion check must have passed; failed or unrun checks do not prove completion.');
+    throw invalidEvidence('Every completion check must have passed; failed or unrun checks do not prove completion.');
   }
   if (criteria && (evidence.checks.length !== criteria.length
     || criteria.some((criterion) => !evidence.checks.some((check) => check.criterion === criterion)))) {
-    throw new TypeError('Provide one matching completion check for every approved acceptance criterion.');
+    const approved = JSON.stringify(criteria);
+    const preview = approved.length <= 1000 ? approved : `${approved.slice(0, 1000)}… (use get_goal for the full list)`;
+    throw invalidEvidence(`${COMPLETION_CRITERION_HINT} Approved criteria: ${preview}.`);
   }
   return { ...evidence, recordedAt: Date.now(), provenance: 'reported' };
 }
 
 export function parseCompletionReceipt(value: unknown, criteria?: string[]): GoalCompletionReceipt | undefined {
   if (value === undefined) return undefined;
-  const raw = record(value);
+  const raw = record(value, 'completionReceipt');
   if (raw.provenance !== 'reported' || typeof raw.recordedAt !== 'number'
     || !Number.isFinite(raw.recordedAt) || raw.recordedAt < 0) {
     throw new TypeError('Invalid completion receipt metadata.');
@@ -65,14 +76,14 @@ export function parseCompletionReceipt(value: unknown, criteria?: string[]): Goa
   return receipt ? { ...receipt, recordedAt: raw.recordedAt } : undefined;
 }
 
-function record(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('completion evidence must be an object.');
+function record(value: unknown, path: string): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw invalidEvidence(`${path} must be an object.`);
   return value as Record<string, unknown>;
 }
 
-function boundedText(value: unknown, name: string, max: number): string {
+function boundedText(value: unknown, name: string, max: number, error: (message: string) => TypeError = TypeError): string {
   if (typeof value !== 'string' || !value.trim() || value.trim().length > max) {
-    throw new TypeError(`${name} must be non-empty text of at most ${max} characters.`);
+    throw error(`${name} must be non-empty text of at most ${max} characters.`);
   }
   return value.trim();
 }

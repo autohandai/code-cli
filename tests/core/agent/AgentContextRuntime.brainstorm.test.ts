@@ -8,6 +8,7 @@ import fs from 'fs-extra';
 import os from 'node:os';
 import path from 'node:path';
 import { buildAgentTurnContext, type AgentContextRuntimeHost } from '../../../src/core/agent/AgentContextRuntime.js';
+import { ConversationManager } from '../../../src/core/conversationManager.js';
 import { getPlanModeManager } from '../../../src/commands/plan.js';
 
 const ARCHITECT_MARKER = 'ARCHITECT-LENS-BODY-MARKER';
@@ -93,6 +94,25 @@ describe('buildAgentTurnContext brainstorm auto-injection', () => {
   afterEach(async () => {
     getPlanModeManager().disable();
     await fs.remove(workspaceRoot);
+  });
+
+  it('refreshes the running conversation’s tool guidance on entry to and exit from planning', async () => {
+    const host = hostFor();
+    const conversation = new ConversationManager();
+    const plan = getPlanModeManager();
+    host.conversation = conversation;
+    host.buildSystemPrompt = vi.fn(async () => plan.isEnabled() ? 'Planning guidance' : 'Editing guidance');
+    conversation.reset('Editing guidance');
+
+    await buildAgentTurnContext(host, 'implement the change');
+    plan.enable();
+    await buildAgentTurnContext(host, 'plan the change');
+    expect(conversation.history()[0].content).toBe('Planning guidance');
+
+    plan.disable();
+    await buildAgentTurnContext(host, 'implement the plan');
+    expect(conversation.history()[0].content).toBe('Editing guidance');
+    expect(host.buildSystemPrompt).toHaveBeenCalledTimes(2);
   });
 
   it('injects the brainstorm playbook in plan mode even for an execution-shaped instruction', async () => {

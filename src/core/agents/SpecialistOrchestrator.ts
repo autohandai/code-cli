@@ -9,7 +9,8 @@ import { AgentRegistry } from './AgentRegistry.js';
 import type { AgentDelegator, DelegationExecutionOptions } from './AgentDelegator.js';
 import type { ToolActionOutcome } from '../../types.js';
 import { randomUUID } from 'node:crypto';
-import { CAPABILITY_DEFINITIONS as ROLE_DEFINITIONS } from './TaskAnalyzer.js';
+export { detectSpecialistRequest, userAuthoredInstruction } from './TaskAnalyzer.js';
+import { CAPABILITY_DEFINITIONS as ROLE_DEFINITIONS, executionModeFor, requestsLeadDelegation, userAuthoredInstruction } from './TaskAnalyzer.js';
 import {
   fetchSubAgentsRegistry,
   installSubAgentFromCatalog,
@@ -82,6 +83,7 @@ interface ActiveSpecialistInterview {
 }
 
 export interface SpecialistOrchestratorOptions {
+  onBatchStart?: (agentNames: string[]) => () => void;
   registry?: AgentRegistry;
   maxParallel?: number;
   offline?: boolean;
@@ -107,76 +109,8 @@ const SOURCE_PRIORITY: Readonly<Record<AgentSource, number>> = {
   builtin: 4,
 };
 
-const MUTATING_OBJECTIVE = /\b(implement|fix|change|modify|edit|write|create|delete|remove|refactor|migrate|upgrade|install)\b/i;
-const EXPLICIT_ORCHESTRATION = /\b(bring|assemble|form|create|use|run|ask|have|need|spin\s+up)\b/i;
-const ORCHESTRATION_NOUN = /\b(teams?|specialists?|agents?)\b/i;
-
-const LATEST_USER_MESSAGE = /<latest_user_message>\s*([\s\S]*?)\s*<\/latest_user_message>/i;
-const HOST_CONTEXT_BLOCK = /<((?:autohand_[a-z0-9_]+)|(?:[a-z0-9_]+_context))>[\s\S]*?<\/\1>/gi;
-
-/**
- * The part of an instruction the user actually typed.
- *
- * Host applications (Autohand Desktop) send their own context in the same text:
- * a thread recap, a persistent goal, response-mode rules, a user profile. Those
- * blocks are prose full of ordinary words, so intent detection must not read
- * them as a request. A host that marks the message does so with
- * `<latest_user_message>`; otherwise its blocks are tagged `<autohand_*>` or
- * `<*_context>` and everything outside them is the user's.
- */
-export function userAuthoredInstruction(instruction: string): string {
-  const marked = LATEST_USER_MESSAGE.exec(instruction);
-  if (marked) return marked[1].trim();
-  return instruction.replace(HOST_CONTEXT_BLOCK, '').trim();
-}
-
-function aliasMatchIndex(input: string, alias: string): number {
-  const escaped = alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
-  const match = new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`, 'i').exec(input);
-  return match?.index ?? -1;
-}
-
 function definitionForRole(role: string): SpecialistRoleDefinition | undefined {
   return ROLE_DEFINITIONS.find((definition) => definition.id === role);
-}
-
-function extractRequestedRoles(instruction: string): string[] {
-  return ROLE_DEFINITIONS
-    .map((definition) => ({
-      id: definition.id,
-      index: Math.min(...definition.aliases
-        .map((alias) => aliasMatchIndex(instruction, alias))
-        .filter((index) => index >= 0)),
-    }))
-    .filter((match) => Number.isFinite(match.index))
-    .sort((left, right) => left.index - right.index)
-    .map((match) => match.id);
-}
-
-function executionModeFor(objective: string, roles: string[]): SpecialistExecutionMode {
-  if (roles.length === 1 && roles[0] === 'product-interviewer') return 'interview';
-  if (roles.length > 1 && !MUTATING_OBJECTIVE.test(objective)) return 'parallel';
-  return 'serial';
-}
-
-export function detectSpecialistRequest(
-  instruction: string,
-  source: SpecialistRequestSource = 'intent',
-): SpecialistRequest | null {
-  const authored = userAuthoredInstruction(instruction);
-  if (!EXPLICIT_ORCHESTRATION.test(authored) || !ORCHESTRATION_NOUN.test(authored)) {
-    return null;
-  }
-
-  const requestedRoles = extractRequestedRoles(authored);
-  if (requestedRoles.length === 0) return null;
-
-  return {
-    objective: authored,
-    requestedRoles,
-    source,
-    executionMode: executionModeFor(authored, requestedRoles),
-  };
 }
 
 export function createSpecialistRequest(
@@ -291,7 +225,7 @@ export class SpecialistOrchestrator {
 
   constructor(
     private readonly delegator: AgentDelegator,
-    options: SpecialistOrchestratorOptions = {},
+    private readonly options: SpecialistOrchestratorOptions = {},
   ) {
     this.registry = options.registry ?? AgentRegistry.getInstance();
     this.maxParallel = Math.max(1, Math.min(5, Math.floor(options.maxParallel ?? 5)));
@@ -567,7 +501,7 @@ export class SpecialistOrchestrator {
 
   async continueInterview(answer: string, options: DelegationExecutionOptions = {}): Promise<SpecialistExecutionResult | null> {
     const interview = this.activeInterview;
-    if (!interview) return null;
+    if (!interview || requestsLeadDelegation(userAuthoredInstruction(answer))) return null;
 
     return this.execute({
       objective: [
@@ -602,24 +536,24 @@ export class SpecialistOrchestrator {
     }));
     const batches: SpecialistExecutionBatch[] = [];
 
-    if (plan.executionMode === 'parallel') {
-      for (let index = 0; index < tasks.length; index += this.maxParallel) {
+    const parallel = plan.executionMode === 'parallel';
+    const batchSize = parallel ? this.maxParallel : 1;
+    for (let index = 0; index < tasks.length; index += batchSize) {
+      options.signal?.throwIfAborted();
+      if (this.delegator.getAuthorizationOptions?.()?.unattendedApprovals?.hasDenials) break;
+      const batch = tasks.slice(index, index + batchSize);
+      const agents = batch.map(task => task.agent_name);
+      const restoreStatus = this.options.onBatchStart?.(agents);
+      try {
+        const outcome = parallel
+          ? await this.delegator.delegateParallelForTool(batch, options)
+          : await this.delegator.delegateTaskForTool(batch[0].agent_name, batch[0].task, options);
         options.signal?.throwIfAborted();
-        if (this.delegator.getAuthorizationOptions?.()?.unattendedApprovals?.hasDenials) break;
-        const batch = tasks.slice(index, index + this.maxParallel);
-        const outcome = await this.delegator.delegateParallelForTool(batch, options);
-        options.signal?.throwIfAborted();
-        batches.push({ agents: batch.map((task) => task.agent_name), outcome });
-        this.rememberAgentResults(batches.slice(-1));
-      }
-    } else {
-      for (const task of tasks) {
-        options.signal?.throwIfAborted();
-        if (this.delegator.getAuthorizationOptions?.()?.unattendedApprovals?.hasDenials) break;
-        const outcome = await this.delegator.delegateTaskForTool(task.agent_name, task.task, options);
-        options.signal?.throwIfAborted();
-        batches.push({ agents: [task.agent_name], outcome });
-        this.rememberAgentResults(batches.slice(-1));
+        const result = { agents, outcome };
+        batches.push(result);
+        this.rememberAgentResults([result]);
+      } finally {
+        restoreStatus?.();
       }
     }
 

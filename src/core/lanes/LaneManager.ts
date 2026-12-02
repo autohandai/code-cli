@@ -3,6 +3,7 @@
  * Copyright 2026 Autohand AI LLC
  * SPDX-License-Identifier: Apache-2.0
  */
+import { laneHandOffInstruction } from './laneTool.js';
 import { randomUUID } from 'node:crypto';
 import type { AgentRunsSnapshot } from '../agents/AgentRunStore.js';
 import type { RunScopedTool } from '../agents/SubAgent.js';
@@ -36,6 +37,8 @@ export interface Lane {
   agentName: string;
   status: LaneStatus;
   startedAt: number;
+  goalId?: string;
+  maxIterations?: number;
   finishedAt?: number;
   totalTokens?: number;
   /** Messages the lane sent to main that the user has not yet seen in the lane's view; absent when none. */
@@ -100,6 +103,7 @@ export interface LaneTaskOptions {
 
 export interface LaneManagerOptions {
   isEnabled: () => boolean;
+  canRetainGoalReport?: (goalId: string) => boolean;
   runTask: (agentName: string, task: string, options: LaneTaskOptions) => Promise<ToolActionOutcome>;
   runs: { subscribe(listener: (snapshot: AgentRunsSnapshot) => void): unknown };
   onChange: (lanes: Lane[]) => void;
@@ -201,6 +205,7 @@ function withoutUnread(lane: Lane): Lane {
  */
 export class LaneManager {
   private readonly lanes = new Map<string, Lane>();
+  private readonly goalReports = new Map<string, string>();
   private readonly logs = new Map<string, LaneEvent[]>();
   private readonly listeners = new Set<(lane: Lane, event: LaneEvent) => void>();
   private readonly now: () => number;
@@ -218,7 +223,7 @@ export class LaneManager {
     return this.options.isEnabled() && text(request.lane_name) !== '';
   }
 
-  open(request: LaneRequest): ToolActionOutcome {
+  open(request: LaneRequest, goalId?: string): ToolActionOutcome {
     const name = toLaneName(text(request.lane_name));
     const agentName = text(request.agent_name);
     const task = text(request.task);
@@ -234,15 +239,24 @@ export class LaneManager {
     }
 
     for (const lane of this.lanes.values()) {
-      if (lane.name === name) this.forget(lane.id);
+      if (lane.goalId && this.options.canRetainGoalReport?.(lane.goalId) === false) this.goalReports.delete(lane.id);
+    }
+    const previous = [...this.lanes.values()].find(lane => lane.name === name);
+    if (previous && this.goalReports.has(previous.id)) {
+      return validation(`Collect the existing goal report for "${name}" before reusing its name.`);
+    }
+    if (previous) this.forget(previous.id);
+    if (this.lanes.size >= MAX_RETAINED_LANES) {
+      const oldest = [...this.lanes.values()].find(lane => lane.status !== 'running' && !this.goalReports.has(lane.id));
+      if (!oldest) return validation('Collect pending goal lane reports before opening another lane.');
+      this.forget(oldest.id);
     }
     const lane: Lane = {
       id: this.createId(), name, description: toLaneDescription(text(request.lane_description), task),
-      agentName, status: 'running', startedAt: this.now(),
+      agentName, status: 'running', startedAt: this.now(), ...(goalId ? { goalId, maxIterations: request.maxIterations } : {}),
     };
     this.lanes.set(lane.id, lane);
     this.logs.set(lane.id, []);
-    this.evict();
     this.publish();
     this.record(lane.id, 'opened', task);
     this.options.onLifecycle?.({ type: 'open', lane: { ...lane } });
@@ -257,12 +271,48 @@ export class LaneManager {
 
     return {
       success: true,
-      output: `Lane "${name}" is open and running in the background as agent "${agentName}". Do not wait for it, poll it, or repeat its work: carry on with the user. Its result arrives as a lane report when it finishes.`,
+      output: `Lane "${name}" is open and running in the background as agent "${agentName}". ${laneHandOffInstruction(Boolean(goalId))} Its result arrives as a lane report when it finishes.`,
     };
   }
 
   list(): Lane[] {
     return [...this.lanes.values()].map(lane => ({ ...lane }));
+  }
+
+  pendingGoalLanes(goalId: string | undefined): Lane[] {
+    if (!goalId) return [];
+    return this.list().filter(lane => lane.goalId === goalId && (lane.status === 'running' || this.goalReports.has(lane.id)));
+  }
+
+  async waitForGoalLanes(goalId: string, signal: AbortSignal, isActive: () => boolean, timeoutMs: number): Promise<void> {
+    const finished = () => signal.aborted || !isActive() || !this.pendingGoalLanes(goalId).some(lane => lane.status === 'running');
+    if (finished()) return;
+    await new Promise<void>(resolve => {
+      const finish = () => {
+        unsubscribe();
+        signal.removeEventListener('abort', finish);
+        clearTimeout(deadline);
+        clearInterval(goalCheck);
+        resolve();
+      };
+      const check = () => { if (finished()) finish(); };
+      const unsubscribe = this.subscribe((lane, event) => {
+        if (lane.goalId === goalId && event.kind === 'settled') check();
+      });
+      const deadline = setTimeout(finish, timeoutMs);
+      const goalCheck = setInterval(check, 250);
+      signal.addEventListener('abort', finish, { once: true });
+    });
+  }
+
+  takeGoalReports(goalId: string): string[] {
+    const reports: string[] = [];
+    for (const lane of this.pendingGoalLanes(goalId)) {
+      const report = this.goalReports.get(lane.id);
+      if (report) reports.push(report);
+      this.goalReports.delete(lane.id);
+    }
+    return reports;
   }
 
   /** A lane by run id or name; names match case-insensitively. */
@@ -374,6 +424,9 @@ export class LaneManager {
     if (!lane || !new StateMachine(LANE_LIFECYCLE, { initial: lane.status }).can(status)) return;
     const settled: Lane = { ...lane, status, finishedAt: this.now() };
     this.lanes.set(id, settled);
+    if (lane.goalId && this.options.canRetainGoalReport?.(lane.goalId) !== false) {
+      this.goalReports.set(id, formatLaneReport(settled, outcome));
+    }
     this.publish();
     this.record(id, 'settled', settledText(settled, outcome));
     this.options.onLifecycle?.({ type: 'stop', lane: { ...settled } });
@@ -392,15 +445,9 @@ export class LaneManager {
     if (changed) this.publish();
   }
 
-  private evict(): void {
-    for (const lane of this.lanes.values()) {
-      if (this.lanes.size <= MAX_RETAINED_LANES) return;
-      if (lane.status !== 'running') this.forget(lane.id);
-    }
-  }
-
   private forget(id: string): void {
     this.lanes.delete(id);
+    this.goalReports.delete(id);
     this.logs.delete(id);
     if (this.viewedId === id) this.viewedId = undefined;
   }

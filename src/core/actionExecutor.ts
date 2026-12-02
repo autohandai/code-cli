@@ -3,6 +3,7 @@
  * Copyright 2025 Autohand AI LLC
  * SPDX-License-Identifier: Apache-2.0
  */
+import { formatShellCommand } from '../utils/shellExecution.js';
 import chalk from 'chalk';
 import { CommandModelOutput, resolveMaxCommandOutputChars } from '../utils/commandModelOutput.js';
 import { formatToolObservation } from './agent/AgentToolOutputRuntime.js';
@@ -459,10 +460,11 @@ export class ActionExecutor {
     ) ?? false;
   }
 
-  private createGoalManager(): GoalManager {
+  private createGoalManager(signal?: AbortSignal): GoalManager {
     return new GoalManager(this.runtime.workspaceRoot, {
       sessionId: this.deps.getCurrentSessionId?.() ?? this.sessionId,
       ...goalManagerContinuityOptions(this.runtime.goalContinuity),
+      signal,
     });
   }
 
@@ -644,9 +646,8 @@ export class ActionExecutor {
       return { allowed: true, approvalHandled: true };
     }
 
-    const commandArgs = permissionContext.args?.join(' ') ?? '';
     const fullCommand = permissionContext.command
-      ? (commandArgs ? `${permissionContext.command} ${commandArgs}` : permissionContext.command)
+      ? formatShellCommand(permissionContext.command, permissionContext.args)
       : undefined;
     const message = definition?.approvalMessage ?? `Allow tool ${action.type}?`;
     const confirmed = await this.confirmDangerousAction(message, {
@@ -1086,7 +1087,7 @@ export class ActionExecutor {
 
   private commandForPeerGuard(action: AgentAction): string | undefined {
     if (action.type === 'run_command' || action.type === 'shell') {
-      return `${action.command ?? ''} ${(action.args ?? []).join(' ')}`.trim() || undefined;
+      return formatShellCommand(action.command ?? '', action.args) || undefined;
     }
     if (action.type === 'git_checkout') {
       return `git checkout ${action.path ?? ''}`.trim();
@@ -1513,14 +1514,14 @@ export class ActionExecutor {
           const receivedKeys = Object.keys(action).filter(k => k !== 'type').join(', ') || 'none';
           throw new Error(`write_file requires a "path" argument. Received arguments: [${receivedKeys}]`);
         }
-        if (action.contents === undefined && action.content === undefined) {
+        if (typeof action.contents !== 'string') {
           return 'Error: write_file requires "contents" argument.';
         }
         const filePath = this.resolveWorkspacePath(action.path);
         const fs = await import('fs-extra');
         const exists = this.files.root && await fs.pathExists(filePath);
         const oldContent = exists ? await this.files.readFile(action.path) : '';
-        const newContent = this.pickText(action.contents, action.content) ?? '';
+        const newContent = action.contents;
 
         let resultOutput: string | null = null;
 
@@ -1679,7 +1680,7 @@ export class ActionExecutor {
         return JSON.stringify(await manager.listTemplates(), null, 2);
       }
       case 'create_goal': {
-        const manager = this.createGoalManager();
+        const manager = this.createGoalManager(context?.signal);
         const created = await manager.createOrQueueGoal({
           objective: action.objective,
           source: 'tool',
@@ -1696,7 +1697,7 @@ export class ActionExecutor {
         return formatGoalToolResult(created);
       }
       case 'create_goal_from_template': {
-        const manager = this.createGoalManager();
+        const manager = this.createGoalManager(context?.signal);
         const resolution = await import('../goals/templates.js').then((mod) => mod.resolveGoalTemplateByName(
           this.runtime.workspaceRoot,
           action.template,
@@ -1725,7 +1726,7 @@ export class ActionExecutor {
         return formatGoalToolResult(created);
       }
       case 'update_goal': {
-        const manager = this.createGoalManager();
+        const manager = this.createGoalManager(context?.signal);
         const input = {
           objective: action.objective,
           status: parseGoalStatus(action.status),
@@ -1741,10 +1742,10 @@ export class ActionExecutor {
         if (input.status === 'complete' && context?.deferGoalCompletion) {
           const prepared = await manager.prepareGoalCompletion(input);
           if (!prepared.ok || !prepared.goal) return formatGoalToolResult(prepared);
-          const expectedGoalId = prepared.goal.goalId;
+          const { goalId: expectedGoalId, status: expectedStatus } = prepared.goal;
           return formatGoalToolResult(context.deferGoalCompletion(prepared, async () => {
             context.signal?.throwIfAborted();
-            const completed = await manager.updateGoal({ ...input, expectedGoalId });
+            const completed = await manager.updateGoal({ ...input, expectedGoalId, expectedStatus });
             if (completed.started) await this.activateGoal(completed);
             return completed;
           }));
@@ -1759,11 +1760,11 @@ export class ActionExecutor {
         } catch (error) { rollback?.(); throw error; }
       }
       case 'clear_goal': {
-        const manager = this.createGoalManager();
+        const manager = this.createGoalManager(context?.signal);
         return formatGoalToolResult(await manager.clearGoal());
       }
       case 'enqueue_goal': {
-        const manager = this.createGoalManager();
+        const manager = this.createGoalManager(context?.signal);
         return formatGoalToolResult(await manager.enqueueGoal({
           objective: action.objective,
           source: 'tool',
@@ -1779,20 +1780,20 @@ export class ActionExecutor {
         return JSON.stringify(await manager.getSessionSnapshot(), null, 2);
       }
       case 'start_queued_goal': {
-        const manager = this.createGoalManager();
+        const manager = this.createGoalManager(context?.signal);
         const started = await manager.startQueuedGoal();
         await this.activateGoal(started);
         return formatGoalToolResult(started);
       }
       case 'dequeue_goal': {
-        const manager = this.createGoalManager();
+        const manager = this.createGoalManager(context?.signal);
         return formatGoalToolResult(await manager.dequeueGoal({
           rationale: action.rationale,
           authority: action.authority,
         }));
       }
       case 'remove_queued_goal': {
-        const manager = this.createGoalManager();
+        const manager = this.createGoalManager(context?.signal);
         const queueId = action.queueId ?? action.queue_id;
         if (!queueId) return 'Error: remove_queued_goal requires queueId.';
         return formatGoalToolResult(await manager.removeQueuedGoal(queueId));
@@ -1956,7 +1957,8 @@ export class ActionExecutor {
         };
 
         this.files.markShellCommand?.();
-        const cmdStr = `${action.command} ${(action.args ?? []).join(' ')}`.trim();
+        const cwd = path.resolve(this.runtime.workspaceRoot, action.directory ?? '.');
+        const cmdStr = formatShellCommand(action.command, action.args, cwd);
 
         // For interactive commands, pause Ink renderer and use inherited stdio
         if (action.interactive) {
@@ -2015,12 +2017,6 @@ export class ActionExecutor {
         }
 
         let result: Awaited<ReturnType<typeof runCommand>>;
-        // Always execute through the user's shell so pipes, redirects,
-        // env-var expansion, globs, and builtins work out of the box.
-        // Node's spawn with shell: true uses /bin/sh on Unix, cmd.exe
-        // on Windows — matching the behavior of Claude Code and Gemini CLI.
-        // Command + args are joined into a single shell string.
-        const shellCmd = cmdStr;
         const liveCommandId = this.shouldDisplayToolOutput()
           && (!action.background || Boolean(this.onLiveCommandFinish && this.onLiveCommandRemove))
           ? this.onLiveCommandStart?.(cmdStr)
@@ -2040,7 +2036,7 @@ export class ActionExecutor {
 
         try {
           result = await runCommand(
-            shellCmd,
+            cmdStr,
             [],
             this.runtime.workspaceRoot,
             {
@@ -2134,13 +2130,14 @@ export class ActionExecutor {
         return output;
       }
       case 'shell': {
-        if (this.runtime.autoCommitPaths && /\bgit\b/i.test([action.command, ...(action.args ?? [])].join(' '))) return 'Use the scoped Git tools during automatic commit; shell Git commands are disabled.';
         if (!action.command || typeof action.command !== 'string') {
           return 'Error: shell requires a "command" argument (string)';
         }
 
+        const cwd = path.resolve(this.runtime.workspaceRoot, action.directory ?? '.');
+        const cmdStr = formatShellCommand(action.command, action.args, cwd);
+        if (this.runtime.autoCommitPaths && /\bgit\b/i.test(cmdStr)) return 'Use the scoped Git tools during automatic commit; shell Git commands are disabled.';
         this.files.markShellCommand?.();
-        const cmdStr = `${action.command} ${(action.args ?? []).join(' ')}`.trim();
         const commandId = this.shouldDisplayToolOutput()
           && (!action.background || Boolean(this.onLiveCommandFinish && this.onLiveCommandRemove))
           ? this.onLiveCommandStart?.(cmdStr)
@@ -2156,7 +2153,7 @@ export class ActionExecutor {
           try {
             const result = await executeStreamingShellCommand(
               cmdStr,
-              this.runtime.workspaceRoot,
+              cwd,
               {
                 onStdout: (chunk) => { capture?.commandOutput?.append(chunk); this.onLiveCommandOutput!(liveId, 'stdout', chunk); },
                 onStderr: (chunk) => { capture?.commandOutput?.append(chunk); this.onLiveCommandOutput!(liveId, 'stderr', chunk); },

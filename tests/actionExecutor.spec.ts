@@ -3,7 +3,8 @@
  * Copyright 2025 Autohand AI LLC
  * SPDX-License-Identifier: Apache-2.0
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { configureShellExecution } from '../src/utils/shellExecution.js';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import stripAnsi from 'strip-ansi';
 import fs from 'fs-extra';
 import os from 'node:os';
@@ -120,7 +121,9 @@ function createExecutor(
 }
 
 describe('ActionExecutor', () => {
+  afterEach(() => configureShellExecution(undefined));
   beforeEach(() => {
+    configureShellExecution({ executable: 'sh' });
     vi.clearAllMocks();
   });
 
@@ -165,16 +168,19 @@ describe('ActionExecutor', () => {
       await expect(executor.execute({ type: 'read_file' } as any)).rejects.toThrow('path');
     });
 
-    it('writes file contents provided via content alias', async () => {
+    it('rejects a direct write with only the misspelled content field', async () => {
       const writeFile = vi.fn().mockResolvedValue(undefined);
       const executor = createExecutor({
         readFile: vi.fn().mockResolvedValue('old'),
         writeFile
       });
 
-      await executor.execute({ type: 'write_file', path: 'README.md', content: '# hello' } as any);
+      const invalid = { type: 'write_file', path: 'README.md', content: '# hello' } as const;
+      // @ts-expect-error Exercise the runtime boundary with malformed JavaScript input.
+      const result = await executor.execute(invalid);
 
-      expect(writeFile).toHaveBeenCalledWith('README.md', '# hello');
+      expect(result).toContain('write_file requires "contents"');
+      expect(writeFile).not.toHaveBeenCalled();
     });
 
     it('skips write when existing file content is identical', async () => {
@@ -186,7 +192,7 @@ describe('ActionExecutor', () => {
         { onFileModified }
       );
 
-      const result = await executor.execute({ type: 'write_file', path: 'README.md', content: 'same content' } as any);
+      const result = await executor.execute({ type: 'write_file', path: 'README.md', contents: 'same content' });
 
       expect(writeFile).not.toHaveBeenCalled();
       expect(onFileModified).not.toHaveBeenCalled();
@@ -203,7 +209,7 @@ describe('ActionExecutor', () => {
         { onFileModified }
       );
 
-      const result = await executor.execute({ type: 'write_file', path: 'README.md', content: 'new content' } as any);
+      const result = await executor.execute({ type: 'write_file', path: 'README.md', contents: 'new content' });
 
       expect(writeFile).toHaveBeenCalledWith('README.md', 'new content');
       expect(onFileModified).toHaveBeenCalledWith('README.md', 'modify');
@@ -219,7 +225,7 @@ describe('ActionExecutor', () => {
         { onFileModified }
       );
 
-      await executor.execute({ type: 'write_file', path: 'src/new.ts', content: 'code' } as any);
+      await executor.execute({ type: 'write_file', path: 'src/new.ts', contents: 'code' });
 
       expect(onFileModified).toHaveBeenCalledWith('src/new.ts', 'create');
     });
@@ -234,7 +240,7 @@ describe('ActionExecutor', () => {
       );
 
       await executor.execute(
-        { type: 'write_file', path: 'src/new.ts', content: 'code' },
+        { type: 'write_file', path: 'src/new.ts', contents: 'code' },
         { tool: 'write_file', toolCallId: 'call-write', approvalHandled: true },
       );
 
@@ -245,7 +251,7 @@ describe('ActionExecutor', () => {
     it('throws error when write_file path is missing', async () => {
       const executor = createExecutor();
 
-      await expect(executor.execute({ type: 'write_file', content: 'test' } as any)).rejects.toThrow('path');
+      await expect(executor.execute({ type: 'write_file', contents: 'test' } as any)).rejects.toThrow('path');
     });
 
     it('appends file contents provided via content alias', async () => {
@@ -485,7 +491,7 @@ describe('ActionExecutor', () => {
         { onFileModified }
       );
 
-      await executor.execute({ type: 'write_file', path: 'test.ts', content: 'new' } as any);
+      await executor.execute({ type: 'write_file', path: 'test.ts', contents: 'new' });
 
       expect(onFileModified).toHaveBeenCalledTimes(1);
     });
@@ -2142,7 +2148,7 @@ describe('ActionExecutor', () => {
         args: ['commit', '-m', 'fix: handle "quotes" and $variables']
       } as any);
 
-      expect(runCommandSpy).toHaveBeenCalledWith('git commit -m fix: handle "quotes" and $variables', [], '/repo', expect.objectContaining({ shell: true }));
+      expect(runCommandSpy).toHaveBeenCalledWith(`git commit -m 'fix: handle "quotes" and $variables'`, [], '/repo', expect.objectContaining({ shell: true }));
       runCommandSpy.mockRestore();
     });
 
@@ -2361,7 +2367,7 @@ describe('ActionExecutor', () => {
         { onExploration }
       );
 
-      await executor.execute({ type: 'write_file', path: 'test.ts', content: 'new' } as any);
+      await executor.execute({ type: 'write_file', path: 'test.ts', contents: 'new' });
 
       expect(onExploration).not.toHaveBeenCalled();
     });
@@ -2484,7 +2490,7 @@ describe('ActionExecutor', () => {
         { runtime: { options: { dryRun: true } } as any }
       );
 
-      const result = await executor.execute({ type: 'write_file', path: 'test.ts', content: 'new' } as any);
+      const result = await executor.execute({ type: 'write_file', path: 'test.ts', contents: 'new' });
 
       expect(writeFile).not.toHaveBeenCalled();
       expect(result).toContain('Dry-run');
@@ -2720,7 +2726,7 @@ describe('ActionExecutor', () => {
         { runtime: { options: { dryRun: true } } as any, onFileModified }
       );
 
-      await executor.execute({ type: 'write_file', path: 'test.ts', content: 'new' } as any);
+      await executor.execute({ type: 'write_file', path: 'test.ts', contents: 'new' });
 
       expect(onFileModified).not.toHaveBeenCalled();
     });
@@ -2745,7 +2751,7 @@ describe('ActionExecutor', () => {
         { runtime: { options: { dryRun: false } } as any }
       );
 
-      await executor.execute({ type: 'write_file', path: 'test.ts', content: 'new' } as any);
+      await executor.execute({ type: 'write_file', path: 'test.ts', contents: 'new' });
 
       expect(writeFile).toHaveBeenCalled();
     });
@@ -2757,7 +2763,7 @@ describe('ActionExecutor', () => {
         { runtime: { options: {} } as any }
       );
 
-      await executor.execute({ type: 'write_file', path: 'test.ts', content: 'new' } as any);
+      await executor.execute({ type: 'write_file', path: 'test.ts', contents: 'new' });
 
       expect(writeFile).toHaveBeenCalled();
     });
@@ -4101,7 +4107,7 @@ describe('ActionExecutor', () => {
       } as any);
 
       expect(runCommandSpy).toHaveBeenCalledWith(
-        'git commit -m fix something',
+        "git commit -m 'fix something'",
         [],
         '/repo',
         expect.objectContaining({ shell: true })
@@ -4153,7 +4159,7 @@ describe('ActionExecutor', () => {
       runCommandSpy.mockRestore();
     });
 
-    it('uses shell for env var expansion in args', async () => {
+    it('keeps env vars in args literal', async () => {
       const runCommandSpy = vi.spyOn(commandActions, 'runCommand').mockResolvedValue({
         stdout: '/home/user',
         stderr: '',
@@ -4168,7 +4174,7 @@ describe('ActionExecutor', () => {
       } as any);
 
       expect(runCommandSpy).toHaveBeenCalledWith(
-        'echo $HOME',
+        "echo '$HOME'",
         [],
         '/repo',
         expect.objectContaining({ shell: true })
@@ -4176,7 +4182,7 @@ describe('ActionExecutor', () => {
       runCommandSpy.mockRestore();
     });
 
-    it('uses shell for redirect operators in args', async () => {
+    it('keeps redirect operators in args literal', async () => {
       const runCommandSpy = vi.spyOn(commandActions, 'runCommand').mockResolvedValue({
         stdout: '',
         stderr: '',
@@ -4191,7 +4197,7 @@ describe('ActionExecutor', () => {
       } as any);
 
       expect(runCommandSpy).toHaveBeenCalledWith(
-        'echo hello > output.txt',
+        "echo hello '>' output.txt",
         [],
         '/repo',
         expect.objectContaining({ shell: true })
@@ -4199,7 +4205,7 @@ describe('ActionExecutor', () => {
       runCommandSpy.mockRestore();
     });
 
-    it('uses shell for glob patterns in args', async () => {
+    it('keeps glob patterns in args literal', async () => {
       const runCommandSpy = vi.spyOn(commandActions, 'runCommand').mockResolvedValue({
         stdout: 'file1.ts file2.ts',
         stderr: '',
@@ -4214,7 +4220,7 @@ describe('ActionExecutor', () => {
       } as any);
 
       expect(runCommandSpy).toHaveBeenCalledWith(
-        'ls *.ts',
+        "ls '*.ts'",
         [],
         '/repo',
         expect.objectContaining({ shell: true })

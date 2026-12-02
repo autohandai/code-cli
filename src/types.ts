@@ -622,7 +622,7 @@ export interface RunConfigOverlaySnapshot {
 
 export interface ShellSettings {
   executable?: string;
-  dialect?: 'posix' | 'cmd' | 'powershell';
+  dialect?: 'posix' | 'fish' | 'cmd' | 'powershell';
   /** Environment inherited by commands Autohand runs; see docs/config-reference.md. */
   env?: {
     inherit?: 'all' | 'essential' | 'none';
@@ -1782,7 +1782,7 @@ export type AgentAction =
     }
   | { type: 'set_hook_enabled'; event: HookEvent; index: number; enabled: boolean }
   | { type: 'read_file'; path: string; offset?: number; limit?: number }
-  | { type: 'write_file'; path: string; contents?: string; content?: string }
+  | { type: 'write_file'; path: string; contents: string }
   | { type: 'append_file'; path: string; contents?: string; content?: string }
   | { type: 'apply_patch'; path: string; patch?: string; diff?: string }
   | {

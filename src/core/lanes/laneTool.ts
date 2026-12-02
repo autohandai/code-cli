@@ -49,6 +49,12 @@ export function syncLaneTool(toolManager: LaneToolRegistry, enabled: boolean): v
   if (definition) toolManager.register(withLaneOption(definition, enabled));
 }
 
+export function laneHandOffInstruction(goalLane: boolean): string {
+  return goalLane
+    ? 'Continue independent work, then yield for the lane reports before verifying the goal.'
+    : 'Do not wait for it, poll it, or repeat its work: carry on with the user.';
+}
+
 const LANE_ARGUMENTS = '`agent_name`, a self-contained `task` (the lane does not see this conversation), `lane_name` (short kebab-case, for example `flaky-test`) and `lane_description` (one line)';
 
 /**
@@ -68,8 +74,9 @@ export function lanesPromptSection(definitions: readonly ToolDefinition[], optio
     '### Lanes',
     'A lane is a named background agent that works on one task in parallel while this conversation continues. Open one only when the user asks for it, for example "open a new lane and fix the flaky test".',
     ...howToOpen,
-    `The call returns immediately. Tell the user the lane is open and continue; never wait for a lane, poll it, or redo its work. At most ${MAX_ACTIVE_LANES} lanes run at once and they share this working tree, so give parallel lanes separate files.`,
-    'A finished lane reports back in a later message. Summarize that report for the user and verify its claims before relying on them.',
+    `The call returns immediately. Tell the user the lane is open and continue the conversation. At most ${MAX_ACTIVE_LANES} lanes run at once and they share this working tree, so give parallel lanes separate files.`,
+    `Outside an active goal: ${laneHandOffInstruction(false)} Under an active goal: ${laneHandOffInstruction(true)}`,
+    'Summarize the lane report for the user and verify its claims before relying on them.',
     '',
   ];
 }

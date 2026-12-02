@@ -75,6 +75,36 @@ describe('PermissionManager', () => {
   });
 
   describe('basic permission checks', () => {
+    it('applies imported prefixes to simple argv with spaces while enforcing denies', () => {
+      const manager = new PermissionManager({ settings: {
+        allowList: ['run_command:git commit*'], denyList: ['run_command:rm*'],
+        importedClaudeRules: [
+          { pattern: 'run_command:git commit*', kind: 'command-prefix', action: 'allow' },
+          { pattern: 'run_command:rm*', kind: 'command-prefix', action: 'deny' },
+        ],
+      } });
+      const check = (command: string, args: string[]) => manager.checkPermission({ tool: 'run_command', command, args });
+      expect(check('git', ['commit', '-m', 'fix bug'])).toMatchObject({ allowed: true, reason: 'allow_list' });
+      expect(check('rm', ['-rf', 'x'])).toMatchObject({ allowed: false, reason: 'deny_list' });
+      expect(check('git', ['commit', '-m', 'fix; rm -rf /']).allowed).toBe(false);
+      expect(check('git', ['commit', '-m', 'first; second'])).toMatchObject({ allowed: false, reason: 'deny_list' });
+      expect(check('git', ['commit -m', 'fix bug']).allowed).toBe(false);
+    });
+
+    it('keeps existing deny patterns effective for arguments that now require quotes', () => {
+      const manager = new PermissionManager({ mode: 'unrestricted', denyList: ['run_command:tool private file'] });
+      expect(manager.checkPermission({ tool: 'run_command', command: 'cat', args: ['my key.pem'] }).reason).toBe('blacklisted');
+      expect(manager.checkPermission({ tool: 'run_command', command: 'tool', args: ['private file'] }).reason).toBe('deny_list');
+    });
+
+    it('remembers exactly the approved argument boundaries', async () => {
+      const manager = new PermissionManager({ settings: { rememberSession: true } });
+      const context = { tool: 'run_command', command: 'node', args: ['one two'] };
+      await manager.recordDecision(context, true);
+      expect(manager.checkPermission(context).allowed).toBe(true);
+      expect(manager.checkPermission({ ...context, args: ['one', 'two'] }).allowed).toBe(false);
+    });
+
     it('allows allowList patterns', () => {
       const manager = new PermissionManager({
         settings: {

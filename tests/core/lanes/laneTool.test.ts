@@ -126,6 +126,12 @@ const lanesSectionOf = (prompt: string): string => {
 };
 
 describe('lanes in the system prompt', () => {
+  it('scopes the hand-off instructions in the session prompt to lane ownership', () => {
+    const section = lanesPromptSection([withLaneOption(delegateTask(), true)]).join('\n');
+    expect(section).toMatch(/outside an active goal[^.]*Do not wait for it, poll it, or repeat its work: carry on with the user/i);
+    expect(section).toMatch(/under an active goal[^.]*yield for the lane reports/i);
+  });
+
   it('has no section unless delegate_task carries the lane option', () => {
     expect(lanesPromptSection(DEFAULT_TOOL_DEFINITIONS)).toEqual([]);
     expect(lanesPromptSection([])).toEqual([]);
