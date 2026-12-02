@@ -424,18 +424,25 @@ export async function ensureNodePtyHelperExecutable(
     path.join('build', 'Debug'),
     path.join('prebuilds', `${platform}-${architecture}`),
   ];
-  let repairedHelper = false;
+  // node-pty builds spawn-helper only for macOS; elsewhere pty.node forks the child itself.
+  const requiresHelper = platform === 'darwin';
+  let foundUsableBuild = false;
 
   for (const nativeDirectory of nativeDirectories) {
     const directory = path.join(nodePtyRoot, nativeDirectory);
 
     try {
-      const [nativeModule, helper] = await Promise.all([
-        stat(path.join(directory, 'pty.node')),
-        stat(path.join(directory, 'spawn-helper')),
-      ]);
+      const nativeModule = await stat(path.join(directory, 'pty.node'));
+      if (!nativeModule.isFile()) {
+        continue;
+      }
+      if (!requiresHelper) {
+        foundUsableBuild = true;
+        continue;
+      }
 
-      if (!nativeModule.isFile() || !helper.isFile()) {
+      const helper = await stat(path.join(directory, 'spawn-helper'));
+      if (!helper.isFile()) {
         continue;
       }
 
@@ -446,7 +453,7 @@ export async function ensureNodePtyHelperExecutable(
         await chmod(helperPath, (helper.mode & 0o7777) | 0o111);
         await access(helperPath, constants.X_OK);
       }
-      repairedHelper = true;
+      foundUsableBuild = true;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
         continue;
@@ -456,7 +463,7 @@ export async function ensureNodePtyHelperExecutable(
     }
   }
 
-  return repairedHelper;
+  return foundUsableBuild;
 }
 
 async function defaultNodePtyLoader(): Promise<NodePtyModule | null> {
@@ -823,7 +830,9 @@ export async function executeStreamingShellCommand(
       if (settled) return;
       settled = true;
       cleanup();
-      resolve(result);
+      // Like runCommand, return only once the coordinator has recorded who owns the process.
+      if (coordinated) void coordinated.started.then(() => resolve(result), reject);
+      else resolve(result);
     };
     function handleAbort(): void {
       if (settled) return;
