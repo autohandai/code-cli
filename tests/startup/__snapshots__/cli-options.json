@@ -2030,5 +2030,28 @@
         "defaultValue": null
       }
     ]
+  },
+  {
+    "command": "autohand web",
+    "options": [
+      {
+        "flags": "--account <id>",
+        "required": true,
+        "optional": false,
+        "variadic": false,
+        "negate": false,
+        "hasDefault": false,
+        "defaultValue": null
+      },
+      {
+        "flags": "--no-open",
+        "required": false,
+        "optional": false,
+        "variadic": false,
+        "negate": true,
+        "hasDefault": false,
+        "defaultValue": null
+      }
+    ]
   }
 ]
