@@ -50,6 +50,7 @@ vi.mock('../../../src/ui/rawMode.js', () => ({
 }));
 
 import { InkRenderer } from '../../../src/ui/ink/InkRenderer.js';
+import { repaintInPlace } from '../../../src/ui/ink/inPlaceRepaint.js';
 
 describe('terminal resize painting', () => {
   async function withInteractiveTerminal(run: (writes: string[], failNextWrite: (error: Error) => void) => Promise<void>, writeResult = true): Promise<void> {
@@ -106,6 +107,29 @@ describe('terminal resize painting', () => {
         expect(writes).toHaveLength(0);
         await Promise.resolve();
         expect(writes).toEqual(['\x1b[?2026h\x1b[2Kcomplete frame\x1b[?2026l']);
+      } finally {
+        await renderer.stop();
+      }
+    });
+  });
+
+  it('repaints Ink\'s clear, console output and frame writes in place as one synchronized paint', async () => {
+    await withInteractiveTerminal(async writes => {
+      const renderer = new InkRenderer({ fullScreenMode: false, onInstruction: () => {}, onEscape: () => {}, onCtrlC: () => {} });
+      try {
+        renderer.start();
+        await Promise.resolve();
+        writes.length = 0;
+        process.stdout.write('\x1b[?2026h');
+        process.stdout.write('\x1b[2K\x1b[1A\x1b[2K\x1b[1A\x1b[2K\x1b[G');
+        process.stdout.write('Sub-agent starting\n');
+        process.stdout.write('● main\nlane row\n');
+        process.stdout.write('\x1b[?2026l');
+        await Promise.resolve();
+        expect(writes).toEqual([
+          `\x1b[?2026h${repaintInPlace('\x1b[2K\x1b[1A\x1b[2K\x1b[1A\x1b[2K\x1b[GSub-agent starting\n● main\nlane row\n', 120)}\x1b[?2026l`,
+        ]);
+        expect(writes[0]).not.toContain('\x1b[2K');
       } finally {
         await renderer.stop();
       }
@@ -239,7 +263,8 @@ describe('terminal resize painting', () => {
         const frame = writes.join('');
         expect(frame).toContain('\x1b[H');
         expect(writes).toHaveLength(1);
-        expect(writes[0]).toContain('\x1b[Hresized frame');
+        // The whole synchronized frame is prepared at once, so the reset precedes Ink's hide-caret escape.
+        expect(writes[0]).toContain('\x1b[H\x1b[?25lresized frame');
         expect(frame.indexOf('\x1b[?2026h')).toBeLessThan(frame.indexOf('\x1b[H'));
         expect(frame.indexOf('resized frame')).toBeLessThan(frame.lastIndexOf('\x1b[?2026l'));
         writes.length = 0;

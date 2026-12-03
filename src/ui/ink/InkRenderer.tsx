@@ -46,6 +46,7 @@ import { inkRenderOptions } from '../inkRenderOptions.js';
 import { stripAnsiCodes } from '../displayUtils.js';
 import { TIP_ROTATION_MS } from '../tips.js';
 import { fitsIdleTip, idleTipWidth } from './TipLine.js';
+import { repaintInPlace } from './inPlaceRepaint.js';
 import { safeSetRawMode } from '../rawMode.js';
 import type { ChatLogMessage } from '../../session/chatLog.js';
 import { writeAutohandDebugLine } from '../../utils/debugLog.js';
@@ -441,6 +442,17 @@ function patchStdoutForSyncOutput(preparePaint: (paint: string) => string, shoul
   let callbacks: Array<(error?: Error | null) => void> = [];
   let flushQueued = false;
   let inkFrameActive = false;
+  // Ink clears its region, prints console or <Static> output and repaints the
+  // frame in separate writes; the paint is only repainted in place as a whole.
+  let inkFrame = '';
+
+  const endInkFrame = (): void => {
+    if (!inkFrame) return;
+    const content = Buffer.from(preparePaint(repaintInPlace(inkFrame, process.stdout.columns || 80)), 'utf8');
+    inkFrame = '';
+    chunks.push(content);
+    pendingBytes += content.length;
+  };
 
   const flush = (): boolean => {
     flushQueued = false;
@@ -469,11 +481,13 @@ function patchStdoutForSyncOutput(preparePaint: (paint: string) => string, shoul
         typeof encodingOrCallback === 'function' ? encodingOrCallback : callback);
     }
     if (str === '\x1b[?2026h') inkFrameActive = true;
-    else if (str === '\x1b[?2026l') inkFrameActive = false;
+    else if (str === '\x1b[?2026l') {
+      inkFrameActive = false;
+      endInkFrame();
+    } else if (inkFrameActive) inkFrame += str;
     else {
-      const prepared = inkFrameActive ? preparePaint(str) : str;
-      const content = prepared !== str || typeof chunk === 'string'
-        ? Buffer.from(prepared, typeof encodingOrCallback === 'string' ? encodingOrCallback : 'utf8')
+      const content = typeof chunk === 'string'
+        ? Buffer.from(chunk, typeof encodingOrCallback === 'string' ? encodingOrCallback : 'utf8')
         : Buffer.from(chunk);
       chunks.push(content);
       pendingBytes += content.length;
@@ -492,6 +506,7 @@ function patchStdoutForSyncOutput(preparePaint: (paint: string) => string, shoul
 
   return () => {
     try {
+      endInkFrame();
       flush();
     } finally {
       process.stdout.write = originalWrite;
