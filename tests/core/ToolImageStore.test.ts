@@ -365,6 +365,8 @@ describe('ToolImageStore', () => {
 
   it('cancels promptly while the image decoder is still running', async () => {
     const imagePath = await screenshot();
+    // Images within 1600px are attached as-is; only an oversized one reaches the decoder.
+    await fs.writeFile(imagePath, await sharp({ create: { width: 2400, height: 1200, channels: 3, background: '#00ff00' } }).png().toBuffer());
     const png = await fs.readFile(imagePath);
     let finishDecode: ((value: Buffer) => void) | undefined;
     const decoder = vi.spyOn(sharp.prototype, 'toBuffer').mockImplementationOnce(() => new Promise<Buffer>(resolve => { finishDecode = resolve; }));
