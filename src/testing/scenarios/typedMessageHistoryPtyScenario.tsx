@@ -8,6 +8,7 @@ import { Box, Text, render } from 'ink';
 import { AgentUI, createInitialUIState, type AgentUIState } from '../../ui/ink/AgentUI.js';
 import { I18nProvider } from '../../ui/i18n/index.js';
 import { ThemeProvider } from '../../ui/theme/ThemeContext.js';
+import { safeSetRawMode } from '../../ui/rawMode.js';
 
 function HistoryScenario() {
   const [state, setState] = useState<AgentUIState>(() => ({
@@ -31,4 +32,6 @@ function HistoryScenario() {
   </Box></ThemeProvider></I18nProvider>;
 }
 
+// Mirrors InkRenderer.start: raw mode before the first paint, so keys typed at once stay raw.
+safeSetRawMode(process.stdin, true);
 render(<HistoryScenario />, { exitOnCtrlC: false });

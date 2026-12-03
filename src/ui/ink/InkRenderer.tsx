@@ -618,9 +618,13 @@ export class InkRenderer {
 
       this.syncTips();
 
+      // Ink turns on raw mode in an effect after its first paint. Keys typed in between are
+      // cooked by the terminal, so an Enter arrives as Ctrl+J and becomes a newline.
+      safeSetRawMode(process.stdin, true);
       this.instance = this.mountAgentUI();
       this.lifecycle.send('start');
     } catch (error) {
+      if (!this.instance) safeSetRawMode(process.stdin, false);
       void this.stop().catch(() => undefined);
       this.releaseScreen?.();
       this.releaseScreen = undefined;

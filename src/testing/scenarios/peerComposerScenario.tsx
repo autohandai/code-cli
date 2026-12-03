@@ -3,6 +3,7 @@ import { render } from 'ink';
 import { createPeerHarness } from './peerCommunicationHarness.js';
 import { AgentUI, createInitialUIState } from '../../ui/ink/AgentUI.js';
 import { ThemeProvider } from '../../ui/theme/ThemeContext.js';
+import { safeSetRawMode } from '../../ui/rawMode.js';
 import { I18nProvider } from '../../ui/i18n/index.js';
 import { readInstruction, promptSuspend, getActiveTextBuffer, type PromptDraft } from '../../ui/inputPrompt.js';
 import { mkdir } from 'node:fs/promises';
@@ -48,6 +49,8 @@ if (process.argv.includes('--fallback')) {
     if (result && result !== 'ABORT') throw new Error('Direct messages must bypass the model');
   } finally { if (suspension) clearInterval(suspension); await harness.close(); }
 } else {
+// Mirrors InkRenderer.start: raw mode before the first paint, so keys typed at once stay raw.
+safeSetRawMode(process.stdin, true);
 const instance = render(<I18nProvider><ThemeProvider><AgentUI
   state={{ ...createInitialUIState(), isWorking: true }}
   peerScopes={['workspace', 'repository', 'machine']}
