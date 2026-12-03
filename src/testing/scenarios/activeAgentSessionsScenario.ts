@@ -156,11 +156,16 @@ function terminalRows(session: Session): string[] {
   return data.lines.slice(-data.rows).map((line) => line.spans.map((span) => span.text).join(''));
 }
 
+/** The header and its zero counts render before the list loads, so readiness means the rows are listed. */
+export function isSessionCenterReady(text: string): boolean {
+  return text.includes('Agent sessions') && text.includes('enter open') && text.includes('Inactive ') && !text.includes('Loading sessions');
+}
+
 async function openSessionCenter(session: Session): Promise<string> {
   await session.type('/agents');
   await session.text({ timeout: 10_000, waitFor: (text) => text.includes('/agents') });
   await session.press('enter');
-  return session.text({ timeout: 15_000, waitFor: (text) => text.includes('Agent sessions') && text.includes('enter open') && text.includes('Inactive ') });
+  return session.text({ timeout: 15_000, waitFor: isSessionCenterReady });
 }
 
 async function selectSessionRow(session: Session, title: string): Promise<string> {

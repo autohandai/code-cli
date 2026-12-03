@@ -7,7 +7,7 @@ import type { Session } from 'tuistory';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   BARE_SEARCH_CALL_ID, LANE_DESCRIPTION, LANE_NAME, LANE_REPORT_REPLY, OPEN_LANE_CALL_ID,
-  laneTurns, laneTurnsAfterBareSearch, lanesListRows, submitLanePrompt,
+  laneTurns, laneTurnsAfterBareSearch, lanesListRows, submitLanePrompt, waitForLanesListRows,
 } from '../../src/testing/scenarios/cliLanesScenario.js';
 import {
   createMockAutohandAINativeSequenceServer, createTempAutohandHome, exitInteractive,
@@ -57,8 +57,7 @@ describe('cli_lanes experiment', () => {
     const { session, server } = await launch(true, laneTurns());
     await submitLanePrompt(session);
 
-    await session.waitForText(`○ ${LANE_NAME}`, { timeout: 30_000 });
-    const running = await lanesListRows(session);
+    const running = await waitForLanesListRows(session, `○ ${LANE_NAME}`);
     expect(running[0]).toBe('● main');
     expect(running[1]).toContain(LANE_DESCRIPTION);
     expect(running[1]).toMatch(/\d+s/);
