@@ -530,7 +530,8 @@ describe('full-screen renderer lifecycle', () => {
         expect(frame).not.toMatch(/\x1b\[(?:[023])?J/u);
         expect(frame).toContain('\x1b[1;1H\x1b[2K');
         expect(writes).toHaveLength(1);
-        expect(writes[0]).toContain('\x1b[Hresized frame');
+        // The whole synchronized frame is prepared at once, so the reset precedes Ink's hide-caret escape.
+        expect(writes[0]).toContain('\x1b[H\x1b[?25lresized frame');
         expect(frame.indexOf('\x1b[?2026h')).toBeLessThan(frame.indexOf('\x1b[1;1H\x1b[2K'));
         expect(frame.indexOf('resized frame')).toBeLessThan(frame.lastIndexOf('\x1b[?2026l'));
         writes.length = 0;

@@ -3,7 +3,7 @@
  * Copyright 2025 Autohand AI LLC
  * SPDX-License-Identifier: Apache-2.0
  */
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import React from 'react';
 import { render } from 'ink-testing-library';
 import { InkRenderer } from '../../src/ui/ink/InkRenderer.js';
@@ -95,6 +95,18 @@ function createInteractionModeAgent(options: AgentRuntime['options'] = {}): {
 }
 
 describe('agent startup and active input UI', () => {
+  // Agents built here refresh remote feature flags. A live response landing during a
+  // fake-timer test schedules undici timers on the fake clock, so no test reaches the network.
+  const network = vi.fn(async () => { throw new Error('Network is disabled in agent startup UI tests'); });
+  beforeEach(() => { network.mockClear(); vi.stubGlobal('fetch', network); });
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it('keeps agent construction off the network', async () => {
+    createInteractionModeAgent();
+    await vi.waitFor(() => expect(network).toHaveBeenCalled());
+    expect(network.mock.calls.map(([url]) => String(url))).toEqual([expect.stringContaining('/v1/feature-flags/evaluate')]);
+  });
+
   it.each(['allow:read_file', 'deny:run_command'])(
     'preserves granular startup YOLO policy %s instead of broadening it to allow all',
     (yoloPattern) => {

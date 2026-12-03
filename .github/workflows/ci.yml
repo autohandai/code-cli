@@ -188,11 +188,13 @@ jobs:
           AUTOHAND_BUILD_GIT_COMMIT: ${{ github.sha }}
         run: |
           mkdir -p binaries
-          bun scripts/compile-cli.mjs native ./binaries/autohand-test
+          # See release.yml's Compile binary step: node-llama-cpp's dynamic
+          # platform-binary resolution can't be statically bundled.
+          bun build ./src/index.ts --compile --external node-llama-cpp '--env=AUTOHAND_BUILD_*' --outfile ./binaries/autohand-test
 
       - name: Verify standalone screenshot processing
         if: runner.os == 'macOS'
-        run: bun run test -- tests/ci/compiledMacImage.test.ts
+        run: bun scripts/verify-compiled-tool-images.ts
 
       - name: Verify fresh alpha installation
         if: runner.os != 'Windows'

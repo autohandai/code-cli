@@ -7,8 +7,9 @@ import type { Session } from 'tuistory';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   BARE_SEARCH_CALL_ID, LANE_DESCRIPTION, LANE_NAME, LANE_REPORT_REPLY, OPEN_LANE_CALL_ID,
-  laneTurns, laneTurnsAfterBareSearch, lanesListRows, submitLanePrompt,
+  laneTurns, laneTurnsAfterBareSearch, lanesListRows, submitLanePrompt, waitForLanesListRows,
 } from '../../src/testing/scenarios/cliLanesScenario.js';
+import { inspectIntermediateScreens } from '../../src/testing/assertions/terminalFrames.js';
 import {
   createMockAutohandAINativeSequenceServer, createTempAutohandHome, exitInteractive,
   launchBuiltAutohand, type MockNativeToolServer, type TuistoryTempState,
@@ -57,8 +58,7 @@ describe('cli_lanes experiment', () => {
     const { session, server } = await launch(true, laneTurns());
     await submitLanePrompt(session);
 
-    await session.waitForText(`○ ${LANE_NAME}`, { timeout: 30_000 });
-    const running = await lanesListRows(session);
+    const running = await waitForLanesListRows(session, `○ ${LANE_NAME}`);
     expect(running[0]).toBe('● main');
     expect(running[1]).toContain(LANE_DESCRIPTION);
     expect(running[1]).toMatch(/\d+s/);
@@ -74,6 +74,30 @@ describe('cli_lanes experiment', () => {
     const openResult = requests.flat().find(message => message.role === 'tool' && message.tool_call_id === OPEN_LANE_CALL_ID)?.content ?? '';
     expect(openResult).toContain(`Lane \\"${LANE_NAME}\\" is open and running in the background`);
     expect(requests.at(-1)?.some(message => message.role === 'user' && message.content?.includes(`Lane "${LANE_NAME}"`))).toBe(true);
+
+    await exitInteractive(session);
+  });
+
+  it('never shows a screen without the lanes list while the lane runs, even between writes', async () => {
+    const { session } = await launch(true, laneTurns());
+    await submitLanePrompt(session);
+    await session.waitForText(`✓ ${LANE_NAME}`, { timeout: 30_000 });
+
+    const screens = { inspected: 0, withoutLanes: [] as string[] };
+    let laneOpen = false;
+    inspectIntermediateScreens(session.getRawOutput(), session.currentCols, session.currentRows, screen => {
+      if (screen.includes(`✓ ${LANE_NAME}`)) laneOpen = false;
+      else if (screen.includes(`○ ${LANE_NAME}`)) laneOpen = true;
+      if (!laneOpen) return;
+      screens.inspected += 1;
+      const rows = screen.split('\n').map(row => row.trim());
+      const main = rows.lastIndexOf('● main');
+      if (main < 0 || !rows[main + 1]?.includes(LANE_DESCRIPTION)) screens.withoutLanes.push(screen);
+    });
+
+    expect(screens.inspected).toBeGreaterThan(100);
+    expect(screens.withoutLanes.slice(0, 1)).toEqual([]);
+    expect(screens.withoutLanes).toHaveLength(0);
 
     await exitInteractive(session);
   });

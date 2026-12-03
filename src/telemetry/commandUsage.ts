@@ -89,6 +89,8 @@ export async function reportCliCommand(options: {
         knownSubcommands: options.knownSubcommands ?? rest.slice(0, 1),
         surface: 'cli',
       }),
+      // The command has finished; the next interactive session uploads the queued report.
+      { upload: false },
     );
   } catch {
     // Reporting a command must never be the reason a command fails.

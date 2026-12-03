@@ -19,6 +19,30 @@ export async function readTerminalWriteTrace(file: string): Promise<TerminalWrit
   });
 }
 
+/**
+ * Replays raw PTY output into a fresh terminal and passes `inspect` every screen
+ * a terminal without synchronized output could show: the screen before each
+ * escape sequence, carriage return and line feed is applied, and the last one.
+ * Mid-write states are deterministic here, whatever chunks the PTY delivered.
+ */
+export function inspectIntermediateScreens(output: string, columns: number, rows: number, inspect: (screen: string) => void): void {
+  const terminal = new PersistentTerminal({ cols: columns, rows });
+  try {
+    let start = 0;
+    for (let index = 0; index <= output.length; index++) {
+      const character = output[index];
+      if (character !== undefined && character !== '\x1b' && character !== '\r' && character !== '\n') continue;
+      if (index > start) {
+        terminal.feed(output.slice(start, index));
+        start = index;
+        inspect(terminal.getText());
+      }
+    }
+  } finally {
+    terminal.destroy();
+  }
+}
+
 export interface PublishedTerminalFrame {
   columns: number;
   rows: number;

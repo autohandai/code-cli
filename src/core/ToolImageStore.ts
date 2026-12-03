@@ -7,9 +7,9 @@ import fs from 'node:fs/promises';
 import { constants, type Stats } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import type sharpDefault from 'sharp';
-import type { Sharp } from 'sharp';
 import { COMPUTER_USE_TOOL_PREFIX } from '../computer/computerUseOutput.js';
+import { readImageHeader } from '../utils/imageHeader.js';
+import { shrinkImage as defaultShrinkImage, type ImageShrinker } from '../utils/imageShrink.js';
 import type {
   ContentPart,
   LLMMessage,
@@ -31,13 +31,35 @@ const MAX_COMPUTER_USE_IMAGE_BYTES = 512 * 1024;
 const MAX_IMAGE_LABEL_LENGTH = 200;
 const TOOL_IMAGE_REF = /^tool-image:[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+const MAX_IMAGE_SIDE = 1600;
+const MAX_INPUT_PIXELS = 16_000_000;
+const LONGEST_DATA_URL_PREFIX = 'data:image/jpeg;base64,'.length;
+const FORMAT_NAMES: Record<ToolImageMimeType, string> = {
+  'image/png': 'PNG',
+  'image/jpeg': 'JPEG',
+  'image/gif': 'GIF',
+  'image/webp': 'WebP',
+};
 
-interface StoredImage {
+export interface ToolImageStoreOptions {
+  /** Resizes images that exceed the side or byte limits. Defaults to sharp, then the embedded WebAssembly codec; see {@link ImageShrinker}. */
+  shrinkImage?: ImageShrinker;
+}
+
+interface EncodedImage {
   label: string;
   url: string;
   bytes: number;
+  width: number;
+  height: number;
+}
+
+interface StoredImage extends EncodedImage {
   sequence: number;
 }
+
+/** An image either encodes for the model, or is left out with a note the tool observation carries. */
+type EncodeOutcome = { image: EncodedImage } | { note: string };
 
 async function inspectEvidencePath(root: string, relativePath: string): Promise<Stats[]> {
   let current = root;
@@ -56,55 +78,8 @@ async function inspectEvidencePath(root: string, relativePath: string): Promise<
   return entries;
 }
 
-// Sessions without image attachments do not need to initialize the image codec.
-async function loadSharp(): Promise<typeof sharpDefault> {
-  const mod = await import('sharp');
-  return mod.default;
-}
-
-async function compressImage(input: Buffer, signal?: AbortSignal): Promise<Buffer> {
-  signal?.throwIfAborted();
-  const sharp = await loadSharp();
-  const pipeline = sharp(input, { limitInputPixels: 16_000_000, failOn: 'error' })
-    .resize(1600, 1600, { fit: 'inside', withoutEnlargement: true })
-    .png({ compressionLevel: 9 })
-    .timeout({ seconds: 5 });
-  return renderImage(pipeline, signal);
-}
-
-async function renderImage(pipeline: Sharp, signal?: AbortSignal): Promise<Buffer> {
-  signal?.throwIfAborted();
-  const compression = pipeline.toBuffer();
-  if (!signal) return compression;
-  let interrupt: () => void = () => {};
-  const interrupted = new Promise<never>((_resolve, reject) => {
-    interrupt = () => {
-      pipeline.destroy();
-      reject(new Error('Tool image attachment was cancelled.'));
-    };
-    signal.addEventListener('abort', interrupt, { once: true });
-    if (signal.aborted) interrupt();
-  });
-  try {
-    return await Promise.race([compression, interrupted]);
-  } finally {
-    signal.removeEventListener('abort', interrupt);
-  }
-}
-
-async function boundComputerUseImage(image: StoredImage, signal?: AbortSignal): Promise<StoredImage> {
-  if (image.bytes <= MAX_COMPUTER_USE_IMAGE_BYTES) return image;
-  const sharp = await loadSharp();
-  const input = Buffer.from(image.url.slice(image.url.indexOf(',') + 1), 'base64');
-  for (const quality of [85, 65, 45, 25]) {
-    const jpeg = await renderImage(sharp(input, { limitInputPixels: 16_000_000, failOn: 'error' })
-      .flatten({ background: '#ffffff' }).jpeg({ quality })
-      .timeout({ seconds: 5 }), signal);
-    const url = `data:image/jpeg;base64,${jpeg.toString('base64')}`;
-    const bytes = Buffer.byteLength(url, 'utf8');
-    if (bytes <= MAX_COMPUTER_USE_IMAGE_BYTES) return { ...image, url, bytes };
-  }
-  throw new Error('Computer Use screenshot exceeds the encoded image budget; request a smaller capture.');
+function toDataUrl(data: Buffer, mimeType: ToolImageMimeType): string {
+  return `data:${mimeType};base64,${data.toString('base64')}`;
 }
 
 function decodeBase64Image(data: string): Buffer {
@@ -157,12 +132,17 @@ export class ToolImageStore {
   private readonly requested = new WeakSet<MultimodalMessage>();
   private sequence = 0;
 
-  constructor(private readonly workspaceRoot: string) {}
+  private readonly shrinkImage: ImageShrinker;
+
+  constructor(private readonly workspaceRoot: string, options: ToolImageStoreOptions = {}) {
+    this.shrinkImage = options.shrinkImage ?? defaultShrinkImage;
+  }
 
   async register(images: readonly ToolImageInput[], signal?: AbortSignal): Promise<ToolImageRegistrationResult> {
     try {
       signal?.throwIfAborted();
       const retained: StoredImage[] = [];
+      const notes: string[] = [];
       for (const [index, image] of selectAtMostThree(images).entries()) {
         if (!['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(image.mimeType)) {
           throw new Error('Inline image MIME type is unsupported.');
@@ -171,15 +151,13 @@ export class ToolImageStore {
         if (!hasMimeSignature(input, image.mimeType)) {
           throw new Error(`Inline image bytes do not match ${image.mimeType}.`);
         }
-        const png = await compressImage(input, signal);
+        const outcome = await this.encode(input, image.mimeType, normalizeImageLabel(image.label, `Tool image ${index + 1}`), signal);
         signal?.throwIfAborted();
-        const url = `data:image/png;base64,${png.toString('base64')}`;
-        retained.push({
-          label: normalizeImageLabel(image.label, `Tool image ${index + 1}`),
-          url,
-          bytes: Buffer.byteLength(url, 'utf8'),
-          sequence: ++this.sequence,
-        });
+        if ('note' in outcome) {
+          notes.push(outcome.note);
+          continue;
+        }
+        retained.push({ ...outcome.image, sequence: ++this.sequence });
         if (retained.reduce((total, entry) => total + entry.bytes, 0) > MAX_RETAINED_BYTES) {
           throw new Error('Selected tool images exceed the 8 MiB attachment size limit.');
         }
@@ -190,7 +168,7 @@ export class ToolImageStore {
         return ref;
       });
       this.trimToBudget();
-      return { refs };
+      return notes.length === 0 ? { refs } : { refs, error: notes.join(' ') };
     } catch (error) {
       return {
         refs: [],
@@ -211,9 +189,14 @@ export class ToolImageStore {
         const image = this.registered.get(ref);
         return image ? [image] : [];
       });
+      const notes: string[] = [];
       if (message.name?.startsWith(COMPUTER_USE_TOOL_PREFIX)) {
         const bounded: StoredImage[] = [];
-        for (const image of images) bounded.push(await boundComputerUseImage(image, signal));
+        for (const image of images) {
+          const outcome = await this.boundComputerUseImage(image, signal);
+          if ('note' in outcome) notes.push(outcome.note);
+          else bounded.push({ ...outcome.image, sequence: image.sequence });
+        }
         images = bounded;
       }
       signal?.throwIfAborted();
@@ -224,9 +207,10 @@ export class ToolImageStore {
         this.trimComputerUseObservations();
         this.trimToBudget();
       }
-      return missing.length === 0
-        ? { attached: images.length }
-        : { attached: images.length, error: `${missing.length} tool image${missing.length === 1 ? ' is' : 's are'} unavailable under runtime retention limits.` };
+      if (missing.length > 0) {
+        notes.push(`${missing.length} tool image${missing.length === 1 ? ' is' : 's are'} unavailable under runtime retention limits.`);
+      }
+      return notes.length === 0 ? { attached: images.length } : { attached: images.length, error: notes.join(' ') };
     } catch (error) {
       return {
         attached: 0,
@@ -242,13 +226,17 @@ export class ToolImageStore {
       if (message.role !== 'tool') throw new Error('Only tool observations can carry evidence images.');
       const root = await fs.realpath(this.workspaceRoot);
       const images: StoredImage[] = [];
+      const notes: string[] = [];
       const selected = selectAtMostThree(imagePaths);
       for (const imagePath of new Set(selected)) {
         const { input, relativePath } = await this.readEvidenceImage(root, imagePath, signal);
-        const png = await compressImage(input, signal);
+        const outcome = await this.encode(input, 'image/png', relativePath, signal);
         signal?.throwIfAborted();
-        const url = `data:image/png;base64,${png.toString('base64')}`;
-        images.push({ label: relativePath, url, bytes: Buffer.byteLength(url, 'utf8'), sequence: ++this.sequence });
+        if ('note' in outcome) {
+          notes.push(outcome.note);
+          continue;
+        }
+        images.push({ ...outcome.image, sequence: ++this.sequence });
         if (images.reduce((total, image) => total + image.bytes, 0) > MAX_RETAINED_BYTES) {
           throw new Error('Selected evidence images exceed the 8 MiB attachment size limit.');
         }
@@ -257,10 +245,57 @@ export class ToolImageStore {
       this.attachments.set(message, images);
       if (images.length > 0) this.requested.add(message);
       this.trimToBudget();
-      return { attached: images.length };
+      return notes.length === 0 ? { attached: images.length } : { attached: images.length, error: notes.join(' ') };
     } catch (error) {
       return { attached: 0, error: signal?.aborted ? 'Tool image attachment was cancelled.'
         : `Tool image attachment failed: ${error instanceof Error ? error.message : 'Unable to read evidence image.'}` };
+    }
+  }
+
+  /**
+   * Keeps an image's original bytes when it is already within the side and size limits, so
+   * the common case never needs a codec. Anything larger goes through {@link ImageShrinker};
+   * when that fails the image is left out with a note instead of failing the whole call.
+   */
+  private async encode(input: Buffer, mimeType: ToolImageMimeType, label: string, signal?: AbortSignal): Promise<EncodeOutcome> {
+    const header = readImageHeader(input);
+    if (!header || header.mimeType !== mimeType) throw new Error(`Image ${label} is not a readable ${FORMAT_NAMES[mimeType]} image.`);
+    const { width, height } = header;
+    if (width * height > MAX_INPUT_PIXELS) throw new Error(`Image ${label} (${width}×${height}) exceeds the input pixel limit.`);
+    const original = toDataUrl(input, mimeType);
+    if (Math.max(width, height) <= MAX_IMAGE_SIDE && Buffer.byteLength(original, 'utf8') <= MAX_RETAINED_BYTES) {
+      return { image: { label, url: original, bytes: Buffer.byteLength(original, 'utf8'), width, height } };
+    }
+    const shrunk = await this.tryShrink(input, { maxSide: MAX_IMAGE_SIDE }, signal);
+    if (!shrunk) {
+      return { note: `Image ${label} is ${width}×${height}; it could not be resized to ${MAX_IMAGE_SIDE}px in this build, so it was not attached.` };
+    }
+    return { image: { label, ...shrunk } };
+  }
+
+  private async boundComputerUseImage(image: StoredImage, signal?: AbortSignal): Promise<EncodeOutcome> {
+    if (image.bytes <= MAX_COMPUTER_USE_IMAGE_BYTES) return { image };
+    const input = Buffer.from(image.url.slice(image.url.indexOf(',') + 1), 'base64');
+    const maxBytes = Math.floor((MAX_COMPUTER_USE_IMAGE_BYTES - LONGEST_DATA_URL_PREFIX) / 4) * 3;
+    const shrunk = await this.tryShrink(input, { maxSide: MAX_IMAGE_SIDE, maxBytes }, signal);
+    if (!shrunk || shrunk.bytes > MAX_COMPUTER_USE_IMAGE_BYTES) {
+      return { note: `Image ${image.label} is ${image.width}×${image.height}; it could not be reduced to the ${MAX_COMPUTER_USE_IMAGE_BYTES / 1024} KiB Computer Use budget in this build, so it was not attached.` };
+    }
+    return { image: { ...image, ...shrunk } };
+  }
+
+  /** Runs the shrinker and checks its output; undefined means the image could not be shrunk. Cancellation still throws. */
+  private async tryShrink(input: Buffer, limits: { maxSide: number; maxBytes?: number }, signal?: AbortSignal): Promise<Omit<EncodedImage, 'label'> | undefined> {
+    try {
+      const { data, mimeType } = await this.shrinkImage(input, { ...limits, signal });
+      const header = readImageHeader(data);
+      if (!header || header.mimeType !== mimeType || Math.max(header.width, header.height) > limits.maxSide) return undefined;
+      if (limits.maxBytes !== undefined && data.length > limits.maxBytes) return undefined;
+      const url = toDataUrl(data, mimeType);
+      return { url, bytes: Buffer.byteLength(url, 'utf8'), width: header.width, height: header.height };
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      return undefined;
     }
   }
 

@@ -213,7 +213,9 @@ export class SkillRuntime {
     const entries = this.catalog();
     const parsed = typeof reference === 'string' ? parseSkillReference(reference) : reference;
     if (parsed) {
-      const matching = entries.filter(entry => identity(entry.reference) === identity(parsed));
+      // Same result as comparing identity() strings (encodeURIComponent is one-to-one) without
+      // formatting a URL per entry, which made every lookup cost a full catalog of string work.
+      const matching = entries.filter(entry => entry.reference.authority === parsed.authority && entry.reference.packageId === parsed.packageId);
       if (parsed.revision) return matching.find(entry => entry.reference.revision === parsed.revision)
         ?? matching.find(entry => !entry.reference.revision) ?? null;
       return matching[0] ?? null;

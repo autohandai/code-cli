@@ -9,6 +9,7 @@ import { InputLine } from '../../ui/ink/InputLine.js';
 import { StatusLine } from '../../ui/ink/StatusLine.js';
 import { I18nProvider } from '../../ui/i18n/index.js';
 import { ThemeProvider } from '../../ui/theme/ThemeContext.js';
+import { safeSetRawMode } from '../../ui/rawMode.js';
 
 function ComposerCaretScenario() {
   const [value, setValue] = useState('');
@@ -44,6 +45,8 @@ function ComposerCaretScenario() {
   );
 }
 
+// Mirrors InkRenderer.start: raw mode before the first paint, so keys typed at once stay raw.
+safeSetRawMode(process.stdin, true);
 const instance = render(
   <I18nProvider>
     <ThemeProvider>

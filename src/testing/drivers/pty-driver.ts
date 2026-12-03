@@ -6,6 +6,8 @@ export class PtyDriver {
   private output = '';
 
   launch(command: string, args: string[], options: { cwd?: string; cols?: number; rows?: number; env?: NodeJS.ProcessEnv } = {}): void {
+    // A relaunched driver must not match text from the previous session's screen.
+    this.output = '';
     this.terminal = spawn(command, args, {
       name: 'xterm-256color', cwd: options.cwd ?? process.cwd(),
       cols: options.cols ?? 120, rows: options.rows ?? 32,

@@ -56,8 +56,28 @@ export async function submitLanePrompt(session: Session): Promise<void> {
 }
 
 /** Screen rows from the `● main` row down, without the full-screen left gutter. */
-export async function lanesListRows(session: Session): Promise<string[]> {
-  const rows = (await session.text({ immediate: true, trimEnd: true })).split('\n');
+export function parseLanesListRows(text: string): string[] {
+  const rows = text.split('\n');
   const main = rows.findIndex(row => row.trim() === '● main');
   return main < 0 ? [] : rows.slice(main).map(row => row.trim()).filter(row => row !== '');
+}
+
+/**
+ * A running lane's timer repaints its row every second, so a single read can land mid-frame.
+ * The list is painted when `● main` is followed directly by the expected lane row.
+ */
+export function isLanesListPainted(text: string, laneRow: string): boolean {
+  const rows = parseLanesListRows(text);
+  return rows[0] === '● main' && (rows[1]?.startsWith(laneRow) ?? false);
+}
+
+export async function lanesListRows(session: Session): Promise<string[]> {
+  return parseLanesListRows(await session.text({ immediate: true, trimEnd: true }));
+}
+
+/** Waits for a complete frame of the lanes list showing `laneRow`, then returns its rows. */
+export async function waitForLanesListRows(session: Session, laneRow: string, timeout = 30_000): Promise<string[]> {
+  const text = await session.text({ timeout, trimEnd: true, waitFor: screen => isLanesListPainted(screen, laneRow) });
+  if (!isLanesListPainted(text, laneRow)) throw new Error(`Lanes list never showed "● main" above "${laneRow}". Screen:\n${text}`);
+  return parseLanesListRows(text);
 }

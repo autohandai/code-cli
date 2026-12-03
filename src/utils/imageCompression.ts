@@ -264,7 +264,15 @@ export async function compressImageBuffer(
     throw new Error('Image buffer is empty');
   }
 
-  const sharp = await getSharp();
+  let sharp: SharpConstructor;
+  try {
+    sharp = await getSharp();
+  } catch {
+    // Standalone binaries use the same embedded codecs as MCP screenshot attachments.
+    const { shrinkImage } = await import('./wasmImageCodec.js');
+    const { data, mimeType } = await shrinkImage(imageBuffer, { maxSide: IMAGE_MAX_DIMENSION, maxBytes });
+    return { base64: data.toString('base64'), mediaType: mimeType, originalSize: imageBuffer.length };
+  }
 
   const fallbackFormat = normalizeImageFormat(originalMediaType?.split('/')[1] || 'jpeg');
   const metadata = await sharp(imageBuffer).metadata();

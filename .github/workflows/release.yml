@@ -374,12 +374,19 @@ jobs:
           BUILD_GIT_COMMIT: ${{ steps.ahtraces-ref.outputs.sha }}
         run: |
           mkdir -p binaries
-          AUTOHAND_BUILD_VERSION="${{ needs.prepare.outputs.version }}" AUTOHAND_BUILD_GIT_COMMIT="${GITHUB_SHA}" bun scripts/compile-cli.mjs "${{ matrix.target }}" "./binaries/${{ matrix.artifact }}"
+          # node-llama-cpp lazily requires one @node-llama-cpp/<platform> prebuilt
+          # binary at runtime, chosen dynamically from ~13 optional platform
+          # packages. Only the current platform's package is ever installed, so
+          # bundling the module makes bun statically resolve every other
+          # platform's import() and fail. Externalizing leaves the dynamic
+          # import for Node/Bun module resolution at runtime, same as `sharp`
+          # in tsup.config.ts.
+          AUTOHAND_BUILD_VERSION="${{ needs.prepare.outputs.version }}" AUTOHAND_BUILD_GIT_COMMIT="${GITHUB_SHA}" bun build ./src/index.ts --compile --target=bun-${{ matrix.target }} --external node-llama-cpp '--env=AUTOHAND_BUILD_*' --outfile ./binaries/${{ matrix.artifact }}
           bun build ./ahtraces-component/src/index.ts --compile --target=bun-${{ matrix.target }} '--env=BUILD_GIT_*' --outfile ./binaries/${{ matrix.tracesArtifact }}
 
       - name: Verify standalone screenshot processing
         if: runner.os == 'macOS'
-        run: bun run test -- tests/ci/compiledMacImage.test.ts
+        run: bun scripts/verify-compiled-tool-images.ts
 
       - name: Import macOS signing certificate
         if: runner.os == 'macOS' && needs.prepare.outputs.macos_signing_mode == 'developer-id'

@@ -91,7 +91,8 @@ export class TelemetryManager {
   private async trackEvent(
     eventType: TelemetryEventType,
     eventData?: Record<string, unknown>,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    upload = true,
   ): Promise<void> {
     if (this.lifecycle.is('shutdown') || signal?.aborted) return;
     const event = {
@@ -103,11 +104,8 @@ export class TelemetryManager {
       toolsUsed: Array.from(this.toolsUsed),
       errorsCount: this.errorsCount
     };
-    if (signal) {
-      await this.client.track(event, { signal });
-      return;
-    }
-    await this.client.track(event);
+    const options = { ...(signal ? { signal } : {}), ...(upload ? {} : { upload: false }) };
+    await (Object.keys(options).length ? this.client.track(event, options) : this.client.track(event));
   }
 
   /**
@@ -259,14 +257,16 @@ export class TelemetryManager {
   /**
    * Track slash command usage
    */
-  async trackCommand(data: CommandUseData): Promise<void> {
+  async trackCommand(data: CommandUseData, options: { upload?: boolean } = {}): Promise<void> {
     this.interactionCount++;
 
-    await this.trackEvent('command_use', {
+    const eventData = {
       command: data.command,
       ...(data.subcommand ? { subcommand: data.subcommand } : {}),
       ...(data.surface ? { surface: data.surface } : {}),
-    });
+    };
+    if (options.upload === false) await this.trackEvent('command_use', eventData, undefined, false);
+    else await this.trackEvent('command_use', eventData);
   }
 
   /**

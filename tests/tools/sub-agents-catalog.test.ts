@@ -437,8 +437,8 @@ describe('sub-agent catalog actions', () => {
     expect(result).toContain('install: install_sub_agent name="ui-designer"');
   });
 
-  it('discovers and ranks agents from the live awesome-sub-agents registry', async () => {
-    const result = await searchSubAgentsCatalog('backend api', { limit: 8, cachePath: false });
+  it('discovers and ranks agents from the awesome-sub-agents registry', async () => {
+    const result = await searchSubAgentsCatalog('backend api', { limit: 8, cachePath: false, fetchImpl: mockFetch() });
     expect(result).toMatch(/Found \d+ sub-agent/);
     expect(result).toContain('install: install_sub_agent name=');
     // Live catalog should surface backend-oriented specialists for this query.
@@ -448,9 +448,18 @@ describe('sub-agent catalog actions', () => {
       || result.includes('api-designer'),
     ).toBe(true);
 
-    const ui = await searchSubAgentsCatalog('UI design', { limit: 8, cachePath: false });
+    const ui = await searchSubAgentsCatalog('UI design', { limit: 8, cachePath: false, fetchImpl: mockFetch() });
     expect(ui).toContain('ui-designer');
     expect(ui).toContain('name: ui-designer');
+    expect(ui).toContain('install: install_sub_agent name="ui-designer"');
+  });
+
+  // A contract check against the published registry. It needs the network, so it runs only
+  // when AUTOHAND_LIVE_TESTS=1 is set deliberately, never in proof or CI.
+  it.runIf(process.env.AUTOHAND_LIVE_TESTS === '1')('still finds backend and UI agents in the published registry', async () => {
+    const backend = await searchSubAgentsCatalog('backend api', { limit: 8, cachePath: false });
+    expect(backend).toMatch(/Found \d+ sub-agent/u);
+    const ui = await searchSubAgentsCatalog('UI design', { limit: 8, cachePath: false });
     expect(ui).toContain('install: install_sub_agent name="ui-designer"');
   }, 30_000);
 

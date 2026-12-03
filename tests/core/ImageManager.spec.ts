@@ -212,13 +212,11 @@ describe('ImageManager', () => {
       const formatted = await manager.toOpenAIFormat();
 
       expect(formatted.length).toBe(1);
-      const base64Content = formatted[0].image_url.url;
-      expect(typeof base64Content).toBe('string');
-      expect(base64Content).toMatch(/^data:image\/png;base64,/);
-
-      // Verify it produces valid base64 that could be decoded
-      const b64 = base64Content.replace('data:image/png;base64,', '');
-      expect(b64.length).toBeGreaterThan(0);
+      const [prefix, encoded] = formatted[0].image_url.url.split(',');
+      const bytes = Buffer.from(encoded, 'base64');
+      const metadata = await sharp(bytes).metadata();
+      expect(prefix).toBe(`data:image/${metadata.format};base64`);
+      expect(bytes.length).toBeLessThanOrEqual(3.75 * 1024 * 1024);
     });
 
     it('respects token limits when compressing', async () => {

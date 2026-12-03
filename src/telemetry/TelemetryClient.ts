@@ -182,6 +182,8 @@ interface TelemetryFlushOptions {
 
 interface TelemetryTrackOptions {
   signal?: AbortSignal;
+  /** False only persists the event; a later flush uploads it. One-shot commands use this so the network never delays their exit. */
+  upload?: boolean;
 }
 
 interface TelemetrySyncOptions {
@@ -454,7 +456,7 @@ export class TelemetryClient {
     await this.saveQueue(options.signal);
 
     // Auto-flush if batch size reached
-    if (!options.signal?.aborted && this.queue.length >= this.config.batchSize) {
+    if (options.upload !== false && !options.signal?.aborted && this.queue.length >= this.config.batchSize) {
       this.flush().catch(() => {});
     }
   }

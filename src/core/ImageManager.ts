@@ -3,7 +3,7 @@
  * Copyright 2025 Autohand AI LLC
  * SPDX-License-Identifier: Apache-2.0
  */
-import { compressImageBufferWithTargetLimit, IMAGE_TARGET_RAW_SIZE } from '../utils/imageCompression.js';
+import { compressImageBuffer, IMAGE_TARGET_RAW_SIZE } from '../utils/imageCompression.js';
 
 /**
  * Supported image MIME types for multimodal LLM inputs
@@ -156,8 +156,8 @@ export class ImageManager {
   /**
    * Convert all images to OpenAI vision API format.
    * Images exceeding the target size are properly compressed (not truncated).
-   * An image that fits is sent unchanged. If the decoder cannot shrink an oversized image,
-   * the request carries a text note for that attachment.
+   * An image that fits is sent unchanged. An attachment that cannot be reduced within
+   * the byte budget is replaced by a text note, preserving the rest of the request.
    * @param tokenLimit - Optional token budget for image compression
    * @returns Image parts, with a text note in place of any image that could not be sent
    */
@@ -168,17 +168,18 @@ export class ImageManager {
 
     for (const img of allImages) {
       let base64Data: string;
+      let mimeType = img.mimeType;
 
       if (img.data.length <= budgetBytes) {
         base64Data = img.data.toString('base64');
       } else {
         try {
-          const compressed = await compressImageBufferWithTargetLimit(
-            img.data,
-            tokenLimit ?? Math.floor(IMAGE_TARGET_RAW_SIZE),
-            img.mimeType,
-          );
+          const compressed = await compressImageBuffer(img.data, budgetBytes, img.mimeType);
+          if (Buffer.byteLength(compressed.base64, 'base64') > budgetBytes) {
+            throw new Error('Encoded image exceeds the request budget.');
+          }
           base64Data = compressed.base64;
+          mimeType = compressed.mediaType;
         } catch {
           const name = img.filename ? ` ${img.filename}` : '';
           results.push({
@@ -192,7 +193,7 @@ export class ImageManager {
       results.push({
         type: 'image_url' as const,
         image_url: {
-          url: `data:${img.mimeType};base64,${base64Data}`,
+          url: `data:${mimeType};base64,${base64Data}`,
         },
       });
     }

@@ -645,6 +645,20 @@ function isForwardDeleteKey(input: string, key: InkKey): boolean {
   return key.delete || input === '\x1b[3~';
 }
 
+/**
+ * Ink reports a read as one input event and only flags Enter when the read is exactly "\r".
+ * Typing ahead while busy, SSH, tmux send-keys and dictation tools deliver "text\r" in one
+ * read, so the Enter would be lost. Real pastes arrive on the bracketed-paste channel, so a
+ * single trailing "\r" after plain text is a keypress. Returns the text to type before that
+ * Enter, or null when the read is anything else (multi-line text, control or escape bytes).
+ */
+export function splitTypedAheadEnter(input: string, key: InkKey): string | null {
+  if (key.ctrl || key.meta || key.shift || key.return || input.length < 2 || !input.endsWith('\r')) return null;
+  const text = input.slice(0, -1);
+  // eslint-disable-next-line no-control-regex
+  return /[\u0000-\u001f\u007f]/u.test(text) ? null : text;
+}
+
 export function consumeInkBracketedPasteInput(
   input: string,
   pasteState: InkPasteState
@@ -2721,7 +2735,13 @@ export function AgentUI({
   const handleInputRef = useRef(handleInput);
   handleInputRef.current = handleInput;
   const stableHandleInput = useCallback((char: string, key: InkKey) => {
-    handleInputRef.current(char, key);
+    const typedAhead = pasteStateRef.current.isInPaste ? null : splitTypedAheadEnter(char, key);
+    if (typedAhead === null) {
+      handleInputRef.current(char, key);
+      return;
+    }
+    handleInputRef.current(typedAhead, key);
+    handleInputRef.current('\r', { ...key, return: true });
   }, []);
 
   const handlePaste = useCallback((pastedText: string) => {

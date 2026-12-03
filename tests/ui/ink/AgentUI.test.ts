@@ -22,6 +22,7 @@ import {
   matchesExtensionKeybinding,
   isTeamViewShortcut,
   resolveInkHiddenPastes,
+  splitTypedAheadEnter,
   storeInkHiddenPaste,
 } from '../../../src/ui/ink/AgentUI.js';
 import { AgentUI, createInitialUIState } from '../../../src/ui/ink/AgentUI.js';
@@ -82,6 +83,36 @@ function createInkKey(overrides: Partial<InkKey> = {}): InkKey {
 
 afterEach(() => {
   cleanup();
+});
+
+
+describe('typed-ahead Enter in a single input read', () => {
+  const plain = {} as InkKey;
+
+  it.each([
+    ['text then Enter', 'first\r', 'first'],
+    ['a sentence then Enter', 'run the tests please\r', 'run the tests please'],
+    ['a slash command then Enter', '/help\r', '/help'],
+  ])('splits %s into the text and a real Enter', (_name, input, text) => {
+    expect(splitTypedAheadEnter(input, plain)).toBe(text);
+  });
+
+  it.each([
+    ['a lone Enter, which Ink already reports as return', '\r'],
+    ['text without Enter', 'first'],
+    ['a multi-line paste from a terminal without bracketed paste', 'line one\rline two\r'],
+    ['text with a newline', 'line one\nline two\r'],
+    ['an escape sequence', '\x1b[Afirst\r'],
+    ['a control key chunk', 'first\x03\r'],
+  ])('leaves %s unchanged', (_name, input) => {
+    expect(splitTypedAheadEnter(input, plain)).toBeNull();
+  });
+
+  it('leaves chunks with modifiers to the existing key handling', () => {
+    expect(splitTypedAheadEnter('first\r', { ctrl: true } as InkKey)).toBeNull();
+    expect(splitTypedAheadEnter('first\r', { meta: true } as InkKey)).toBeNull();
+    expect(splitTypedAheadEnter('first\r', { return: true } as InkKey)).toBeNull();
+  });
 });
 
 describe('AgentUI TextBuffer integration helpers', () => {

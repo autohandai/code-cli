@@ -54,7 +54,24 @@ AUTOHAND_BUILD_GIT_COMMIT=$(git rev-parse --short=7 HEAD 2>/dev/null || printf '
 if [ "$SKIP_COMPILE" = false ]; then
     # Always compile fresh to ensure latest code
     echo "📦 Compiling latest $BINARY..."
-    env -i PATH="$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" HOME="$HOME" AUTOHAND_BUILD_VERSION="$AUTOHAND_BUILD_VERSION" AUTOHAND_BUILD_GIT_COMMIT="$AUTOHAND_BUILD_GIT_COMMIT" bun scripts/compile-cli.mjs "$TRACE_BUN_TARGET" "./binaries/$BINARY"
+    case "$BINARY" in
+        autohand-macos-arm64)
+            env -i PATH="$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" HOME="$HOME" AUTOHAND_BUILD_VERSION="$AUTOHAND_BUILD_VERSION" AUTOHAND_BUILD_GIT_COMMIT="$AUTOHAND_BUILD_GIT_COMMIT" bun build ./src/index.ts --compile --target=bun-darwin-arm64 --external node-llama-cpp '--env=AUTOHAND_BUILD_*' --outfile ./binaries/autohand-macos-arm64
+            ;;
+        autohand-macos-x64)
+            env -i PATH="$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" HOME="$HOME" AUTOHAND_BUILD_VERSION="$AUTOHAND_BUILD_VERSION" AUTOHAND_BUILD_GIT_COMMIT="$AUTOHAND_BUILD_GIT_COMMIT" bun build ./src/index.ts --compile --target=bun-darwin-x64 --external node-llama-cpp '--env=AUTOHAND_BUILD_*' --outfile ./binaries/autohand-macos-x64
+            ;;
+        autohand-linux-x64)
+            env -i PATH="$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" HOME="$HOME" AUTOHAND_BUILD_VERSION="$AUTOHAND_BUILD_VERSION" AUTOHAND_BUILD_GIT_COMMIT="$AUTOHAND_BUILD_GIT_COMMIT" bun build ./src/index.ts --compile --target=bun-linux-x64 --external node-llama-cpp '--env=AUTOHAND_BUILD_*' --outfile ./binaries/autohand-linux-x64
+            ;;
+        autohand-linux-arm64)
+            env -i PATH="$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" HOME="$HOME" AUTOHAND_BUILD_VERSION="$AUTOHAND_BUILD_VERSION" AUTOHAND_BUILD_GIT_COMMIT="$AUTOHAND_BUILD_GIT_COMMIT" bun build ./src/index.ts --compile --target=bun-linux-arm64 --external node-llama-cpp '--env=AUTOHAND_BUILD_*' --outfile ./binaries/autohand-linux-arm64
+            ;;
+        *)
+            echo "❌ Unsupported binary target: $BINARY"
+            exit 1
+            ;;
+    esac
 
     if [ ! -f "$AHTRACES_SOURCE_DIR/package.json" ]; then
         echo "❌ Missing private ahtraces checkout at $AHTRACES_SOURCE_DIR"

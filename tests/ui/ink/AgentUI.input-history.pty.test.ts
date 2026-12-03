@@ -17,4 +17,15 @@ describe('composer history in node-pty', () => {
     await runTypedMessageHistoryPtyScenario(terminal);
     expect(terminal.snapshot()).toContain('SUBMITTED 4: unfinished restored');
   });
+
+  // Typing ahead while the CLI is busy, SSH, tmux send-keys and dictation tools deliver
+  // the text and its Enter in one read. The Enter must still submit.
+  it('submits a message whose Enter arrives in the same read as its text', async () => {
+    terminal.launch(process.execPath, ['--import', 'tsx', 'src/testing/scenarios/typedMessageHistoryPtyScenario.tsx']);
+    await terminal.waitFor('SUBMITTED 0:', 20_000);
+    terminal.type('first\r');
+    await terminal.waitFor('SUBMITTED 1: first');
+    terminal.type('second\r');
+    await terminal.waitFor('SUBMITTED 2: second');
+  });
 });
