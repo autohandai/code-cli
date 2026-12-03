@@ -1027,7 +1027,7 @@ program
 
 program
   .command('squad [args...]')
-  .description('Open Squad, list agents, send messages, read history, or serve the built-in MCP')
+  .description('Open Squad, list agents, send messages, read history, run the Squad web server, or serve the built-in MCP')
   .allowUnknownOption(true)
   .allowExcessArguments(true)
   .action(async (args: string[] = []) => {

@@ -44,6 +44,7 @@ Each command is a separate TypeScript file that exports:
 | `/squad` | `squad.ts`, `squadConnection.ts` | Select an agent in the running Squad app; `/squad agents`, `select`, `history`, `queue`, and `clear` manage the desktop recipient. `/squad app` opens or installs the app. |
 | `/message` | `message.ts` | Send text to the selected Squad agent, `/message squad <agent-id> <text>` to an explicit agent, or `/message team <name> <text>` to a local CLI teammate. Without a desktop selection, existing `/message <name> <text>` team behavior remains. |
 | `/squad view` | `squad.ts` | Inspect recorded independent Squad sessions for the current workspace |
+| `/squad server` | `squad.ts` | Start the Squad web server through the installed runtime (installs it first if needed); `server-status` and `server-stop` check and stop it. Forwarded as the runtime's `serve`, `serve-status` and `serve-stop`. |
 | `/usage` | `usage.ts` | Show Autohand plan limits and project token activity |
 | `/statusline` | `statusline.ts` | Configure composer status-line fields |
 | `/whatsnew` | `whatsnew.ts` | View and dismiss active CLI announcements |

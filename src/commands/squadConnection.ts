@@ -14,7 +14,7 @@ export interface DesktopSquadContext {
   isNonInteractive?: boolean;
 }
 
-const HELP = '/squad agents\n/squad select [agent-id|name]\n/squad message <agent-id> <text>\n/squad history [agent-id]\n/squad queue [agent-id]\n/squad clear\n/squad app\n/message <text> (selected Squad agent)\n/message squad <agent-id> <text>\n/message team <name> <text> (local CLI team)';
+const HELP = '/squad agents\n/squad select [agent-id|name]\n/squad message <agent-id> <text>\n/squad history [agent-id]\n/squad queue [agent-id]\n/squad clear\n/squad app\n/squad server | server-status | server-stop (local Squad web server)\n/message <text> (selected Squad agent)\n/message squad <agent-id> <text>\n/message team <name> <text> (local CLI team)';
 
 export async function runDesktopSquadCommand(ctx: DesktopSquadContext, args: string[]): Promise<string> {
   const [action = 'select', ...rest] = args;
