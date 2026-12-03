@@ -62,7 +62,14 @@ async function render(pipeline: Sharp, signal?: AbortSignal): Promise<Buffer> {
 
 export const shrinkImageWithSharp: ImageShrinker = async (input, { maxSide, maxBytes, signal }) => {
   signal?.throwIfAborted();
-  const sharp = await loadSharp();
+  return shrinkWithSharp(await loadSharp(), input, { maxSide, maxBytes, signal });
+};
+
+async function shrinkWithSharp(
+  sharp: typeof sharpDefault,
+  input: Buffer,
+  { maxSide, maxBytes, signal }: ImageShrinkOptions,
+): Promise<ShrunkImage> {
   const resized = (): Sharp => sharp(input, { limitInputPixels: MAX_INPUT_PIXELS, failOn: 'error' })
     .resize(maxSide, maxSide, { fit: 'inside', withoutEnlargement: true });
   if (maxBytes === undefined) {
@@ -73,4 +80,21 @@ export const shrinkImageWithSharp: ImageShrinker = async (input, { maxSide, maxB
     if (data.length <= maxBytes) return { data, mimeType: 'image/jpeg' };
   }
   throw new Error(`Image cannot be encoded within ${maxBytes} bytes.`);
+}
+
+/**
+ * The default shrinker: sharp where it loads (npm installs), and otherwise the embedded
+ * WebAssembly codec, which is what compiled release binaries and Autohand Desktop use (#772).
+ * Only a failure to load sharp switches codecs; sharp's own decode errors still surface.
+ */
+export const shrinkImage: ImageShrinker = async (input, options) => {
+  options.signal?.throwIfAborted();
+  let sharp: typeof sharpDefault;
+  try {
+    sharp = await loadSharp();
+  } catch {
+    const { shrinkImage: shrinkWithWasm } = await import('./wasmImageCodec.js');
+    return shrinkWithWasm(input, options);
+  }
+  return shrinkWithSharp(sharp, input, options);
 };

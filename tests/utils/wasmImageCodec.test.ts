@@ -85,6 +85,34 @@ describe('shrinkImage (WebAssembly codec)', () => {
     expect([metadata.format, metadata.width, metadata.height, metadata.hasAlpha]).toEqual(['png', 1000, 500, true]);
   });
 
+  it('encodes an opaque PNG screenshot as JPEG, because the embedded PNG encoder cannot compress', async () => {
+    const screenshot = await rawImage(2560, 1600, 3).png().toBuffer();
+
+    const result = await shrinkImage(screenshot, { maxSide: 1600 });
+
+    expect(result.mimeType).toBe('image/jpeg');
+    const metadata = await sharp(result.data).metadata();
+    expect([metadata.format, metadata.width, metadata.height]).toEqual(['jpeg', 1600, 1000]);
+  });
+
+  it.each([
+    ['an opaque PNG', () => rawImage(2560, 1600, 3).png().toBuffer()],
+    ['a transparent PNG, flattened onto white', () => rawImage(2560, 1600, 4).png().toBuffer()],
+  ])('fits %s within maxBytes as JPEG', async (_name, make) => {
+    const maxBytes = 300 * 1024;
+
+    const result = await shrinkImage(await make(), { maxSide: 1600, maxBytes });
+
+    expect(result.mimeType).toBe('image/jpeg');
+    expect(result.data.length).toBeLessThanOrEqual(maxBytes);
+    const metadata = await sharp(result.data).metadata();
+    expect([metadata.width, metadata.height, metadata.hasAlpha]).toEqual([1600, 1000, false]);
+  });
+
+  it('refuses a byte budget no quality step can meet', async () => {
+    await expect(shrinkImage(retinaJpeg, { maxSide: 1600, maxBytes: 200 })).rejects.toThrow(/within 200 bytes/u);
+  });
+
   it('fits portrait images by their height', async () => {
     const portrait = await rawImage(1200, 3000, 3).png().toBuffer();
 

@@ -5,6 +5,7 @@
  */
 import { brotliDecompressSync } from 'node:zlib';
 import type { WasmImageCodecName } from '../generated/wasmImageCodecs.js';
+import type { ImageShrinker } from './imageShrink.js';
 
 /**
  * Pure WebAssembly image shrinking for runtimes that cannot load sharp's
@@ -19,17 +20,9 @@ import type { WasmImageCodecName } from '../generated/wasmImageCodecs.js';
 
 export const MAX_INPUT_MEGAPIXELS = 40;
 const MAX_INPUT_PIXELS = MAX_INPUT_MEGAPIXELS * 1_000_000;
-const JPEG_QUALITY = 85;
+/** Quality steps tried in order; a byte budget takes the first that fits. */
+const JPEG_QUALITIES = [85, 65, 45, 25] as const;
 
-export interface ShrinkImageOptions {
-  maxSide: number;
-  signal?: AbortSignal;
-}
-
-export interface ShrunkImage {
-  data: Buffer;
-  mimeType: string;
-}
 
 type SourceFormat = 'PNG' | 'JPEG' | 'WebP';
 
@@ -131,6 +124,19 @@ function fitInside({ width, height }: Dimensions, maxSide: number): Dimensions {
   };
 }
 
+/** Composites the image onto white, as JPEG has no alpha channel. */
+function flattenOntoWhite(image: RgbaImage): RgbaImage {
+  const data = new Uint8ClampedArray(image.data.length);
+  for (let index = 0; index < data.length; index += 4) {
+    const alpha = image.data[index + 3]! / 255;
+    for (let channel = 0; channel < 3; channel += 1) {
+      data[index + channel] = Math.round(image.data[index + channel]! * alpha + 255 * (1 - alpha));
+    }
+    data[index + 3] = 255;
+  }
+  return { width: image.width, height: image.height, data };
+}
+
 function hasTransparency(image: RgbaImage): boolean {
   for (let index = 3; index < image.data.length; index += 4) {
     if (image.data[index] !== 255) return true;
@@ -185,10 +191,10 @@ const loadJpegDecoder = memoize(async (): Promise<Decoder> => {
   return (input) => decoder.default(input);
 });
 
-const loadJpegEncoder = memoize(async (): Promise<Encoder> => {
+const loadJpegEncoder = memoize(async () => {
   const [module, encoder] = await Promise.all([compileCodec('jpegEncoder'), import('@jsquash/jpeg/encode.js')]);
   await encoder.init(module);
-  return (image) => encoder.default(image, { quality: JPEG_QUALITY });
+  return (image: RgbaImage, quality: number): Promise<ArrayBuffer> => encoder.default(image, { quality });
 });
 
 const loadWebpDecoder = memoize(async (): Promise<Decoder> => {
@@ -231,12 +237,13 @@ async function decodeImage(input: Buffer, format: SourceFormat, signal?: AbortSi
 }
 
 /**
- * Shrink an image so it fits inside `maxSide` x `maxSide`, keeping its aspect
- * ratio and never upscaling. The image is always re-encoded: PNG for PNG input
- * and for any image with transparency, otherwise JPEG at quality 85.
+ * Shrink an image so it fits inside `maxSide` x `maxSide`, keeping its aspect ratio and never
+ * upscaling, for the {@link ImageShrinker} seam. Transparent images stay PNG; anything opaque is
+ * JPEG, because the embedded PNG encoder cannot compress and a 1600px screenshot would be ~2 MB.
+ * With `maxBytes`, the image is flattened onto white and JPEG quality steps down until it fits.
  */
-export async function shrinkImage(input: Buffer, options: ShrinkImageOptions): Promise<ShrunkImage> {
-  const { maxSide, signal } = options;
+export const shrinkImage: ImageShrinker = async (input, options) => {
+  const { maxSide, maxBytes, signal } = options;
   if (!Number.isInteger(maxSide) || maxSide <= 0) {
     throw new Error(`maxSide must be a positive integer, received ${maxSide}.`);
   }
@@ -257,10 +264,18 @@ export async function shrinkImage(input: Buffer, options: ShrinkImageOptions): P
     signal?.throwIfAborted();
   }
 
-  const keepPng = format === 'PNG' || hasTransparency(image);
-  const encode = keepPng ? (await loadPngCodec()).encode : await loadJpegEncoder();
-  signal?.throwIfAborted();
-  const encoded = await encode(image);
-  signal?.throwIfAborted();
-  return { data: Buffer.from(encoded), mimeType: keepPng ? 'image/png' : 'image/jpeg' };
-}
+  if (maxBytes === undefined && hasTransparency(image)) {
+    const encoded = await (await loadPngCodec()).encode(image);
+    signal?.throwIfAborted();
+    return { data: Buffer.from(encoded), mimeType: 'image/png' };
+  }
+
+  const encodeJpeg = await loadJpegEncoder();
+  const opaque = hasTransparency(image) ? flattenOntoWhite(image) : image;
+  for (const quality of maxBytes === undefined ? JPEG_QUALITIES.slice(0, 1) : JPEG_QUALITIES) {
+    signal?.throwIfAborted();
+    const data = Buffer.from(await encodeJpeg(opaque, quality));
+    if (maxBytes === undefined || data.length <= maxBytes) return { data, mimeType: 'image/jpeg' };
+  }
+  throw new Error(`Image cannot be encoded within ${maxBytes} bytes.`);
+};

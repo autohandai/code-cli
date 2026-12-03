@@ -20,6 +20,7 @@ vi.mock('sharp', () => {
 });
 
 const { ToolImageStore } = await import('../../src/core/ToolImageStore.js');
+const { readImageHeader } = await import('../../src/utils/imageHeader.js');
 
 function chunk(type: string, data: Buffer): Buffer {
   const length = Buffer.alloc(4);
@@ -104,7 +105,7 @@ describe('ToolImageStore when sharp cannot load (issue #772)', () => {
     expect(sharpState.imports).toBe(0);
   });
 
-  it('explains an image that needs resizing and still attaches the others in the same call', async () => {
+  it('resizes a Retina screenshot with the embedded codec when sharp cannot load', async () => {
     const store = new ToolImageStore(workspaceRoot);
     const result = toolResult();
     const small = await frame(1, encodePng(1280, 800));
@@ -112,25 +113,26 @@ describe('ToolImageStore when sharp cannot load (issue #772)', () => {
 
     const outcome = await store.attach(result, [small, large]);
 
-    expect(outcome.attached).toBe(1);
-    expect(outcome.error).toBe(
-      'Image .autohand/test-evidence/run-nosharp/frame-002.png is 2560×1600; it could not be resized to 1600px in this build, so it was not attached.',
-    );
-    expect(images(store.prepare([result]))).toHaveLength(1);
+    expect(outcome).toEqual({ attached: 2 });
+    const [original, resized] = images(store.prepare([result]));
+    expect(original).toBe(`data:image/png;base64,${encodePng(1280, 800).toString('base64')}`);
+    const header = readImageHeader(Buffer.from(resized!.slice(resized!.indexOf(',') + 1), 'base64'));
+    expect(header).toEqual({ mimeType: 'image/jpeg', width: 1600, height: 1000 });
+    expect(resized!.startsWith('data:image/jpeg;base64,')).toBe(true);
   });
 
-  it('explains an inline image that needs resizing and still registers the others', async () => {
+  it('registers an oversized inline image resized by the embedded codec', async () => {
     const store = new ToolImageStore(workspaceRoot);
     const registration = await store.register([
       { data: encodePng(2560, 1600).toString('base64'), mimeType: 'image/png', label: 'Full page' },
       { data: encodePng(800, 600).toString('base64'), mimeType: 'image/png', label: 'Viewport' },
     ]);
 
-    expect(registration.refs).toHaveLength(1);
-    expect(registration.error).toBe('Image Full page is 2560×1600; it could not be resized to 1600px in this build, so it was not attached.');
+    expect(registration.error).toBeUndefined();
+    expect(registration.refs).toHaveLength(2);
   });
 
-  it('explains a Computer Use screenshot over its payload budget and keeps the observation usable', async () => {
+  it('reduces a Computer Use screenshot to its payload budget with the embedded codec', async () => {
     const store = new ToolImageStore(workspaceRoot);
     const noisy = encodePng(1280, 800, 'noise');
     const registration = await store.register([{ data: noisy.toString('base64'), mimeType: 'image/png', label: 'Window' }]);
@@ -139,8 +141,10 @@ describe('ToolImageStore when sharp cannot load (issue #772)', () => {
 
     const outcome = await store.attachRegistered(result, registration.refs);
 
-    expect(outcome.attached).toBe(0);
-    expect(outcome.error).toBe('Image Window is 1280×800; it could not be reduced to the 512 KiB Computer Use budget in this build, so it was not attached.');
+    expect(outcome).toEqual({ attached: 1 });
+    const [url] = images(store.prepare([result]));
+    expect(url!.startsWith('data:image/jpeg;base64,')).toBe(true);
+    expect(Buffer.byteLength(url!, 'utf8')).toBeLessThanOrEqual(512 * 1024);
   });
 
   it('rejects a truncated screenshot as unreadable instead of sending broken bytes', async () => {

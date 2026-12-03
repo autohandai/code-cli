@@ -4,7 +4,8 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * Proves issue #772 in a real `bun build --compile` binary, where sharp's native module cannot
- * load: a 1280×800 PNG screenshot must attach, and a 2560×1600 one must come back as a note.
+ * load: a 1280×800 PNG screenshot must attach unchanged, and a 2560×1600 one must be resized by
+ * the embedded WebAssembly codec and attach too.
  *
  *   bun scripts/verify-compiled-tool-images.ts
  */
@@ -83,8 +84,8 @@ async function main(): Promise<void> {
 
     const failures = [
       report.single.attached === 1 && report.single.error === undefined ? '' : 'the 1280×800 screenshot did not attach',
-      report.mixed.attached === 1 ? '' : 'the 1280×800 screenshot did not attach alongside an oversized one',
-      report.sharpLoads || report.mixed.error?.includes('is 2560×1600; it could not be resized to 1600px') ? '' : 'the oversized screenshot was not explained',
+      report.mixed.attached === 2 && report.mixed.error === undefined ? '' : 'the 2560×1600 screenshot was not resized and attached alongside the 1280×800 one',
+      report.sharpLoads ? 'sharp loaded, so this run did not exercise the compiled-binary path' : '',
     ].filter(Boolean);
     if (failures.length > 0) throw new Error(failures.join('; '));
     console.log(`OK: compiled binary attaches screenshots (sharp ${report.sharpLoads ? 'loaded' : 'unavailable'}).`);

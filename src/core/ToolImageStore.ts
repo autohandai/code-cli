@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { COMPUTER_USE_TOOL_PREFIX } from '../computer/computerUseOutput.js';
 import { readImageHeader } from '../utils/imageHeader.js';
-import { shrinkImageWithSharp, type ImageShrinker } from '../utils/imageShrink.js';
+import { shrinkImage as defaultShrinkImage, type ImageShrinker } from '../utils/imageShrink.js';
 import type {
   ContentPart,
   LLMMessage,
@@ -42,7 +42,7 @@ const FORMAT_NAMES: Record<ToolImageMimeType, string> = {
 };
 
 export interface ToolImageStoreOptions {
-  /** Resizes images that exceed the side or byte limits. Defaults to sharp; see {@link ImageShrinker}. */
+  /** Resizes images that exceed the side or byte limits. Defaults to sharp, then the embedded WebAssembly codec; see {@link ImageShrinker}. */
   shrinkImage?: ImageShrinker;
 }
 
@@ -135,7 +135,7 @@ export class ToolImageStore {
   private readonly shrinkImage: ImageShrinker;
 
   constructor(private readonly workspaceRoot: string, options: ToolImageStoreOptions = {}) {
-    this.shrinkImage = options.shrinkImage ?? shrinkImageWithSharp;
+    this.shrinkImage = options.shrinkImage ?? defaultShrinkImage;
   }
 
   async register(images: readonly ToolImageInput[], signal?: AbortSignal): Promise<ToolImageRegistrationResult> {
