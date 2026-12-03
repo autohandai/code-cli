@@ -42,6 +42,7 @@ import {
 import { MobileTerminalReporter } from '../mobile/MobileTerminalReporter.js';
 import { mobilePairingOptions, MOBILE_COMMAND_USAGE } from '../mobile/MobileCommand.js';
 import type { MobileMcpServersSource } from '../mobile/MobileMcpServers.js';
+import { buildMobileProjectsPayload } from '../mobile/MobileProjects.js';
 
 export const metadata: SlashCommand = {
   command: '/go',
@@ -300,6 +301,10 @@ export async function go(ctx: GoContext, args: string[] = []): Promise<string | 
         onMobileDisconnected: ctx.onMobileDisconnected,
         applyPermissionMode: ctx.applyPermissionMode,
         ...(ctx.mobileMcpServers ? { mcpServers: ctx.mobileMcpServers } : {}),
+        projects: async () => buildMobileProjectsPayload(
+          (await ctx.sessionManager.listRecentSessions(undefined, 200)).sessions,
+          ctx.workspaceRoot,
+        ),
         ...(terminalReporter ? { terminalReporter } : {}),
       });
       ctx.onMobileRelayReady?.(relay);

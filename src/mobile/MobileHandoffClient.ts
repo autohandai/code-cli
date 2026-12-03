@@ -12,6 +12,7 @@ import type { MobileWorkspaceFileQueryResult } from '../core/agent/WorkspaceFile
 import type { MobileComposerCatalog } from './MobileComposerCatalog.js';
 import type { MobileComposerExecutableCommand } from './MobileCommandPolicy.js';
 import type { MobileMcpServersPayload } from './MobileMcpServers.js';
+import type { MobileProjectsPayload } from './MobileProjects.js';
 import packageJson from '../../package.json' with { type: 'json' };
 import { discardResponseBody } from '../utils/responseBody.js';
 
@@ -92,7 +93,8 @@ export type MobileEventType =
   | 'session_artifacts'
   | 'keep_awake_status'
   | 'model_status'
-  | 'mcp_servers';
+  | 'mcp_servers'
+  | 'workspace_projects';
 
 export interface MobileKeepAwakeStatus {
   supported: boolean;
@@ -237,6 +239,7 @@ export interface MobileEventPayloadMap {
   keep_awake_status: MobileKeepAwakeStatus;
   model_status: MobileModelStatus;
   mcp_servers: MobileMcpServersPayload;
+  workspace_projects: MobileProjectsPayload;
 }
 
 interface MobileEventEnvelope {

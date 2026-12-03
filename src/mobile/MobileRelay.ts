@@ -51,6 +51,7 @@ import {
 import type { MobileTerminalReporterLike } from './MobileTerminalReporter.js';
 import { defineStateMachine, StateMachine } from '../utils/stateMachine.js';
 import type { MobileMcpServersSource } from './MobileMcpServers.js';
+import type { MobileProjectsPayload } from './MobileProjects.js';
 
 export interface MobileChangePreview {
   id: string;
@@ -116,6 +117,8 @@ interface MobileRelayOptions {
   applyPermissionMode?: (mode: MobilePermissionMode) => MobilePermissionModeChange;
   /** This session's MCP servers, published to the phone while it is connected. */
   mcpServers?: MobileMcpServersSource;
+  /** The folders this computer worked in, published once to the phone when it connects. */
+  projects?: () => Promise<MobileProjectsPayload>;
   /** Waits before publishing a changed server list, so a burst of changes is one event. */
   mcpServersDebounceMs?: number;
   /** Waits before retrying a server list the API could not take for a passing reason. */
@@ -339,6 +342,8 @@ interface ActiveMobileRelay {
   pairingClaimDelivered: boolean;
   connectedAt?: number;
   keepAwakeController: KeepAwakeController;
+  /** Whether this pairing's project list was sent (or the API refused the type). */
+  projectsPublished: boolean;
   mcpServers: {
     /** The revision the API last accepted. */
     published?: string;
@@ -387,6 +392,7 @@ export function startMobileRelay(options: MobileRelayOptions): MobileRelayContro
     pendingActions: new Map(),
     pairingClaimDelivered: false,
     keepAwakeController,
+    projectsPublished: false,
     mcpServers: { inFlight: false, unsupported: false },
   };
   const controller: MobileRelayController = {
@@ -558,6 +564,9 @@ async function pollOnce(
       }
       if (relay.lifecycle.is('connected') && !relay.composerCatalogPublished) {
         void publishComposerCatalog(options, relay);
+      }
+      if (relay.lifecycle.is('connected') && !relay.projectsPublished) {
+        void publishProjects(options, relay);
       }
       if (
         relay.lifecycle.is('connected')
@@ -1041,6 +1050,25 @@ async function publishMcpServers(options: MobileRelayOptions, relay: ActiveMobil
     scheduleMcpServers(options, relay, options.mcpServersRetryMs ?? MCP_SERVERS_RETRY_MS);
   } finally {
     state.inFlight = false;
+  }
+}
+
+/**
+ * Publishes the computer's projects once per pairing. An API that refuses the
+ * type is left alone; a passing failure is tried again on a later poll.
+ */
+async function publishProjects(options: MobileRelayOptions, relay: ActiveMobileRelay): Promise<void> {
+  if (!options.projects || !options.client.publishMobileEvent || !isConnected(relay) || relay.projectsPublished) return;
+  relay.projectsPublished = true;
+  try {
+    const payload = await options.projects();
+    if (!isLive(relay)) return;
+    await publishEvent(options, 'workspace_projects', payload);
+  } catch (error) {
+    if (!isLive(relay)) return;
+    if (error instanceof MobileHandoffRequestError && MCP_SERVERS_UNSUPPORTED_STATUSES.has(error.status)) return;
+    relay.projectsPublished = false;
+    options.onError?.(error as Error);
   }
 }
 
