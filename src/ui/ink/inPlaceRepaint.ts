@@ -44,9 +44,10 @@ function leavesCursorBeforeRowEnd(row: string, columns: number): boolean {
  * Rows freed by a shorter frame are already blank after the row deletion, so
  * the display is never erased (iTerm2 archives erase-display into scrollback).
  * The final screen is the one Ink's paint produces. Paints that are not a
- * plain erase-then-write are returned unchanged.
+ * plain erase-then-write, or whose old or new region is taller than the
+ * screen, are returned unchanged.
  */
-export function repaintInPlace(paint: string, columns: number): string {
+export function repaintInPlace(paint: string, columns: number, screenRows: number): string {
   const erase = ERASE_LINES.exec(paint);
   if (!erase) return paint;
   const prefix = paint.slice(0, erase.index);
@@ -58,6 +59,9 @@ export function repaintInPlace(paint: string, columns: number): string {
 
   const previousRows = erase[0].split('\x1b[2K').length - 1;
   const rows = body.split('\n');
+  // Moving to the region's top and shifting rows there is only exact while both
+  // regions fit on screen; a taller paint (a long command output) scrolls past it.
+  if (previousRows > screenRows || rows.length > screenRows) return paint;
   const delta = rows.length - previousRows;
   const top = delta > 0
     ? `${'\n'.repeat(delta)}${cursorUp(previousRows - 1 + delta)}${COLUMN_ONE}${insertRows(delta)}`

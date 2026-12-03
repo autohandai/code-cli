@@ -127,7 +127,7 @@ describe('terminal resize painting', () => {
         process.stdout.write('\x1b[?2026l');
         await Promise.resolve();
         expect(writes).toEqual([
-          `\x1b[?2026h${repaintInPlace('\x1b[2K\x1b[1A\x1b[2K\x1b[1A\x1b[2K\x1b[GSub-agent starting\n● main\nlane row\n', 120)}\x1b[?2026l`,
+          `\x1b[?2026h${repaintInPlace('\x1b[2K\x1b[1A\x1b[2K\x1b[1A\x1b[2K\x1b[GSub-agent starting\n● main\nlane row\n', 120, 40)}\x1b[?2026l`,
         ]);
         expect(writes[0]).not.toContain('\x1b[2K');
       } finally {

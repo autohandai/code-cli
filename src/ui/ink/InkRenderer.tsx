@@ -448,7 +448,7 @@ function patchStdoutForSyncOutput(preparePaint: (paint: string) => string, shoul
 
   const endInkFrame = (): void => {
     if (!inkFrame) return;
-    const content = Buffer.from(preparePaint(repaintInPlace(inkFrame, process.stdout.columns || 80)), 'utf8');
+    const content = Buffer.from(preparePaint(repaintInPlace(inkFrame, process.stdout.columns || 80, process.stdout.rows || 0)), 'utf8');
     inkFrame = '';
     chunks.push(content);
     pendingBytes += content.length;

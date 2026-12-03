@@ -10,6 +10,7 @@
  * replay Ink's paint sequences through a real terminal emulator one code point
  * at a time and require that no intermediate screen loses the bottom rows.
  */
+import { readFileSync } from 'node:fs';
 import { PersistentTerminal } from 'ghostty-opentui';
 import { afterEach, describe, expect, it } from 'vitest';
 import { repaintInPlace } from '../../../src/ui/ink/inPlaceRepaint.js';
@@ -153,28 +154,44 @@ describe('repaintInPlace', () => {
 
   it.each(cases)('keeps the lanes list on every intermediate screen: $name', ({ transcript, previous, paint }) => {
     const initial = frame(transcript) + previous;
-    const { broken, final } = replay(initial, repaintInPlace(paint, COLUMNS));
+    const { broken, final } = replay(initial, repaintInPlace(paint, COLUMNS, ROWS));
     expect(broken).toEqual([]);
     expect(final).toEqual(finalScreen(initial, paint));
+  });
+
+  it('leaves the old composer nowhere when /help prints more rows than the screen holds (captured CLI bytes)', () => {
+    const fixture = JSON.parse(readFileSync(new URL('../../fixtures/terminal/help-command-paint.json', import.meta.url), 'utf8')) as {
+      columns: number; rows: number; before: string; paint: string;
+    };
+    const paintOn = (paint: string): string[] => {
+      const terminal = new PersistentTerminal({ cols: fixture.columns, rows: fixture.rows });
+      terminals.push(terminal);
+      terminal.feed(fixture.before);
+      terminal.feed(paint.replaceAll('\n', '\r\n'));
+      return terminal.getText().split('\n').map(row => row.trimEnd());
+    };
+    const repainted = paintOn(repaintInPlace(fixture.paint, fixture.columns, fixture.rows));
+    expect(repainted.filter(row => row.includes('❯'))).toHaveLength(1);
+    expect(repainted).toEqual(paintOn(fixture.paint));
   });
 
   it('keeps the last column of full-width rows instead of erasing it in the pending-wrap state', () => {
     const initial = frame(shortTranscript) + ticking;
     const paint = eraseLines(rowCount(ticking)) + ticking;
-    const final = finalScreen(initial, repaintInPlace(paint, COLUMNS));
+    const final = finalScreen(initial, repaintInPlace(paint, COLUMNS, ROWS));
     expect(final).toContain('▔'.repeat(COLUMNS));
     expect(final).toEqual(finalScreen(initial, paint));
   });
 
   it.each(cases)('never erases the display, which iTerm2 archives into scrollback: $name', ({ paint }) => {
-    expect(repaintInPlace(paint, COLUMNS)).not.toMatch(/\x1b\[(?:[0-3])?J/u);
+    expect(repaintInPlace(paint, COLUMNS, ROWS)).not.toMatch(/\x1b\[(?:[0-3])?J/u);
   });
 
   it('keeps Ink\'s cursor prefix and suffix around the rewritten rows', () => {
     const prefix = '\x1b[?25l\x1b[3B\x1b[1G';
     const suffix = '\x1b[9A\x1b[3G\x1b[?25h';
     const paint = `${prefix}${eraseLines(rowCount(ticking))}${ticking}${suffix}`;
-    const repainted = repaintInPlace(paint, COLUMNS);
+    const repainted = repaintInPlace(paint, COLUMNS, ROWS);
     expect(repainted.startsWith(prefix)).toBe(true);
     expect(repainted.endsWith(suffix)).toBe(true);
     expect(repainted).not.toContain('\x1b[2K');
@@ -188,7 +205,9 @@ describe('repaintInPlace', () => {
     ['rows that move the cursor', `${eraseLines(3)}row\x1b[2Aagain\n`],
     ['a second erase inside the frame', `${eraseLines(3)}row\n${eraseLines(2)}row\n`],
     ['unexpected output before the erase', `text${eraseLines(3)}row\n`],
+    ['a paint taller than the screen', `${eraseLines(3)}${'row\n'.repeat(ROWS)}`],
+    ['an erase of a region taller than the screen', `${eraseLines(ROWS + 1)}row\n`],
   ])('leaves %s untouched', (_name, paint) => {
-    expect(repaintInPlace(paint, COLUMNS)).toBe(paint);
+    expect(repaintInPlace(paint, COLUMNS, ROWS)).toBe(paint);
   });
 });
