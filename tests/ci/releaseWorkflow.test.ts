@@ -273,7 +273,10 @@ describe('release workflow', () => {
       (step) => step.name === 'Compile binaries',
     );
 
-    expect(compileStep?.run).toContain('--external node-llama-cpp');
+    expect(compileStep?.run).toContain('scripts/compile-cli.mjs "${{ matrix.target }}"');
+    const compiler = readFileSync(path.join(REPOSITORY_ROOT, 'scripts/compile-cli.mjs'), 'utf8');
+    expect(compiler).toContain("external: ['node-llama-cpp']");
+    expect(compiler).toContain("env: 'AUTOHAND_BUILD_*'");
     for (const target of [
       'macos-arm64',
       'macos-x64',
@@ -283,9 +286,8 @@ describe('release workflow', () => {
       'windows-arm64',
     ]) {
       expect(packageJson.scripts[`compile:${target}`]).toContain(
-        './src/index.ts --compile --target=',
+        `scripts/compile-cli.mjs ${target.replace('macos', 'darwin')} ./binaries/autohand-${target}`,
       );
-      expect(packageJson.scripts[`compile:${target}`]).toContain('--external node-llama-cpp');
       expect(packageJson.scripts[`compile:${target}`]).not.toContain('ahtraces');
     }
   });
@@ -356,7 +358,7 @@ describe('release workflow', () => {
 
     expect(compile?.run).toContain('AUTOHAND_BUILD_VERSION="${{ needs.prepare.outputs.version }}"');
     expect(compile?.run).toContain('AUTOHAND_BUILD_GIT_COMMIT="${GITHUB_SHA}"');
-    expect(compile?.run).toContain("'--env=AUTOHAND_BUILD_*'");
+    expect(compile?.run).toContain('bun scripts/compile-cli.mjs');
   });
 
   it('preserves the CI binary identity when it is installed outside the checkout', () => {
@@ -366,7 +368,7 @@ describe('release workflow', () => {
     const compile = ci.jobs['build-test'].steps.find(step => step.name === 'Test compilation');
 
     expect(compile?.env?.AUTOHAND_BUILD_GIT_COMMIT).toBe('${{ github.sha }}');
-    expect(compile?.run).toContain("'--env=AUTOHAND_BUILD_*'");
+    expect(compile?.run).toContain('bun scripts/compile-cli.mjs');
   });
 
   it('builds and bundles the branded macOS computer use host', () => {
@@ -507,7 +509,7 @@ describe('release workflow', () => {
       path: 'ahtraces-component',
       token: '${{ secrets.AHTRACES_REPO_TOKEN }}',
     });
-    expect(buildSteps[compileIndex]?.run).toContain('./src/index.ts');
+    expect(buildSteps[compileIndex]?.run).toContain('bun scripts/compile-cli.mjs');
     expect(buildSteps[compileIndex]?.run).toContain('./ahtraces-component/src/index.ts');
     expect(buildSteps[compileIndex]?.run).not.toContain('./src/ahtraces.ts');
     expect(buildSteps[smokeIndex]?.run).toContain('matrix.tracesArtifact');

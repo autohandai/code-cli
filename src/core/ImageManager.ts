@@ -156,9 +156,8 @@ export class ImageManager {
   /**
    * Convert all images to OpenAI vision API format.
    * Images exceeding the target size are properly compressed (not truncated).
-   * An image that fits is sent unchanged. One that has to be shrunk but cannot be (for example
-   * where sharp's native module is unavailable, as in compiled binaries) is replaced by a text
-   * note, so a single attachment never fails the whole request.
+   * An image that fits is sent unchanged. If the decoder cannot shrink an oversized image,
+   * the request carries a text note for that attachment.
    * @param tokenLimit - Optional token budget for image compression
    * @returns Image parts, with a text note in place of any image that could not be sent
    */

@@ -5,9 +5,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 
-// Compiled release binaries cannot load sharp's native module (#772). Attached
-// images must still reach the model when they fit, and an image that cannot be
-// shrunk must be left out with a note instead of failing the whole turn.
+// A broken codec installation should affect only attachments that need resizing.
 vi.mock('sharp', () => {
   throw new Error('Could not load the "sharp" module using the darwin-arm64 runtime');
 });

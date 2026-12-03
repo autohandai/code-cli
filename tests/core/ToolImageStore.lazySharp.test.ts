@@ -8,9 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-// Compiled release binaries cannot load sharp's native module at startup, so
-// importing ToolImageStore (which the agent runtime always does) must not
-// touch sharp until an image actually needs compressing.
+// The session runtime must remain available even if a local codec installation is broken.
 vi.mock('sharp', () => {
   throw new Error('Could not load the "sharp" module using the darwin-arm64 runtime');
 });

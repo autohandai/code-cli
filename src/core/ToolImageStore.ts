@@ -56,9 +56,7 @@ async function inspectEvidencePath(root: string, relativePath: string): Promise<
   return entries;
 }
 
-// Compiled binaries cannot load sharp's native module, and this store is
-// created for every session. Defer the import so startup never touches it and
-// only an actual image attachment reports the failure.
+// Sessions without image attachments do not need to initialize the image codec.
 async function loadSharp(): Promise<typeof sharpDefault> {
   const mod = await import('sharp');
   return mod.default;

@@ -31,6 +31,8 @@ plans/
 package-lock.json
 bin/
 scripts/*
+!scripts/compile-cli.mjs
+!scripts/load-mac-sharp.cjs
 !scripts/benchmark-adaptive-skills.ts
 !scripts/generate-autohand-logo.ts
 # The build runs this generator; keep it tracked despite the scripts rule.
