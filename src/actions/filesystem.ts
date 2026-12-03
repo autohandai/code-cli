@@ -59,6 +59,12 @@ export interface FileMutationTurn {
   undoUnavailable?: string;
 }
 
+export interface FileWriteReceipt {
+  previousSha256: string | null;
+  contents: string;
+  sourceMatchesPrevious: boolean;
+}
+
 type UndoEntry = { turn?: FileMutationTurn; turnId?: string; expectedMode?: number } & (
   | {
       kind: 'restore-file';
@@ -860,7 +866,7 @@ export class FileActionManager {
     return { kind: 'text' };
   }
 
-  async writeFile(target: string, contents: string, description?: string): Promise<void> {
+  async writeFile(target: string, contents: string, description?: string): Promise<FileWriteReceipt | undefined> {
     // Check content size before writing
     const contentSize = Buffer.byteLength(contents, 'utf8');
     if (contentSize > FILE_LIMITS.MAX_WRITE_SIZE) {
@@ -902,14 +908,20 @@ export class FileActionManager {
           expectedContents: contents,
         }
       : { kind: 'remove-file', absolutePath: filePath, expectedContents: contents }, turn);
+    return {
+      previousSha256: previousBytes === null ? null : createHash('sha256').update(previousBytes).digest('hex'),
+      contents,
+      sourceMatchesPrevious: true,
+    };
   }
 
-  async appendFile(target: string, contents: string): Promise<void> {
+  async appendFile(target: string, contents: string): Promise<FileWriteReceipt | undefined> {
     const current = await this.readFileSafe(target);
-    await this.writeFile(target, `${current}${contents}`);
+    const receipt = await this.writeFile(target, `${current}${contents}`);
+    return receipt && { ...receipt, sourceMatchesPrevious: receipt.previousSha256 === createHash('sha256').update(current).digest('hex') };
   }
 
-  async applyPatch(target: string, patch: string, description?: string): Promise<void> {
+  async applyPatch(target: string, patch: string, description?: string): Promise<FileWriteReceipt | undefined> {
     const turn = this.turnProvider();
     const filePath = this.resolvePath(target);
     const envelopeTarget = extractPatchTarget(patch);
@@ -944,6 +956,11 @@ export class FileActionManager {
       previousMode,
       expectedContents: updated,
     } : { kind: 'remove-file', absolutePath: filePath, expectedContents: updated }, turn);
+    return {
+      previousSha256: previousBytes === null ? null : createHash('sha256').update(previousBytes).digest('hex'),
+      contents: updated,
+      sourceMatchesPrevious: previousBytes !== null && previousBytes.equals(Buffer.from(current)),
+    };
   }
 
   async undoLast(): Promise<void> {
@@ -1485,10 +1502,11 @@ export class FileActionManager {
   async formatFile(
     relativePath: string,
     formatter: (contents: string, file: string) => Promise<string>
-  ): Promise<void> {
+  ): Promise<FileWriteReceipt | undefined> {
     const current = await this.readFile(relativePath);
     const formatted = await formatter(current, relativePath);
-    await this.writeFile(relativePath, formatted);
+    const receipt = await this.writeFile(relativePath, formatted);
+    return receipt && { ...receipt, sourceMatchesPrevious: receipt.previousSha256 === createHash('sha256').update(current).digest('hex') };
   }
 
   private renderContext(hit: SearchHit, contextLines: number): string {
