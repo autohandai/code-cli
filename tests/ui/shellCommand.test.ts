@@ -212,6 +212,45 @@ describe('executeStreamingShellCommand', () => {
     }
   });
 
+  // node-pty builds spawn-helper only for macOS; a Linux build is pty.node on its own.
+  it.each([
+    ['a source build', join('build', 'Release')],
+    ['a prebuild', join('prebuilds', 'linux-x64')],
+  ])('enables PTY execution on Linux from %s without a spawn helper', async (_label, nativeDirectory) => {
+    const nodePtyRoot = mkdtempSync(join(tmpdir(), 'autohand-node-pty-linux-'));
+
+    try {
+      mkdirSync(join(nodePtyRoot, nativeDirectory), { recursive: true });
+      writeFileSync(join(nodePtyRoot, nativeDirectory, 'pty.node'), 'native module placeholder');
+
+      await expect(ensureNodePtyHelperExecutable({
+        nodePtyRoot,
+        platform: 'linux',
+        architecture: 'x64',
+      })).resolves.toBe(true);
+    } finally {
+      rmSync(nodePtyRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('still requires the spawn helper on macOS', async () => {
+    const nodePtyRoot = mkdtempSync(join(tmpdir(), 'autohand-node-pty-darwin-'));
+    const nativeDirectory = join(nodePtyRoot, 'build', 'Release');
+
+    try {
+      mkdirSync(nativeDirectory, { recursive: true });
+      writeFileSync(join(nativeDirectory, 'pty.node'), 'native module placeholder');
+
+      await expect(ensureNodePtyHelperExecutable({
+        nodePtyRoot,
+        platform: 'darwin',
+        architecture: 'arm64',
+      })).resolves.toBe(false);
+    } finally {
+      rmSync(nodePtyRoot, { recursive: true, force: true });
+    }
+  });
+
   it('disables PTY execution when the native helper layout is unavailable', async () => {
     const nodePtyRoot = mkdtempSync(join(tmpdir(), 'autohand-node-pty-missing-'));
 

@@ -31,14 +31,22 @@ afterEach(async () => {
 });
 
 describe('participating launcher enforcement', () => {
-  it.each(['command', 'immediate'] as const)('records %s process ownership before returning its foreground result', async route => {
+  it.each(['command', 'immediate', 'terminal'] as const)('records %s process ownership before returning its foreground result', async route => {
     let publish = () => {};
     const released = new Promise<void>(resolve => { publish = resolve; });
     const original = worker.recordSpawn.bind(worker);
     const publication = vi.spyOn(worker, 'recordSpawn').mockImplementation(async (...args) => { await released; await original(...args); });
+    // The terminal route only takes the PTY path when Autohand itself runs on a terminal.
+    const descriptors = [process.stdin, process.stdout].map(stream => Object.getOwnPropertyDescriptor(stream, 'isTTY'));
+    if (route === 'terminal') {
+      for (const stream of [process.stdin, process.stdout]) Object.defineProperty(stream, 'isTTY', { configurable: true, value: true });
+    }
     let settled = false;
     const running = withCommandCoordination({ coordinator: worker, waitTimeoutMs: 5000 }, () => route === 'command'
-      ? runCommand(process.execPath, ['-e', 'process.exit(0)'], directory) : executeShellCommandAsync('true', directory));
+      ? runCommand(process.execPath, ['-e', 'process.exit(0)'], directory)
+      : route === 'immediate'
+        ? executeShellCommandAsync('true', directory)
+        : executeStreamingShellCommand('true', directory, { preferPty: true }));
     void running.then(() => { settled = true; }, () => { settled = true; });
     try {
       await vi.waitFor(async () => expect((await lead.coordinate({ operation: 'status', resource })).queue).toHaveLength(1));
@@ -46,7 +54,14 @@ describe('participating launcher enforcement', () => {
       await vi.waitFor(() => expect(publication).toHaveBeenCalled());
       await new Promise(resolve => setTimeout(resolve, 50));
       expect(settled).toBe(false);
-    } finally { publish(); await running; }
+    } finally {
+      publish();
+      await running;
+      [process.stdin, process.stdout].forEach((stream, index) => {
+        if (descriptors[index]) Object.defineProperty(stream, 'isTTY', descriptors[index]!);
+        else Reflect.deleteProperty(stream, 'isTTY');
+      });
+    }
   });
 
   it('releases the unused starting reservation when a lifecycle hook throws synchronously at spawn', async () => {
