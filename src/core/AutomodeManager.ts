@@ -82,6 +82,7 @@ export interface AutomodeOptions {
 
 /** Iteration result from agent */
 export interface IterationResult {
+  completionDeclared?: boolean;
   success: boolean;
   actions: string[];
   output?: string;
@@ -396,7 +397,7 @@ export class AutomodeManager extends EventEmitter {
           break;
         }
 
-        if (result.success && result.output && this.state.checkCompletionPromise(result.output)) {
+        if (result.success && (result.completionDeclared || (result.output && this.state.checkCompletionPromise(result.output)))) {
           console.log(chalk.green('\n✓ Task complete'));
           await this.complete();
           break;

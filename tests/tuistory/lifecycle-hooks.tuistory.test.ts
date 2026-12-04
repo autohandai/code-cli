@@ -149,7 +149,8 @@ describe('prompt hook cancellation', () => {
     await session.waitForText('❯');
     await session.type('wait for hook');
     await session.press('enter');
-    await vi.waitFor(async () => expect(await fs.pathExists(path.join(state.workspaceRoot, 'hook-started.txt'))).toBe(true));
+    const hookStarted = path.join(state.workspaceRoot, 'hook-started.txt');
+    await expect.poll(() => fs.pathExists(hookStarted), { timeout: 10_000 }).toBe(true);
     await session.press('escape');
     await submitHookScenarioPrompt(session, 'tell me hello', 'HOOK_CANCEL_RECOVERED');
     expect(server.requests).toHaveLength(1);

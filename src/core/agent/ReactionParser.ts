@@ -91,17 +91,30 @@ export class ReactionParser {
         }
       }
 
-      return {
-        thought,
-        ...this.normalizeReflectionToolCalls(completion.toolCalls.map((toolCall) => ({
-          id: toolCall.id,
-          tool: toolCall.function.name as AgentAction['type'],
-          args: this.safeParseToolArgs(toolCall.function.arguments),
-        })), reflection),
-      };
+      const calls = completion.toolCalls.map(toolCall => ({
+        id: toolCall.id,
+        tool: toolCall.function.name as AgentAction['type'],
+        args: this.safeParseToolArgs(toolCall.function.arguments),
+      }));
+      if (calls.some(call => !call.tool?.trim() || !call.args)) return { malformedToolCall: true };
+      return { thought, ...this.normalizeReflectionToolCalls(calls, reflection) };
     }
 
-    const legacyToolCalls = this.extractLegacyToolCalls(completion.content);
+    const content = completion.content.trim();
+    // Markdown examples are public content, including examples of a response envelope.
+    let callContent = content;
+    if (content.includes('```') && !content.startsWith('{')) {
+      callContent = content.replace(/```[\s\S]*?(?:```|$)/g, '').trim();
+      if (!/<tool_call>|\[TOOL_CALL\]/i.test(callContent)) {
+        // Some legacy providers put the entire protocol object in a single JSON fence.
+        const envelope = /^\x60{3}json\s*([\s\S]+?)\s*\x60{3}$/i.exec(content);
+        const payload = envelope && this.parseAssistantReactPayload(envelope[1]);
+        if (payload?.toolCalls?.length) return payload;
+        return { finalResponse: content };
+      }
+    }
+    const legacyToolCalls = this.extractLegacyToolCalls(callContent);
+    if (legacyToolCalls === null) return { malformedToolCall: true };
     if (legacyToolCalls.length > 0) {
       const textOutside = completion.content
         .replace(/\[TOOL_CALL\][\s\S]*?\[\/TOOL_CALL\]/gi, '')
@@ -115,7 +128,8 @@ export class ReactionParser {
       };
     }
 
-    const xmlToolCalls = this.extractXmlToolCalls(completion.content);
+    const xmlToolCalls = this.extractXmlToolCalls(callContent);
+    if (xmlToolCalls === null) return { malformedToolCall: true };
     if (xmlToolCalls.length > 0) {
       const textOutside = completion.content
         .replace(/<tool_call>[\s\S]*?<\/tool_call>/g, '')
@@ -139,10 +153,11 @@ export class ReactionParser {
       };
     }
 
+    if (/^(?:<tool_call>|\[TOOL_CALL\])/i.test(content)) return { malformedToolCall: true };
     return this.parseAssistantReactPayload(completion.content);
   }
 
-  extractLegacyToolCalls(content: string): ToolCallRequest[] {
+  extractLegacyToolCalls(content: string): ToolCallRequest[] | null {
     if (!/\[TOOL_CALL\]/i.test(content)) return [];
 
     const calls: ToolCallRequest[] = [];
@@ -151,15 +166,20 @@ export class ReactionParser {
 
     while ((match = blockRegex.exec(content)) !== null) {
       const parsed = this.tryParseLegacyToolCall(match[1].trim());
-      if (parsed) calls.push(parsed);
+      if (!parsed) return null;
+      calls.push(parsed);
     }
 
+    if (content.toLowerCase().lastIndexOf('[tool_call]') > content.toLowerCase().lastIndexOf('[/tool_call]')) return null;
     return calls;
   }
 
   tryParseLegacyToolCall(raw: string): ToolCallRequest | null {
-    const jsonParsed = this.tryParseXmlToolCall(raw);
-    if (jsonParsed) return jsonParsed;
+    try {
+      return this.toToolCall(JSON.parse(raw));
+    } catch {
+      // Older bracket calls use unquoted keys and Ruby-style hash arrows.
+    }
 
     const toolMatch = raw.match(/\b(?:tool|name)\s*(?:=>|:)\s*["']([^"']+)["']/i);
     const tool = toolMatch?.[1]?.trim();
@@ -257,7 +277,7 @@ export class ReactionParser {
   /**
    * Extract tool calls from <tool_call> XML tags in text content.
    */
-  extractXmlToolCalls(content: string): ToolCallRequest[] {
+  extractXmlToolCalls(content: string): ToolCallRequest[] | null {
     if (!content?.includes('<tool_call>')) return [];
 
     const calls: ToolCallRequest[] = [];
@@ -272,18 +292,15 @@ export class ReactionParser {
       }
 
       const parsed = this.tryParseXmlToolCall(inner);
-      if (parsed) calls.push(parsed);
+      if (!parsed) return null;
+      calls.push(parsed);
     }
 
-    if (calls.length === 0) {
-      const lastOpen = content.lastIndexOf('<tool_call>');
-      if (lastOpen !== -1) {
-        const remaining = content.substring(lastOpen + '<tool_call>'.length).trim();
-        if (remaining.startsWith('{')) {
-          const parsed = this.tryParseXmlToolCall(remaining);
-          if (parsed) calls.push(parsed);
-        }
-      }
+    const lastOpen = content.lastIndexOf('<tool_call>');
+    if (lastOpen > content.lastIndexOf('</tool_call>')) {
+      const parsed = this.tryParseXmlToolCall(content.slice(lastOpen + '<tool_call>'.length).trim());
+      if (!parsed) return null;
+      calls.push(parsed);
     }
 
     return calls;
@@ -294,34 +311,7 @@ export class ReactionParser {
    */
   tryParseXmlToolCall(json: string): ToolCallRequest | null {
     try {
-      const parsed = JSON.parse(json) as ParsedRecord;
-      const name = parsed.name ?? parsed.tool;
-      if (typeof name !== 'string' || !name.trim()) return null;
-
-      let args: unknown = parsed.arguments ?? parsed.args;
-      if (!isRecord(args)) {
-        const topLevel: ParsedRecord = {};
-        for (const [key, value] of Object.entries(parsed)) {
-          if (!['name', 'tool', 'id', 'arguments', 'args'].includes(key)) {
-            topLevel[key] = value;
-          }
-        }
-        if (Object.keys(topLevel).length > 0) args = topLevel;
-      }
-
-      if (typeof args === 'string') {
-        try {
-          args = JSON.parse(args);
-        } catch {
-          // Keep the original string; asToolArgs will reject it below.
-        }
-      }
-
-      return {
-        id: typeof parsed.id === 'string' ? parsed.id : randomUUID(),
-        tool: name as AgentAction['type'],
-        args: asToolArgs(args),
-      };
+      return this.toToolCall(JSON.parse(json));
     } catch {
       return null;
     }
@@ -355,6 +345,8 @@ export class ReactionParser {
 
     try {
       const parsed = JSON.parse(jsonBlock) as ParsedRecord;
+      const inlineToolCall = this.extractSingleToolCall(parsed);
+      if (typeof parsed.tool === 'string' && !inlineToolCall) return { malformedToolCall: true };
       const hasExpectedFields =
         'thought' in parsed ||
         'reflection' in parsed ||
@@ -363,8 +355,10 @@ export class ReactionParser {
         'response' in parsed;
 
       if (hasExpectedFields) {
-        const inlineToolCall = this.extractSingleToolCall(parsed);
         const toolCalls = this.normalizeToolCalls(parsed.toolCalls);
+        if (parsed.toolCalls !== undefined && (!Array.isArray(parsed.toolCalls) || toolCalls.length !== parsed.toolCalls.length)) {
+          return { malformedToolCall: true };
+        }
         if (inlineToolCall && !toolCalls.length) {
           toolCalls.push(inlineToolCall);
         }
@@ -376,6 +370,7 @@ export class ReactionParser {
           thought: typeof parsed.thought === 'string' ? parsed.thought : undefined,
           reflection: normalized.reflection,
           toolCalls: normalized.toolCalls,
+          ...(parsed.automode === 'complete' && raw.trim() === jsonBlock.trim() ? { automode: 'complete' as const } : {}),
           finalResponse:
             (typeof parsed.finalResponse === 'string' ? parsed.finalResponse : undefined) ??
             (typeof parsed.response === 'string' ? parsed.response : undefined),
@@ -383,10 +378,9 @@ export class ReactionParser {
         };
       }
 
-      const singleToolCall = this.extractSingleToolCall(parsed);
-      if (singleToolCall) {
+      if (inlineToolCall) {
         const normalized = this.normalizeReflectionToolCalls(
-          [singleToolCall],
+          [inlineToolCall],
           typeof parsed.reflection === 'string' ? parsed.reflection : undefined
         );
         return {
@@ -516,6 +510,7 @@ export class ReactionParser {
     }
 
     let args = parseToolArgs(entry.args) ?? parseToolArgs(entry.arguments);
+    if (!args && (Object.hasOwn(entry, 'args') || Object.hasOwn(entry, 'arguments'))) return null;
 
     if (!args) {
       const topLevelArgs: ParsedRecord = {};

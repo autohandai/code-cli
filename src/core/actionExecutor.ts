@@ -450,14 +450,21 @@ export class ActionExecutor {
     this.securityScanner = new SecurityScanner();
   }
 
+  private readonly resolvedTodoTitles = new Set<string>();
+
+  getResolvedTodoTitles(): readonly string[] {
+    return [...this.resolvedTodoTitles];
+  }
+
   beginTodoActivityTurn(): void {
+    this.resolvedTodoTitles.clear();
     this.todoActivityForCurrentTurn = null;
   }
 
-  hasIncompleteTodoActivity(): boolean {
-    return this.todoActivityForCurrentTurn?.some(
-      (todo) => todo.status === 'pending' || todo.status === 'in_progress',
-    ) ?? false;
+  getPendingTodoTitles(): string[] {
+    return (this.todoActivityForCurrentTurn ?? [])
+      .filter(todo => todo.status === 'pending' || todo.status === 'in_progress')
+      .map(todo => todo.title ?? todo.content ?? '(untitled todo)');
   }
 
   private createGoalManager(signal?: AbortSignal): GoalManager {
@@ -2922,6 +2929,11 @@ export class ActionExecutor {
         // Write back. Todos are agent state, not workspace edits: never surface
         // todos.json as a modified file or the TUI renders a JSON diff.
         await this.files.writeFile(todoPath, JSON.stringify(allTodos, null, 2));
+        const previousPending = new Set(this.getPendingTodoTitles());
+        for (const todo of allTodos) {
+          const title = todo.title ?? todo.content;
+          if (title && todo.status === 'completed' && previousPending.has(title)) this.resolvedTodoTitles.add(title);
+        }
         this.todoActivityForCurrentTurn = allTodos;
         const activitySurfaceHandled = this.onActivityTodosUpdated?.(allTodos) === true;
         // Display summary with progress bar

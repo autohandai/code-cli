@@ -503,6 +503,7 @@ export function activate(api) {
     await session.waitForText('❯', { timeout: 20_000 });
 
     await session.type('/extensions list');
+    await session.waitForText('❯ /extensions list');
     await session.press('enter');
     await session.waitForText('autohand.code-health  1.0.0  user  enabled  copied', { timeout: 10_000 });
 
@@ -529,6 +530,7 @@ export function activate(api) {
     await session.press('enter');
     await session.waitForText('Removed autohand.code-health', { timeout: 10_000 });
     await session.type('/extensions list');
+    await session.waitForText('❯ /extensions list');
     await session.press('enter');
     await session.waitForText('No extensions installed.', { timeout: 10_000 });
 

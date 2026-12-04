@@ -64,6 +64,7 @@ export interface MockNativeToolServer extends MockOpenRouterServer {
 }
 
 export interface MockNativeAssistantTurn {
+  finishReason?: string;
   content: string;
   delayMs?: number;
   /** Streamed replies only: send the content, wait this long, then send the tool call. */
@@ -73,6 +74,7 @@ export interface MockNativeAssistantTurn {
     id: string;
     name: string;
     args?: JsonRecord;
+    rawArguments?: string;
   };
 }
 
@@ -419,7 +421,7 @@ export async function createMockAutohandAINativeSequenceServer(
         response.end(`data: ${JSON.stringify({
           id: `chatcmpl-autohand-native-${requests.length}`,
           choices: [{ delta: { tool_calls: [{ index: 0, id: turn.toolCall.id, type: 'function',
-            function: { name: turn.toolCall.name, arguments: JSON.stringify(turn.toolCall.args ?? {}) } }] }, finish_reason: 'tool_calls' }],
+            function: { name: turn.toolCall.name, arguments: turn.toolCall.rawArguments ?? JSON.stringify(turn.toolCall.args ?? {}) } }] }, finish_reason: 'tool_calls' }],
           usage: { prompt_tokens: 42, completion_tokens: 12, total_tokens: 54 },
         })}\n\ndata: [DONE]\n\n`);
         return;
@@ -429,8 +431,8 @@ export async function createMockAutohandAINativeSequenceServer(
         choices: [{ delta: {
           content: turn.content,
           ...(turn.toolCall ? { tool_calls: [{ index: 0, id: turn.toolCall.id, type: 'function',
-            function: { name: turn.toolCall.name, arguments: JSON.stringify(turn.toolCall.args ?? {}) } }] } : {}),
-        }, finish_reason: turn.toolCall ? 'tool_calls' : 'stop' }],
+            function: { name: turn.toolCall.name, arguments: turn.toolCall.rawArguments ?? JSON.stringify(turn.toolCall.args ?? {}) } }] } : {}),
+        }, finish_reason: turn.finishReason ?? (turn.toolCall ? 'tool_calls' : 'stop') }],
         usage: { prompt_tokens: 42, completion_tokens: 12, total_tokens: 54 },
       })}\n\ndata: [DONE]\n\n`);
       return;
@@ -451,13 +453,13 @@ export async function createMockAutohandAINativeSequenceServer(
                   type: 'function',
                   function: {
                     name: turn.toolCall.name,
-                    arguments: JSON.stringify(turn.toolCall.args ?? {}),
+                    arguments: turn.toolCall.rawArguments ?? JSON.stringify(turn.toolCall.args ?? {}),
                   },
                 }],
               }
             : {}),
         },
-        finish_reason: turn.toolCall ? 'tool_calls' : 'stop',
+        finish_reason: turn.finishReason ?? (turn.toolCall ? 'tool_calls' : 'stop'),
       }],
       usage: {
         prompt_tokens: 42,

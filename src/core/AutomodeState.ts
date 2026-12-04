@@ -351,11 +351,8 @@ export class AutomodeState {
     if (!this.state) return false;
 
     const promise = this.state.completionPromise;
-    // Check for both exact match and XML-style marker
-    return (
-      output.includes(promise) ||
-      output.includes(`<promise>${promise}</promise>`)
-    );
+    const message = output.trim();
+    return message === promise || message === `<promise>${promise}</promise>`;
   }
 
   /**

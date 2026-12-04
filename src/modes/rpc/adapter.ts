@@ -3831,6 +3831,7 @@ export class RPCAdapter {
       };
     }
 
+    let completionDeclared = false;
     const historyStart = this.conversation?.history().length ?? 0;
     agent.getAndResetFileModCount();
     agent.getAndResetExecutedActions();
@@ -3838,6 +3839,7 @@ export class RPCAdapter {
     let error: string | undefined;
     const success = await agent
       .runCommandMode(buildAutomodeIterationPrompt(taskPrompt, iteration), {
+        onAutomodeCompletion: () => { completionDeclared = true; },
         signal,
         keepAlive: true,
       })
@@ -3869,8 +3871,9 @@ export class RPCAdapter {
 
     return {
       success,
+      completionDeclared,
       actions,
-      output,
+      output: success ? agent.getLastAssistantResponse() || output : output,
       error,
       filesModified: fileChanges.count,
       modifiedFiles: fileChanges.paths,

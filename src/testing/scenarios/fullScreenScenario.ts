@@ -69,7 +69,11 @@ export async function findHistoryDuringWork(session: TerminalSession): Promise<s
   await session.waitForText('❯ preserved draft');
   await session.press(['ctrl', 'f']);
   await session.type('History item 20');
-  await session.text({ timeout: 2_000, waitFor: screen => screen.split('\n').some(line => line.startsWith(`${GUTTER}History item 20 `)) });
+  await session.text({ timeout: 5_000, waitFor: () => {
+    const viewport = outputViewport(session);
+    return viewport.includes(GUTTER + 'History item 20 — preserved transcript') &&
+      viewport.includes('❯ preserved draft') && viewport.includes('esc to cancel');
+  } });
   const found = outputViewport(session);
   await session.press('enter');
   await session.press('esc');

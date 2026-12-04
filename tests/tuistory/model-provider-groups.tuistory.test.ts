@@ -124,6 +124,7 @@ async function launchInteractive(
 
 async function openConfiguredAutohandSettings(session: Session): Promise<string> {
   await session.type('/model');
+  await session.waitForText('❯ /model');
   await session.press('enter');
 
   return await session.text({
@@ -194,6 +195,7 @@ exit 93
 /** Walks `/model` from the composer to the grouped provider list. */
 async function openProviderList(session: Session): Promise<string> {
   await session.type('/model');
+  await session.waitForText('❯ /model');
   await session.press('enter');
 
   // The active provider is configured, so /model opens its settings menu first.
@@ -552,6 +554,7 @@ describe('/model provider and Autohand plan journeys Tuistory', () => {
       },
     });
     await session.type('/model');
+    await session.waitForText('❯ /model');
     await session.press('enter');
     await session.text({ timeout: 30000, waitFor: text => text.includes('Remove custom provider') });
     await session.type('5');

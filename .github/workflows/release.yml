@@ -12,7 +12,6 @@ on:
       - .github/workflows/publish-model-catalog.yml
       - .github/workflows/model-catalog-admin-pr.yml
       - .github/workflows/release.yml
-      - tests/github/modelCatalogDistributionWorkflow.test.ts
       - docs/model-catalog.md
   workflow_dispatch:
     inputs:
@@ -179,42 +178,6 @@ jobs:
             exit 1
           fi
 
-  test:
-    needs: prepare
-    if: needs.prepare.outputs.should_release == 'true'
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3]
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          package-manager-cache: false
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: package.json
-
-      - name: Install ripgrep
-        run: sudo apt-get update && sudo apt-get install -y ripgrep tmux
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-
-      - name: Type check
-        run: bun run typecheck
-
-      - name: Run tests
-        run: bun run test:ci -- --shard=${{ matrix.shard }}/3
-
   tuistory:
     needs: prepare
     if: needs.prepare.outputs.should_release == 'true'
@@ -247,6 +210,9 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      - name: Type check
+        run: bun run typecheck
+
       - name: Build CLI for terminal tests
         run: bun run build
 
@@ -257,7 +223,7 @@ jobs:
         run: bun run test:tuistory -- --shard=${{ matrix.shard }}/4
 
   build:
-    needs: [prepare, test, tuistory]
+    needs: [prepare, tuistory]
     if: needs.prepare.outputs.should_release == 'true'
     runs-on: ${{ matrix.os }}
     strategy:

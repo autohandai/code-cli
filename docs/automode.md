@@ -122,10 +122,11 @@ Requirements:
 - Tests with >80% coverage
 - README with API documentation
 
-When complete, output: <promise>DONE</promise>
+When the endpoints, tests, and README are verified, return a final response
+with an "automode" field set to "complete" and a "finalResponse" summarizing the checks.
 ```
 
-The `<promise>DONE</promise>` marker tells auto-mode that the task is complete.
+A final response envelope such as `{"automode":"complete","finalResponse":"Verification passed."}` explicitly completes a successful iteration. For compatibility the entire answer may also be the configured marker or its `<promise>` wrapper. Quoting a marker in a report keeps the iteration open.
 
 ## Cancellation
 
@@ -312,7 +313,7 @@ Add defaults to `~/.autohand/config.json`:
 ## Tips
 
 - **Include clear completion criteria** in your prompt
-- **Use `<promise>DONE</promise>`** to signal completion
+- **Return `"automode":"complete"` with `finalResponse`** after the requested work passes verification.
 - **Press ESC at any time** to cancel
 - **Use `/automode status`** to check progress
 - **Review the changelog** after each session
@@ -325,7 +326,8 @@ Add defaults to `~/.autohand/config.json`:
 ### Loop doesn't complete
 
 - Check if your prompt has clear completion criteria
-- Verify the completion marker matches your config
+- Check that the successful final response includes `"automode":"complete"` and a visible answer in `finalResponse`.
+- For legacy prompts, check that the whole answer matches the configured marker or its `<promise>` wrapper.
 - Look for stuck patterns (circuit breaker should catch these)
 
 ### Worktree creation fails

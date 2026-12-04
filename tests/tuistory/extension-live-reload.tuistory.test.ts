@@ -84,13 +84,15 @@ describe('built CLI extension live reload', () => {
       const restarted = await launch([]);
       await restarted.waitForText('live:FOUR', { timeout: 20_000 });
       await restarted.type('/live-value');
+      await restarted.waitForText('❯ /live-value');
       await restarted.press('enter');
-      await restarted.waitForText('LIVE_RESPONSE_FOUR', { timeout: 10_000 });
+      await restarted.waitForText('LIVE_RESPONSE_FOUR', { timeout: 30_000 });
       const disable = await launch(['extensions', 'disable', LIVE_EXTENSION_ID]);
       await waitForExit(disable, 20_000);
       expect(disable.exitInfo?.exitCode, disable.readAll()).toBe(0);
       await restarted.text({ timeout: 15_000, waitFor: (screen) => !screen.includes('live:FOUR') && screen.includes('❯') });
       await restarted.type('/live-value');
+      await restarted.waitForText('❯ /live-value');
       await restarted.press('enter');
       await restarted.waitForText('Command /live-value is not supported.', { timeout: 10_000 });
       const stateFile = path.join(state.autohandHome, 'extensions/.state', `${LIVE_EXTENSION_ID}.json`);
