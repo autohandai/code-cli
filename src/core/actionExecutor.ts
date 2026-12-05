@@ -9,6 +9,7 @@ import { CommandModelOutput, resolveMaxCommandOutputChars } from '../utils/comma
 import { formatToolObservation } from './agent/AgentToolOutputRuntime.js';
 import { setBounded } from '../utils/bounded.js';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import fse from 'fs-extra';
 import { showModal, showInput, type ModalOption } from '../ui/ink/components/Modal.js';
 import { diffLines } from 'diff';
@@ -95,7 +96,7 @@ import type {
   ToolFailureKind,
   ToolOutputChunk,
 } from '../types.js';
-import type { FileActionManager, ReadFileWindowResult } from '../actions/filesystem.js';
+import type { FileActionManager, FileWriteReceipt, ReadFileWindowResult } from '../actions/filesystem.js';
 import {
   buildToolPermissionContexts,
   DEFAULT_TOOL_DEFINITIONS,
@@ -1604,7 +1605,8 @@ export class ActionExecutor {
           resultOutput = this.formatDiffPreview(oldContent, newContent, action.path);
         }
 
-        await this.files.writeFile(action.path, newContent);
+        const receipt = await this.files.writeFile(action.path, newContent);
+        await this.recordSuccessfulMutation(action.path, receipt);
         this.notifyFileModified(action.path, exists ? 'modify' : 'create', context?.toolCallId);
         return resultOutput ?? (exists ? `Updated ${action.path}` : `Created ${action.path}`);
       }
@@ -1623,7 +1625,8 @@ export class ActionExecutor {
         console.log(chalk.cyan(`\n📝 ${action.path}:`));
         this.showDiff(oldContent, newContent, action.path);
 
-        await this.files.appendFile(action.path, addition);
+        const receipt = await this.files.appendFile(action.path, addition);
+        await this.recordSuccessfulMutation(action.path, receipt);
         this.notifyFileModified(action.path, 'modify', context?.toolCallId);
         return this.formatDiffPreview(oldContent, newContent, action.path);
       }
@@ -1644,7 +1647,8 @@ export class ActionExecutor {
         console.log(chalk.cyan(`\n🔧 ${action.path}:`));
         console.log(chalk.gray('Applying patch...'));
 
-        await this.files.applyPatch(action.path, patch);
+        const receipt = await this.files.applyPatch(action.path, patch);
+        await this.recordSuccessfulMutation(action.path, receipt);
 
         const newContent = await this.files.readFile(action.path);
         this.showDiff(oldContent, newContent, action.path);
@@ -1663,7 +1667,8 @@ export class ActionExecutor {
 
         const current = await this.files.readFile(action.path);
         const { updated, summary } = applyNotebookEdit(current, action);
-        await this.files.writeFile(action.path, updated);
+        const receipt = await this.files.writeFile(action.path, updated);
+        await this.recordSuccessfulMutation(action.path, receipt, current);
         this.notifyFileModified(action.path, 'modify', context?.toolCallId);
         return summary;
       }
@@ -1907,7 +1912,8 @@ export class ActionExecutor {
           }
           console.log(chalk.cyan(`\n🔄 ${action.path}:`));
           this.showDiff(content, result, action.path);
-          await this.files.writeFile(action.path, result);
+          const receipt = await this.files.writeFile(action.path, result);
+          await this.recordSuccessfulMutation(action.path, receipt, content);
           this.notifyFileModified(action.path, 'modify', context?.toolCallId);
           return this.formatDiffPreview(content, result, action.path);
         }
@@ -1922,7 +1928,8 @@ export class ActionExecutor {
           return readSafetyFailure;
         }
         const oldFormatContent = await this.files.readFile(action.path).catch(() => '');
-        await this.files.formatFile(action.path, (contents, file) => applyFormatter(action.formatter, contents, file));
+        const receipt = await this.files.formatFile(action.path, (contents, file) => applyFormatter(action.formatter, contents, file));
+        await this.recordSuccessfulMutation(action.path, receipt);
         const newFormatContent = await this.files.readFile(action.path).catch(() => '');
         if (oldFormatContent !== newFormatContent) {
           console.log(chalk.cyan(`\n🎨 ${action.path}:`));
@@ -2874,7 +2881,8 @@ export class ActionExecutor {
             return readSafetyFailure;
           }
           this.showDiff(oldContent, newContent, action.file_path);
-          await this.files.writeFile(action.file_path, newContent);
+          const receipt = await this.files.writeFile(action.file_path, newContent);
+          await this.recordSuccessfulMutation(action.file_path, receipt, oldContent);
           this.notifyFileModified(action.file_path, 'modify', context?.toolCallId);
           return this.formatDiffPreview(oldContent, newContent, action.file_path);
         }
@@ -3906,6 +3914,23 @@ export class ActionExecutor {
 
   private readViewKey(requestedPath: string, offset: number, limit: number): string {
     return JSON.stringify({ version: 1, requestedPath, offset, limit });
+  }
+
+  private async recordSuccessfulMutation(filePath: string, receipt: FileWriteReceipt | undefined, source?: string): Promise<void> {
+    if (!receipt?.previousSha256 || !receipt.sourceMatchesPrevious || resolveStatefulReadMode(this.runtime.config) === 'off') return;
+    if (source !== undefined && createHash('sha256').update(source).digest('hex') !== receipt.previousSha256) return;
+    try {
+      const inspection = await this.files.inspectPath(filePath);
+      if (inspection.kind !== 'file') return;
+      const current = await this.files.hashInspectedFile(inspection);
+      const expected = createHash('sha256').update(receipt.contents).digest('hex');
+      if (!current.revisionStable || current.sha256 !== expected) return;
+      const text = receipt.contents.replace(/^\uFEFF/u, '');
+      const totalLines = text.length === 0 ? 0 : text.split('\n').length - (text.endsWith('\n') ? 1 : 0);
+      await this.readSessionLedger.recordMutation(inspection.resolvedPath, receipt.previousSha256, expected, current.revision, totalLines);
+    } catch {
+      // A completed write stays successful even if its auxiliary read state cannot be refreshed.
+    }
   }
 
   private async readBeforeMutationFailure(filePath: string): Promise<string | undefined> {

@@ -78,6 +78,107 @@ describe('stateful read ledger', () => {
     expect(refreshed.success).toBe(true);
   });
 
+  it('allows successive edits after a complete read while still detecting external changes', async () => {
+    const target = path.join(workspaceRoot, 'successive.txt');
+    await fse.writeFile(target, 'original');
+    const executor = createExecutor({});
+    await executor.executeForTool({ type: 'read_file', path: 'successive.txt' }, { approvalHandled: true });
+    const first = await executor.executeForTool({ type: 'write_file', path: 'successive.txt', contents: 'first' }, { approvalHandled: true });
+    const second = await executor.executeForTool({ type: 'write_file', path: 'successive.txt', contents: 'second' }, { approvalHandled: true });
+    expect(first.success).toBe(true);
+    expect(second.success).toBe(true);
+    await fse.writeFile(target, 'external');
+    const third = await executor.executeForTool({ type: 'write_file', path: 'successive.txt', contents: 'third' }, { approvalHandled: true });
+    expect(third).toMatchObject({ success: false, kind: 'authorization', error: expect.stringContaining('changed after it was read') });
+    expect(await fse.readFile(target, 'utf8')).toBe('external');
+  });
+
+  it.each([
+    { type: 'append_file', path: 'chain.txt', contents: ' appended' },
+    { type: 'apply_patch', path: 'chain.txt', patch: '*** Begin Patch\n*** Update File: chain.txt\n@@\n-hello world\n+goodbye world\n*** End Patch' },
+    { type: 'search_replace', path: 'chain.txt', blocks: '<<<<<<< SEARCH\nhello\n=======\ngoodbye\n>>>>>>> REPLACE' },
+    { type: 'multi_file_edit', file_path: 'chain.txt', edits: [{ old_string: 'hello', new_string: 'goodbye' }] },
+  ] satisfies AgentAction[])('tracks successful $type writes', async action => {
+    const target = path.join(workspaceRoot, 'chain.txt');
+    await fse.writeFile(target, 'hello world');
+    const executor = createExecutor({ readBeforeWrite: true });
+    await executor.executeForTool({ type: 'read_file', path: 'chain.txt' }, { approvalHandled: true });
+    expect((await executor.executeForTool(action, { approvalHandled: true })).success).toBe(true);
+    expect((await executor.executeForTool({ type: 'write_file', path: 'chain.txt', contents: 'final' }, { approvalHandled: true })).success).toBe(true);
+  });
+
+  it('does not update the read record when a write fails', async () => {
+    const target = path.join(workspaceRoot, 'failed.txt');
+    await fse.writeFile(target, 'original');
+    const executor = createExecutor({ readBeforeWrite: true });
+    await executor.executeForTool({ type: 'read_file', path: 'failed.txt' }, { approvalHandled: true });
+    const spy = vi.spyOn(FileActionManager.prototype, 'writeFile').mockRejectedValueOnce(new Error('write failed'));
+    try {
+      expect((await executor.executeForTool({ type: 'write_file', path: 'failed.txt', contents: 'failed' }, { approvalHandled: true })).success).toBe(false);
+      expect(await fse.readFile(target, 'utf8')).toBe('original');
+      expect((await executor.executeForTool({ type: 'write_file', path: 'failed.txt', contents: 'retry' }, { approvalHandled: true })).success).toBe(true);
+    } finally { spy.mockRestore(); }
+  });
+
+  it('tracks a successful notebook edit', async () => {
+    const target = path.join(workspaceRoot, 'chain.ipynb');
+    await fse.writeJson(target, { nbformat: 4, cells: [{ cell_type: 'markdown', source: 'before', metadata: {} }], metadata: {} });
+    const executor = createExecutor({ readBeforeWrite: true });
+    await executor.executeForTool({ type: 'read_file', path: 'chain.ipynb' }, { approvalHandled: true });
+    const edit = { type: 'notebook_edit', path: 'chain.ipynb', cell_index: 0, new_source: 'after' } satisfies AgentAction;
+    expect((await executor.executeForTool(edit, { approvalHandled: true })).success).toBe(true);
+    expect((await executor.executeForTool({ ...edit, new_source: 'again' }, { approvalHandled: true })).success).toBe(true);
+  });
+
+  it('tracks a successful format operation', async () => {
+    const target = path.join(workspaceRoot, 'format.txt');
+    await fse.writeFile(target, 'hello  ');
+    const executor = createExecutor({ readBeforeWrite: true });
+    await executor.executeForTool({ type: 'read_file', path: 'format.txt' }, { approvalHandled: true });
+    expect((await executor.executeForTool({ type: 'format_file', path: 'format.txt', formatter: 'trim' }, { approvalHandled: true })).success).toBe(true);
+    expect((await executor.executeForTool({ type: 'write_file', path: 'format.txt', contents: 'done' }, { approvalHandled: true })).success).toBe(true);
+  });
+
+  it('does not promote a partial read after a default-mode write', async () => {
+    const target = path.join(workspaceRoot, 'partial-write.txt');
+    await fse.writeFile(target, 'one\ntwo');
+    const executor = createExecutor({});
+    await executor.executeForTool({ type: 'read_file', path: 'partial-write.txt', limit: 1 }, { approvalHandled: true });
+    expect((await executor.executeForTool({ type: 'write_file', path: 'partial-write.txt', contents: 'updated' }, { approvalHandled: true })).success).toBe(true);
+    const state = sessionManager.getCurrentSession()?.getReadFileState();
+    expect(state?.entries[0]?.complete).toBe(false);
+  });
+
+  it('does not deduplicate a read of newly written content', async () => {
+    const target = path.join(workspaceRoot, 'dedup-write.txt');
+    await fse.writeFile(target, 'original');
+    const executor = createExecutor({ readStateDedup: true });
+    await executor.executeForTool({ type: 'read_file', path: 'dedup-write.txt' }, { approvalHandled: true });
+    await executor.executeForTool({ type: 'write_file', path: 'dedup-write.txt', contents: 'updated' }, { approvalHandled: true });
+    const read = await executor.executeForTool({ type: 'read_file', path: 'dedup-write.txt' }, { approvalHandled: true });
+    expect(read.success).toBe(true);
+    expect(read.output).toContain('updated');
+  });
+
+  it('does not trust an external change made immediately after a write', async () => {
+    const target = path.join(workspaceRoot, 'race.txt');
+    await fse.writeFile(target, 'original');
+    const executor = createExecutor({});
+    await executor.executeForTool({ type: 'read_file', path: 'race.txt' }, { approvalHandled: true });
+    const write = FileActionManager.prototype.writeFile;
+    const spy = vi.spyOn(FileActionManager.prototype, 'writeFile').mockImplementationOnce(async function (name, contents, description) {
+      const receipt = await write.call(this, name, contents, description);
+      await fse.writeFile(target, 'external');
+      return receipt;
+    });
+    try {
+      expect((await executor.executeForTool({ type: 'write_file', path: 'race.txt', contents: 'first' }, { approvalHandled: true })).success).toBe(true);
+      const next = await executor.executeForTool({ type: 'write_file', path: 'race.txt', contents: 'second' }, { approvalHandled: true });
+      expect(next).toMatchObject({ success: false, kind: 'authorization' });
+      expect(await fse.readFile(target, 'utf8')).toBe('external');
+    } finally { spy.mockRestore(); }
+  });
+
   it.each(['complete', 'partial', 'unread'] as const)('preserves the default %s observation policy during an unstable hash', async observation => {
     const target = path.join(workspaceRoot, 'hash-race.txt');
     await fse.writeFile(target, 'alpha\nbravo');
@@ -693,6 +794,8 @@ describe('stateful read ledger', () => {
       type: 'read_file',
       path: 'preview.txt',
     }, { approvalHandled: true });
+    const observedHash = sessionManager.getCurrentSession()?.getReadFileState()?.entries[0]?.sha256;
+    expect(observedHash).toBeDefined();
     files.enterPreviewMode('preview-batch');
     const proposed = await executor.executeForTool({
       type: 'write_file',
@@ -701,6 +804,7 @@ describe('stateful read ledger', () => {
     }, { approvalHandled: true });
     expect(proposed).toMatchObject({ success: true });
     expect(await fse.readFile(target, 'utf8')).toBe('original');
+    expect(sessionManager.getCurrentSession()?.getReadFileState()?.entries[0]?.sha256).toBe(observedHash);
 
     await fse.writeFile(target, 'newer external content');
     const result = await files.applyPendingChanges();
@@ -961,7 +1065,7 @@ describe('stateful read ledger', () => {
     expect(await fse.readFile(target, 'utf8')).toBe('now populated');
   });
 
-  it('requires a fresh read before a second mutation of the same file', async () => {
+  it('allows a second mutation after a complete read in enforcement mode', async () => {
     const target = path.join(workspaceRoot, 'twice.txt');
     await fse.writeFile(target, 'first');
     const executor = createExecutor({ readBeforeWrite: true });
@@ -978,12 +1082,8 @@ describe('stateful read ledger', () => {
       contents: 'third',
     }, { approvalHandled: true });
 
-    expect(outcome).toMatchObject({
-      success: false,
-      kind: 'authorization',
-      error: expect.stringContaining('changed after it was read'),
-    });
-    expect(await fse.readFile(target, 'utf8')).toBe('second');
+    expect(outcome).toMatchObject({ success: true });
+    expect(await fse.readFile(target, 'utf8')).toBe('third');
   });
 
   it('returns an identical-content no-op without requiring a read', async () => {
