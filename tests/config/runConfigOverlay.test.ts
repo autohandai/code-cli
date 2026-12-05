@@ -74,6 +74,23 @@ describe('applyRunConfigOverlay', () => {
 });
 
 describe('loadConfig run overlay control', () => {
+  it('preserves the saved account when a process pins a different team', async () => {
+    const root = await fse.mkdtemp(path.join(os.tmpdir(), 'autohand-run-account-'));
+    vi.stubEnv('AUTOHAND_ACCOUNT_ID', 'process-team');
+    try {
+      const configPath = path.join(root, 'config.json');
+      await fse.writeJson(configPath, { ...base(), api: { accountId: 'saved-team' } });
+      const { loadConfig, saveConfig } = await import('../../src/config.js');
+      const loaded = await loadConfig(configPath);
+      expect(loaded.api?.accountId).toBe('process-team');
+      await saveConfig(loaded);
+      expect((await fse.readJson(configPath)).api.accountId).toBe('saved-team');
+    } finally {
+      vi.unstubAllEnvs();
+      await fse.remove(root);
+    }
+  });
+
   it('can read persisted settings without process-only profile or --set overrides', async () => {
     const root = await fse.mkdtemp(path.join(os.tmpdir(), 'autohand-run-overlay-persisted-'));
     try {

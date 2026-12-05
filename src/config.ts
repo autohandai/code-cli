@@ -72,7 +72,7 @@ const DEFAULT_SAKANA_URL = "https://api.sakana.ai/v1";
 const DEFAULT_DEEPSEEK_URL = "https://api.deepseek.com";
 const DEFAULT_BEDROCK_REGION = "us-east-1";
 const DEFAULT_AUTOHAND_AI_URL = "https://inference.autohand.ai/v1";
-const DEFAULT_CONTROL_PLANE_API_URL = "https://api.autohand.ai";
+export const DEFAULT_CONTROL_PLANE_API_URL = "https://api.autohand.ai";
 
 interface LegacyConfigShape {
   api_key?: string;
@@ -658,9 +658,16 @@ export async function loadConfig(
     ? createWorkspaceOverlaySnapshot(overlayBase, withEnvOnly, overlayLayers)
     : undefined;
   // --profile and --set are layered last and recorded so saves leave them out.
+  const accountId = process.env.AUTOHAND_ACCOUNT_ID?.trim();
+  const pinned = accountId
+    ? applyRunConfigOverlay(withEnvOnly, { sets: [`api.accountId=${JSON.stringify(accountId)}`] })
+    : { config: withEnvOnly };
   const run = options.applyRunConfigOverlay === false
-    ? { config: withEnvOnly }
-    : applyRunConfigOverlay(withEnvOnly);
+    ? { config: pinned.config }
+    : applyRunConfigOverlay(pinned.config);
+  const runOverlay = pinned.snapshot
+    ? { ...run.snapshot, entries: [...pinned.snapshot.entries, ...(run.snapshot?.entries ?? [])] }
+    : run.snapshot;
   const withEnv = run.config;
 
   if (initializeTheme) {
@@ -684,7 +691,7 @@ export async function loadConfig(
     ...(workspaceRoot ? { overlayWorkspaceRoot: path.resolve(workspaceRoot) } : {}),
     ...(workspaceOverlay ? { workspaceOverlay } : {}),
     ...(workspaceTrust ? { workspaceTrust } : {}),
-    ...(run.snapshot ? { runOverlay: run.snapshot } : {}),
+    ...(runOverlay ? { runOverlay } : {}),
   };
 }
 
@@ -1273,7 +1280,7 @@ function mergeEnvVariables(config: AutohandConfig): AutohandConfig {
   config = {
     ...config,
     api: {
-      accountId: process.env.AUTOHAND_ACCOUNT_ID || config.api?.accountId,
+      accountId: config.api?.accountId,
       baseUrl:
         process.env.AUTOHAND_API_URL ||
         normalizeSavedApiBaseUrl(config.api?.baseUrl) ||
