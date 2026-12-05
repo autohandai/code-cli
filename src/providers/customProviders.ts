@@ -7,6 +7,7 @@
 import type {
   AutohandConfig,
   CustomProviderId,
+  CustomProviderModel,
   CustomProviderSettings,
   ProviderName,
 } from "../types.js";
@@ -53,4 +54,12 @@ export function getCustomProviderConfig(
     ...entry,
     id,
   };
+}
+
+export function updateCustomProviderModel(
+  models: readonly CustomProviderModel[] = [],
+  update: CustomProviderModel,
+): CustomProviderModel[] {
+  const existing = models.find((entry) => entry.id === update.id);
+  return [...models.filter((entry) => entry.id !== update.id), { ...existing, ...update }];
 }

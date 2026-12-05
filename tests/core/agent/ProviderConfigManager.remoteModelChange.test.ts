@@ -264,6 +264,21 @@ describe('ProviderConfigManager.applyModelChangeRemote', () => {
     expect(setLlm).not.toHaveBeenCalled();
   });
 
+  it('preserves custom model reasoning effort and label when switching models', async () => {
+    const selected = { id: 'qwen', label: 'Qwen', reasoningEffort: 'none' } as const;
+    runtime.config.customProviders = {
+      exo: {
+        id: 'exo', displayName: 'EXO', apiFormat: 'openai-compatible',
+        baseUrl: 'http://localhost:52415/v1', model: 'other', models: [selected],
+      },
+    };
+
+    const result = await manager.applyModelChangeRemote('custom:exo', selected.id);
+
+    expect(result.status).toBe('applied');
+    expect(runtime.config.customProviders.exo.models).toEqual([expect.objectContaining(selected)]);
+  });
+
   it('rejects an unconfigured custom provider without touching runtime state', async () => {
     const initialConfig = structuredClone(runtime.config);
     const initialOptions = structuredClone(runtime.options);

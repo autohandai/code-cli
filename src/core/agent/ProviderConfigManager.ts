@@ -99,6 +99,7 @@ import {
   isCustomProviderName,
   normalizeCustomProviderId,
   toCustomProviderName,
+  updateCustomProviderModel,
 } from "../../providers/customProviders.js";
 import { discardResponseBody } from "../../utils/responseBody.js";
 
@@ -3659,14 +3660,11 @@ export class ProviderConfigManager {
             model,
             contextWindow,
             ...(reasoningEffort !== undefined && { reasoningEffort }),
-            models: [
-              ...(customSettings.models?.filter((entry) => entry.id !== model) ?? []),
-              {
-                id: model,
-                contextWindow,
-                ...(reasoningEffort !== undefined && { reasoningEffort }),
-              },
-            ],
+            models: updateCustomProviderModel(customSettings.models, {
+              id: model,
+              contextWindow,
+              ...(reasoningEffort !== undefined && { reasoningEffort }),
+            }),
           },
         };
       } else if (provider === "openai") {
@@ -4125,10 +4123,7 @@ export class ProviderConfigManager {
             ...customSettings,
             model,
             contextWindow,
-            models: [
-              ...(customSettings.models?.filter((entry) => entry.id !== model) ?? []),
-              { id: model, contextWindow },
-            ],
+            models: updateCustomProviderModel(customSettings.models, { id: model, contextWindow }),
           },
         };
       }
