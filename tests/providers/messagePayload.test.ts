@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { normalizeOutboundMessages, normalizeToolCallHistory } from '../../src/providers/messagePayload.js';
 import { CustomOpenAICompatibleProvider } from '../../src/providers/CustomOpenAICompatibleProvider.js';
+import { ProviderFactory } from '../../src/providers/ProviderFactory.js';
 import type { LLMToolCall, MultimodalMessage } from '../../src/types.js';
 
 afterEach(() => { vi.restoreAllMocks(); });
@@ -75,5 +76,59 @@ describe('malformed native tool history', () => {
     const payload = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)) as { messages: Array<Record<string, unknown>> };
     expect(payload.messages.some(message => message.tool_calls !== undefined)).toBe(false);
     expect(JSON.stringify(payload.messages)).toContain('no action ran');
+  });
+});
+
+describe('custom provider reasoning effort', () => {
+  it('forwards the selected model and provider defaults while honoring request overrides', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify({
+      choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }],
+    })));
+    const provider = ProviderFactory.create({
+      provider: 'custom:fixture',
+      customProviders: { fixture: {
+        id: 'fixture', displayName: 'Fixture', apiFormat: 'openai-compatible',
+        baseUrl: 'https://fixture.invalid/v1', apiKeyRequired: false, model: 'model-a', reasoningEffort: 'low',
+        models: [{ id: 'model-a', reasoningEffort: 'none' }, { id: 'model-b', reasoningEffort: 'high' }, { id: 'model-c' }],
+      } },
+      network: { maxRetries: 0 },
+    });
+    const send = async (request: Parameters<typeof provider.complete>[0]) => {
+      await provider.complete(request);
+      return JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body)) as Record<string, unknown>;
+    };
+    const messages = [{ role: 'user' as const, content: 'hello' }];
+    expect(await send({ messages })).toMatchObject({ model: 'model-a', reasoning_effort: 'none' });
+    provider.setModel('model-b');
+    expect(await send({ messages })).toMatchObject({ model: 'model-b', reasoning_effort: 'high' });
+    expect(await send({ messages, model: 'model-c' })).toMatchObject({ model: 'model-c', reasoning_effort: 'low' });
+    expect(await send({ messages, model: 'model-a', reasoningEffort: 'xhigh' })).toMatchObject({ model: 'model-a', reasoning_effort: 'xhigh' });
+    expect(await send({ messages })).toMatchObject({ model: 'model-b', reasoning_effort: 'high' });
+  });
+
+  it('omits the effort when none was configured', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({
+      choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }],
+    })));
+    const provider = new CustomOpenAICompatibleProvider({
+      id: 'fixture', displayName: 'Fixture', apiFormat: 'openai-compatible',
+      baseUrl: 'https://fixture.invalid/v1', apiKeyRequired: false, model: 'model-a',
+    }, { maxRetries: 0 });
+    await provider.complete({ messages: [{ role: 'user', content: 'hello' }] });
+    const payload = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)) as Record<string, unknown>;
+    expect(payload).not.toHaveProperty('reasoning_effort');
+  });
+
+  it('sends the provider-level none value without model metadata', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({
+      choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }],
+    })));
+    const provider = new CustomOpenAICompatibleProvider({
+      id: 'fixture', displayName: 'Fixture', apiFormat: 'openai-compatible',
+      baseUrl: 'https://fixture.invalid/v1', apiKeyRequired: false, model: 'model-a', reasoningEffort: 'none',
+    }, { maxRetries: 0 });
+    await provider.complete({ messages: [{ role: 'user', content: 'hello' }] });
+    const payload = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)) as Record<string, unknown>;
+    expect(payload.reasoning_effort).toBe('none');
   });
 });
