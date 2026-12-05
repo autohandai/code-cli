@@ -12,6 +12,10 @@ import type {
   NewSessionRequest,
 } from "@agentclientprotocol/sdk";
 import type { LoadedConfig } from "../../../src/types.js";
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { ProviderFactory } from '../../../src/providers/ProviderFactory.js';
 import type { AutohandAgent } from "../../../src/core/agent.js";
 
 const updateCheck = vi.hoisted(() => ({ resolve: vi.fn(async (): Promise<unknown> => null) }));
@@ -176,7 +180,8 @@ vi.mock("../../../src/core/conversationManager.js", () => ({
   },
 }));
 
-vi.mock("../../../src/config.js", () => ({
+vi.mock("../../../src/config.js", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../../../src/config.js")>(),
   loadConfig: mockLoadConfig,
   resolveWorkspaceRoot: vi.fn().mockReturnValue("/workspace"),
 }));
@@ -511,6 +516,79 @@ describe("AutohandAcpAdapter", () => {
   // -------------------------------------------------------------------------
 
   describe("authenticate()", () => {
+    it.each([undefined, 'terminal-token', 'desktop-token'])("uses the Desktop account for hosted chat without changing the CLI login (saved token: %s)", async (saved) => {
+      const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'acp-desktop-login-'));
+      const configPath = path.join(directory, 'config.json');
+      const auth = saved ? { token: saved, user: { id: 'terminal', name: 'CLI', email: 'cli@example.test' } } : undefined;
+      const api = saved ? { accountId: 'terminal-team' } : undefined;
+      vi.stubEnv('AUTOHAND_API_KEY', 'desktop-token');
+      try {
+        const autohandai = { plan: 'cloud', authMode: 'account', model: 'moa',
+          ...(saved ? { accountToken: saved } : {}),
+        } as const;
+        if (saved) await fs.writeFile(configPath, JSON.stringify({ auth, api, autohandai }));
+        mockLoadConfig.mockResolvedValue(makeConfig({ configPath, provider: 'autohandai', autohandai, auth, api }));
+        const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+          Response.json({ data: [{ id: 'moa' }] }));
+        await adapter.initialize(makeInitRequest());
+        await expect(adapter.authenticate(makeAuthRequest())).resolves.toEqual({});
+        await adapter.newSession(makeNewSessionRequest());
+        const runtime = vi.mocked(ProviderFactory.create).mock.calls[0]![0];
+        expect(runtime.auth?.token).toBe('desktop-token');
+        if (saved !== 'desktop-token') expect(runtime.auth?.user).toBeUndefined();
+        expect(runtime.api?.accountId).toBeUndefined();
+        expect(fetch.mock.calls.some(([url, init]) => String(url).endsWith('/models') &&
+          new Headers(init?.headers).get('Authorization') === 'Bearer desktop-token')).toBe(true);
+
+        const { saveConfig } = await vi.importActual<typeof import('../../../src/config.js')>('../../../src/config.js');
+        // Provider settings can copy auth.token into accountToken during a model change.
+        await saveConfig({ ...runtime, configPath, autohandai: { ...autohandai, accountToken: runtime.auth?.token } });
+        const contents = await fs.readFile(configPath, 'utf8');
+        if (saved !== 'desktop-token') expect(contents).not.toContain('desktop-token');
+        const persisted: LoadedConfig = JSON.parse(contents);
+        expect(persisted.autohandai?.accountToken).toBe(autohandai.accountToken);
+        expect(persisted.auth?.token).toBe(auth?.token);
+        expect(persisted.auth?.user).toEqual(auth?.user);
+        expect(persisted.api?.accountId).toBe(api?.accountId);
+      } finally {
+        vi.unstubAllEnvs();
+        await fs.rm(directory, { recursive: true, force: true });
+      }
+    });
+
+    it.each([
+      { api: { baseUrl: 'https://private.example' } },
+      { autohandai: { plan: 'cloud', authMode: 'account', model: 'moa', baseUrl: 'https://private.example/v1' } },
+    ] as const)('keeps the Desktop credential away from private endpoints', async (overrides) => {
+      vi.stubEnv('AUTOHAND_API_KEY', 'desktop-token');
+      try {
+        mockLoadConfig.mockResolvedValue(makeConfig({
+          provider: 'autohandai', autohandai: { plan: 'cloud', authMode: 'account', model: 'moa' }, ...overrides,
+        }));
+        await adapter.initialize(makeInitRequest());
+        await expect(adapter.authenticate(makeAuthRequest())).rejects.toMatchObject({ code: -32000 });
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
+    it.each([
+      ['cloud', 'account', '  '],
+      ['local', 'account', 'desktop-token'],
+      ['cloud', 'api-key', 'desktop-token'],
+    ] as const)('requires the configured credential for %s / %s', async (plan, authMode, token) => {
+      vi.stubEnv('AUTOHAND_API_KEY', token);
+      try {
+        mockLoadConfig.mockResolvedValue(makeConfig({
+          provider: 'autohandai', autohandai: { plan, authMode, model: 'moa' },
+        }));
+        await adapter.initialize(makeInitRequest());
+        await expect(adapter.authenticate(makeAuthRequest())).rejects.toMatchObject({ code: -32000 });
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
     it("succeeds with valid auth token", async () => {
       const configWithAuth = makeConfig({ auth: { token: "valid-token" } });
       mockLoadConfig.mockResolvedValue(configWithAuth);

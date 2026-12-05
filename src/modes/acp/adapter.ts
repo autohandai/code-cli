@@ -3,7 +3,7 @@ import { parseWorkflowExecution } from './workflowExecution.js';
 import { parseWorkflowSkillHooks } from './workflowHooks.js';
 import { isPeerCommunicationAvailable } from '../../session/peers/PeerSettings.js';
 import { getAutohandAIModel, resolveModelEffort } from "../../providers/modelCatalog.js";
-import { getAutohandAIAvailableModelOptions, usesAutohandAICloud } from "../../providers/AutohandAIProvider.js";
+import { AUTOHAND_AI_DEFAULT_BASE_URL, getAutohandAIAvailableModelOptions, resolveAutohandAICloudBaseUrl, usesAutohandAICloud } from "../../providers/AutohandAIProvider.js";
 /**
  * ACP Adapter
  * Core adapter implementing the ACP Agent interface in-process.
@@ -49,7 +49,7 @@ import type { ImageMimeType } from '../../core/ImageManager.js';
 import { FileActionManager } from '../../actions/filesystem.js';
 import { normalizeAgentRunTerminalStatus, type AgentRunTerminalStatus } from '../../core/agents/AgentRunStore.js';
 import { ProviderFactory } from '../../providers/ProviderFactory.js';
-import { loadConfig } from '../../config.js';
+import { DEFAULT_CONTROL_PLANE_API_URL, loadConfig } from '../../config.js';
 import { prepareBareModeConfig } from '../../runtime/bareMode.js';
 import { resolveRunToolScope } from '../../permissions/runToolScope.js';
 import type { AgentOutputEvent, AgentRuntime, CLIOptions, LoadedConfig, LLMToolCall, TurnOutcome } from '../../types.js';
@@ -299,6 +299,39 @@ export const ACP_LANE_METHODS = {
 /** Sent for every new entry in a lane's transcript, the lane's state included. */
 export const ACP_LANE_UPDATE_NOTIFICATION = '_autohand/lanes/update';
 
+/** Desktop supplies its selected account to this ACP process independently of the CLI login. */
+function applyAcpAccountCredential(config: LoadedConfig): LoadedConfig {
+  const token = process.env.AUTOHAND_API_KEY?.trim();
+  if (!token || !usesAutohandAICloud(config, config.provider) ||
+      config.autohandai?.authMode !== 'account' ||
+      resolveAutohandAICloudBaseUrl(config.autohandai.baseUrl).replace(/\/$/, '') !== AUTOHAND_AI_DEFAULT_BASE_URL ||
+      (config.api?.baseUrl ?? DEFAULT_CONTROL_PLANE_API_URL).replace(/\/$/, '') !== DEFAULT_CONTROL_PLANE_API_URL) {
+    return config;
+  }
+
+  // Incidental saves restore the CLI login from disk. Strip the process token
+  // even on a first save, when there is no config file to restore it from.
+  const entries = [...(config.runOverlay?.entries ?? [])];
+  const accountPinnedForRun = entries.some(({ path }) => path[0] === 'api' && (path.length === 1 || path[1] === 'accountId'));
+  entries.push(
+    { path: ['auth', 'token'], applied: token, hadBase: false },
+    { path: ['autohandai', 'accountToken'], applied: token,
+      hadBase: config.autohandai.accountToken !== undefined, base: config.autohandai.accountToken },
+  );
+  let api = config.api;
+  if (api?.accountId && !accountPinnedForRun) {
+    entries.push({ path: ['api', 'accountId'], applied: undefined, hadBase: true, base: api.accountId });
+    api = { ...api, accountId: undefined };
+  }
+  return {
+    ...config,
+    auth: config.auth?.token === token ? config.auth : { token },
+    autohandai: { ...config.autohandai, accountToken: token },
+    api,
+    runOverlay: { ...config.runOverlay, entries },
+  };
+}
+
 /**
  * AutohandAcpAdapter implements the ACP Agent interface.
  * All agent interaction happens in-process (no subprocess spawning).
@@ -319,11 +352,12 @@ export class AutohandAcpAdapter implements Agent {
 
   private async ensureConfig(): Promise<LoadedConfig> {
     if (!this.config) {
-      this.config = await prepareBareModeConfig(
+      const loaded = await prepareBareModeConfig(
         (this.cliOptions as CLIOptions & { _authConfig?: LoadedConfig })._authConfig
           ?? await loadConfig(this.cliOptions.config, process.cwd()),
         this.cliOptions
       );
+      this.config = applyAcpAccountCredential(loaded);
       await configureSearchFromAccount(this.config, this.cliOptions.searchEngine);
       // ACP clients cannot answer a trust prompt; the warning goes to stderr, never the protocol stream.
       if (!this.cliOptions.bare) {

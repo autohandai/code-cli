@@ -235,7 +235,9 @@ Use the absolute path returned by `command -v autohand` or `(Get-Command autohan
 
 ### The agent starts but immediately requests authentication
 
-Run `autohand --setup` or `autohand --login` in a normal terminal, complete provider configuration, and start a new ADE session. ACP mode does not open the interactive setup wizard on its protocol stream.
+Autohand Desktop supplies its signed-in account to hosted chat sessions through the child process’s `AUTOHAND_API_KEY`. You can start chatting after signing in to Desktop, even on a machine with no terminal login.
+
+For clients that use the terminal login, run `autohand --setup` or `autohand --login`, complete provider configuration, and start a new ADE session. ACP mode does not open the interactive setup wizard on its protocol stream.
 
 ### Running `autohand --acp` appears to hang
 

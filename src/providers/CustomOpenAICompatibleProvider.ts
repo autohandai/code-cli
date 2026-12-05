@@ -12,6 +12,7 @@ import type {
   LLMRequest,
   LLMResponse,
   NetworkSettings,
+  ReasoningEffort,
 } from "../types.js";
 import { toCustomProviderName } from "./customProviders.js";
 
@@ -19,6 +20,7 @@ export class CustomOpenAICompatibleProvider implements LLMProvider {
   private readonly providerName: CustomProviderId;
   private readonly client: LLMGatewayClient;
   private readonly models: string[];
+  private readonly modelReasoningEfforts = new Map<string, ReasoningEffort>();
   private readonly apiKeyRequired: boolean;
   private readonly apiKey?: string;
   private model: string;
@@ -27,6 +29,9 @@ export class CustomOpenAICompatibleProvider implements LLMProvider {
     this.providerName = toCustomProviderName(config.id);
     this.model = config.model;
     this.models = config.models?.map((entry) => entry.id) ?? [config.model];
+    for (const entry of config.models ?? []) {
+      if (entry.reasoningEffort !== undefined) this.modelReasoningEfforts.set(entry.id, entry.reasoningEffort);
+    }
     this.apiKeyRequired = config.apiKeyRequired !== false;
     this.apiKey = config.apiKey;
     this.client = new LLMGatewayClient(
@@ -34,6 +39,7 @@ export class CustomOpenAICompatibleProvider implements LLMProvider {
         apiKey: config.apiKey ?? "",
         baseUrl: config.baseUrl,
         model: config.model,
+        reasoningEffort: config.reasoningEffort,
         supportsPromptCacheKey: config.supportsPromptCacheKey === true,
       },
       networkSettings,
@@ -67,7 +73,8 @@ export class CustomOpenAICompatibleProvider implements LLMProvider {
   }
 
   async complete(request: LLMRequest): Promise<LLMResponse> {
-    return this.client.complete(request);
+    const modelEffort = this.modelReasoningEfforts.get(request.model ?? this.model);
+    return this.client.complete({ ...request, reasoningEffort: request.reasoningEffort ?? modelEffort });
   }
 }
 

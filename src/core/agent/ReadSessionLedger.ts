@@ -95,6 +95,21 @@ export class ReadSessionLedger {
     });
   }
 
+  async recordMutation(filePath: string, previousSha256: string, sha256: string, revision: ReadFileRevision, totalLines: number): Promise<void> {
+    await this.runExclusive(async () => {
+      await this.activateCurrentSession();
+      const entry = this.state.entries.find(current => current.path === normalizeLedgerPath(filePath));
+      if (!entry?.complete || entry.sha256 !== previousSha256) return;
+      entry.revision = { ...revision };
+      entry.sha256 = sha256;
+      entry.totalLines = totalLines;
+      entry.coverage = totalLines ? [{ startLine: 0, endLineExclusive: totalLines }] : [];
+      entry.views = [];
+      entry.lastReadAt = new Date().toISOString();
+      await this.persistCurrentState();
+    });
+  }
+
   async consumeDuplicate(candidate: ReadDedupCandidate): Promise<boolean> {
     return this.runExclusive(async () => {
       await this.activateCurrentSession();

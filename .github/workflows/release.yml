@@ -384,6 +384,10 @@ jobs:
           AUTOHAND_BUILD_VERSION="${{ needs.prepare.outputs.version }}" AUTOHAND_BUILD_GIT_COMMIT="${GITHUB_SHA}" bun build ./src/index.ts --compile --target=bun-${{ matrix.target }} --external node-llama-cpp '--env=AUTOHAND_BUILD_*' --outfile ./binaries/${{ matrix.artifact }}
           bun build ./ahtraces-component/src/index.ts --compile --target=bun-${{ matrix.target }} '--env=BUILD_GIT_*' --outfile ./binaries/${{ matrix.tracesArtifact }}
 
+      - name: Verify standalone screenshot processing
+        if: runner.os == 'macOS'
+        run: bun scripts/verify-compiled-tool-images.ts
+
       - name: Import macOS signing certificate
         if: runner.os == 'macOS' && needs.prepare.outputs.macos_signing_mode == 'developer-id'
         env:
