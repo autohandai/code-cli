@@ -865,7 +865,7 @@ export async function executeAgentImmediateShellCommandForInk(host: AgentUIRunti
       `[DEBUG] executeImmediateShellCommandForInk: finished, result=${JSON.stringify(result)}`,
       host.writeDebugLine?.bind(host)
     );
-    host.inkRenderer.finishLiveCommand(commandId, result.success, result.error);
+    host.inkRenderer.finishLiveCommand(commandId, result.success, result.error, 'user');
     return result;
   }
 

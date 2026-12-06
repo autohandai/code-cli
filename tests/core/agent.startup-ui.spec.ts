@@ -2604,7 +2604,7 @@ describe('agent startup and active input UI', () => {
         expect.any(String)
       );
       expect(stdoutChunk.toLowerCase()).toBe(process.cwd().toLowerCase());
-      expect(agent.inkRenderer.finishLiveCommand).toHaveBeenCalledWith(commandId, true, undefined);
+      expect(agent.inkRenderer.finishLiveCommand).toHaveBeenCalledWith(commandId, true, undefined, 'user');
     } finally {
       setNodePtyLoaderForTests();
       restoreStdoutTTY();

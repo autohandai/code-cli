@@ -53,6 +53,29 @@ registerBuiltCliCleanup();
 describe('interactive built CLI Tuistory tests: composer, tips, announcements, auth, and goals', () => {
 
 
+  it.each([false, true])('shows fresh output for consecutive identical shell commands; fullscreen=%s', async fullScreenMode => {
+    const state = await createTempAutohandHome({ config: { features: { fullScreenMode } } });
+    tempStates.push(state);
+    const session = await trackSession(launchBuiltAutohand(['--path', state.workspaceRoot, '--config', state.configPath], {
+      autohandHome: state.autohandHome,
+      cwd: state.workspaceRoot,
+    }));
+    await waitForComposer(session);
+
+    const command = process.platform === 'win32' ? '! dir' : '! ls';
+    for (const filename of ['first-listing.txt', 'second-listing.txt']) {
+      await writeFile(path.join(state.workspaceRoot, filename), '');
+      await session.type(command);
+      await session.press('enter');
+      await waitForTerminalScreen(session, {
+        timeout: 5_000,
+        waitFor: text => text.includes(filename) && !text.includes(`Running ${command}`),
+      });
+    }
+
+    await exitInteractive(session);
+  });
+
   it.each([false, true])('answers the first message and exits promptly while an MCP server never finishes its handshake; fullscreen=%s', async fullScreenMode => {
     const openRouterServer = await createMockOpenRouterServer('MCP gate cleared.');
     mockServers.push(openRouterServer);

@@ -22,6 +22,7 @@ export interface ChatLogMessage {
   content: string;
   renderMarkdown?: boolean;
   tool?: string;
+  toolOrigin?: 'user' | 'agent';
   success?: boolean;
   /** The user stopped the tool mid-run. It did not succeed, and it did not fail either. */
   interrupted?: boolean;

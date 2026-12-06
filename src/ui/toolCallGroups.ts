@@ -65,7 +65,7 @@ export function isBlockedResult(message: FullScreenMessage): boolean {
 }
 
 function isGroupable(message: FullScreenMessage): boolean {
-  return message.role === 'tool' && message.tool !== 'computer_use' && message.calls === undefined;
+  return message.role === 'tool' && message.toolOrigin !== 'user' && message.tool !== 'computer_use' && message.calls === undefined;
 }
 
 /**

@@ -1318,7 +1318,7 @@ export class InkRenderer {
     this.pendingLiveOutput.clear();
   }
 
-  finishLiveCommand(id: string, success: boolean, error?: string): void {
+  finishLiveCommand(id: string, success: boolean, error?: string, toolOrigin: ChatLogMessage['toolOrigin'] = 'agent'): void {
     // Flush any pending output for this command before finalizing
     if (this.pendingLiveOutput.has(id)) {
       // Apply pending output directly to the entry without going through React
@@ -1376,6 +1376,7 @@ export class InkRenderer {
         {
           role: 'tool',
           tool: finalizedEntry.tool,
+          toolOrigin,
           success,
           content: finalizedEntry.output,
         },
