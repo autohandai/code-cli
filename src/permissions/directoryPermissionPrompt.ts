@@ -5,6 +5,7 @@
  */
 
 import * as path from 'node:path';
+import { isContainedPath } from '../utils/pathSafety.js';
 import { showModal, type ModalOption } from '../ui/ink/components/Modal.js';
 import { t } from '../i18n/index.js';
 import { addToLocalAllowList } from './localProjectPermissions.js';
@@ -82,10 +83,9 @@ export function isPathOutsideWorkspace(targetPath: string, workspaceRoot: string
     return false;
   }
   
-  // Use path.relative for proper comparison on the current platform
+  // Use isContainedPath for proper comparison on the current platform
   try {
-    const relative = path.relative(normalizedWorkspace, normalizedTarget);
-    return relative.startsWith('..') || path.isAbsolute(relative);
+    return !isContainedPath(normalizedWorkspace, normalizedTarget);
   } catch {
     // Fallback: if path.relative fails, assume outside
     return true;

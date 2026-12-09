@@ -39,8 +39,7 @@ import { PEER_TOOL_DEFINITIONS } from './peerTools.js';
 import { GOAL_STATUSES } from '../goals/types.js';
 import { COMPLETION_CRITERION_HINT, COMPLETION_EVIDENCE_SHAPE } from '../goals/GoalCompletion.js';
 import { extractPatchTarget } from '../utils/patchValidator.js';
-
-const TOOL_IMAGE_REF = /^tool-image:[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+import { TOOL_IMAGE_REF } from './ToolImageStore.js';
 
 type ReadyToolExecutionTask = {
   call: ToolCallRequest;

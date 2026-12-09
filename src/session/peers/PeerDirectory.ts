@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { setBounded } from '../../utils/bounded.js';
 import { ActiveAgentRegistry, type ActiveAgentRecord } from '../ActiveAgentRegistry.js';
 import { isPeerObject, PeerError, PEER_CAPABILITIES, type PeerAdvertisement, type PeerDescriptor, type PeerScope } from './PeerProtocol.js';
 import { assertPeerScope, defaultPeerAlias, peerIdFor, peerScopeIncludes, resolvePeerScope, safePeerLabel, type PeerScopeIdentity } from './PeerScope.js';
@@ -112,9 +113,7 @@ export class PeerDirectory {
   }
 
   remember(route: PeerRoute): void {
-    this.known.delete(route.descriptor.peerId);
-    this.known.set(route.descriptor.peerId, structuredClone(route));
-    while (this.known.size > 4_096) this.known.delete(this.known.keys().next().value!);
+    setBounded(this.known, route.descriptor.peerId, structuredClone(route), 4_096);
   }
 
   private async refresh(scope: PeerScope): Promise<PeerRoute[]> {

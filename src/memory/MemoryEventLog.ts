@@ -22,11 +22,12 @@ const EVENT_LOG_VERSION = 1;
 const EVENT_DIRECTORY = 'events';
 const EVENT_LOG_FILE = 'LOG.jsonl';
 const EVENT_LOG_LOCK = '.LOG.jsonl.lock';
-const EVENT_LOG_LOCK_OPTIONS = {
+export const MEMORY_LOCK_OPTIONS = {
   staleMs: 30_000,
   waitTimeoutMs: 5_000,
   retryDelayMs: 10,
 } as const;
+const EVENT_LOG_LOCK_OPTIONS = MEMORY_LOCK_OPTIONS;
 
 const MEMORY_OPERATIONS = new Set<MemoryEvent['operation']>([
   'snapshot',

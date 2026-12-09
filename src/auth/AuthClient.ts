@@ -6,6 +6,7 @@
  * Auth API Client for CLI authentication
  */
 import { AUTH_CONFIG } from '../constants.js';
+import { discardResponseBody } from '../utils/responseBody.js';
 import type {
   DeviceAuthInitResponse,
   DeviceAuthPollResponse,
@@ -413,8 +414,7 @@ export class AuthClient {
    * Returns device code and user code for display
    */
   async initiateDeviceAuth(clientType: DeviceAuthClientType = 'cli'): Promise<DeviceAuthInitResponse> {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), this.timeout);
+    const signal = AbortSignal.timeout(this.timeout);
 
     try {
       const initiate = async (schemaVersion: 1 | 2) => {
@@ -428,7 +428,7 @@ export class AuthClient {
             clientType,
             schemaVersion,
           }),
-          signal: controller.signal,
+          signal,
         });
         return {
           response,
@@ -443,8 +443,6 @@ export class AuthClient {
         attempt = await initiate(schemaVersion);
       }
 
-      clearTimeout(timeoutId);
-
       if (!attempt.response.ok) {
         return {
           success: false,
@@ -457,8 +455,7 @@ export class AuthClient {
         error: DEVICE_AUTH_ERROR,
       };
     } catch (error) {
-      clearTimeout(timeoutId);
-      if ((error as Error).name === 'AbortError') {
+      if ((error as Error).name === 'TimeoutError' || (error as Error).name === 'AbortError') {
         return { success: false, error: 'Request timeout' };
       }
       return { success: false, error: (error as Error).message };
@@ -472,9 +469,6 @@ export class AuthClient {
     deviceCode: string,
     schemaVersion: 1 | 2 = DEVICE_AUTH_SCHEMA_VERSION,
   ): Promise<DeviceAuthPollResponse> {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), this.timeout);
-
     try {
       const response = await fetch(`${this.baseUrl}/cli/poll`, {
         method: 'POST',
@@ -485,10 +479,9 @@ export class AuthClient {
           deviceCode,
           schemaVersion,
         }),
-        signal: controller.signal,
+        signal: AbortSignal.timeout(this.timeout),
       });
 
-      clearTimeout(timeoutId);
       const data = await response.json() as unknown;
 
       if (!response.ok) {
@@ -505,8 +498,7 @@ export class AuthClient {
         error: DEVICE_AUTH_STATUS_ERROR,
       };
     } catch (error) {
-      clearTimeout(timeoutId);
-      if ((error as Error).name === 'AbortError') {
+      if ((error as Error).name === 'TimeoutError' || (error as Error).name === 'AbortError') {
         return { success: false, status: 'pending', error: 'Request timeout' };
       }
       return { success: false, status: 'pending', error: (error as Error).message };
@@ -520,9 +512,6 @@ export class AuthClient {
     deviceCode: string,
     schemaVersion: 1 | 2 = DEVICE_AUTH_SCHEMA_VERSION,
   ): Promise<DeviceAuthCancelResponse> {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), this.timeout);
-
     try {
       const response = await fetch(`${this.baseUrl}/cli/cancel`, {
         method: 'POST',
@@ -533,9 +522,8 @@ export class AuthClient {
           deviceCode,
           schemaVersion,
         }),
-        signal: controller.signal,
+        signal: AbortSignal.timeout(this.timeout),
       });
-      clearTimeout(timeoutId);
       const data = await response.json() as unknown;
       if (!response.ok) {
         return {
@@ -556,8 +544,7 @@ export class AuthClient {
         status: 'cancelled',
       };
     } catch (error) {
-      clearTimeout(timeoutId);
-      if ((error as Error).name === 'AbortError') {
+      if ((error as Error).name === 'TimeoutError' || (error as Error).name === 'AbortError') {
         return { success: false, error: 'Request timeout' };
       }
       return { success: false, error: (error as Error).message };
@@ -568,47 +555,35 @@ export class AuthClient {
    * Validate current session token
    */
   async validateSession(token: string): Promise<SessionValidationResponse> {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), this.timeout);
+    const response = await fetch(`${this.baseUrl}/me`, {
+      method: 'GET',
+      headers: {
+        'Authorization': `Bearer ${token}`,
+        'Cookie': `auth_session=${token}`,
+      },
+      signal: AbortSignal.timeout(this.timeout),
+    });
 
-    try {
-      const response = await fetch(`${this.baseUrl}/me`, {
-        method: 'GET',
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Cookie': `auth_session=${token}`,
-        },
-        signal: controller.signal,
-      });
-
-      clearTimeout(timeoutId);
-
-      if (response.status === 401 || response.status === 403) {
-        return { authenticated: false };
-      }
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}`);
-      }
-
-      const data = await response.json() as { user?: AuthUser } | AuthUser;
-      let user: AuthUser | undefined;
-      if (typeof data === 'object' && 'user' in data) {
-        user = data.user;
-      } else if (typeof data === 'object') {
-        user = data as AuthUser;
-      }
-      return {
-        authenticated: true,
-        user,
-      };
-    } catch (error) {
-      clearTimeout(timeoutId);
-      // Re-throw network/timeout errors so callers can distinguish
-      // "server confirmed invalid" from "couldn't reach server".
-      // Without this, validateAuthOnStartup silently wipes credentials
-      // on any transient network failure.
-      throw error;
+    if (response.status === 401 || response.status === 403) {
+      discardResponseBody(response);
+      return { authenticated: false };
     }
+    if (!response.ok) {
+      discardResponseBody(response);
+      throw new Error(`HTTP ${response.status}`);
+    }
+
+    const data = await response.json() as { user?: AuthUser } | AuthUser;
+    let user: AuthUser | undefined;
+    if (typeof data === 'object' && 'user' in data) {
+      user = data.user;
+    } else if (typeof data === 'object') {
+      user = data as AuthUser;
+    }
+    return {
+      authenticated: true,
+      user,
+    };
   }
 
   /**
@@ -617,9 +592,6 @@ export class AuthClient {
    * offering a switch. Returns null on any failure — callers treat "unknown" as "don't offer".
    */
   async fetchEntitlement(token: string, accountId?: string): Promise<AccountEntitlement | null> {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), this.timeout);
-
     try {
       const response = await fetch(`${this.baseUrl}/me`, {
         method: 'GET',
@@ -628,11 +600,13 @@ export class AuthClient {
           'Cookie': `auth_session=${token}`,
           ...(accountId ? { 'X-Autohand-Account-Id': accountId } : {}),
         },
-        signal: controller.signal,
+        signal: AbortSignal.timeout(this.timeout),
       });
-      clearTimeout(timeoutId);
 
-      if (!response.ok) return null;
+      if (!response.ok) {
+        discardResponseBody(response);
+        return null;
+      }
 
       const data: unknown = await response.json();
       const entitlement = isRecord(data) && isRecord(data.entitlement) ? data.entitlement : undefined;
@@ -659,7 +633,6 @@ export class AuthClient {
         ...(quota ? { quota } : {}),
       };
     } catch {
-      clearTimeout(timeoutId);
       return null;
     }
   }
@@ -678,8 +651,6 @@ export class AuthClient {
     const accountsUrl = this.getAccountsUrl();
     if (!accountsUrl) return undefined;
 
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), this.timeout);
     try {
       const response = await fetch(accountsUrl, {
         method: 'GET',
@@ -688,9 +659,12 @@ export class AuthClient {
           'Cookie': `auth_session=${token}`,
           ...(accountId ? { 'X-Autohand-Account-Id': accountId } : {}),
         },
-        signal: controller.signal,
+        signal: AbortSignal.timeout(this.timeout),
       });
-      if (!response.ok) return undefined;
+      if (!response.ok) {
+        discardResponseBody(response);
+        return undefined;
+      }
 
       const payload: unknown = await response.json();
       if (!isRecord(payload) || !Array.isArray(payload.accounts)) return undefined;
@@ -712,8 +686,6 @@ export class AuthClient {
       return { activeAccountId: isSafeText(payload.activeAccountId) ? payload.activeAccountId : null, accounts };
     } catch {
       return undefined;
-    } finally {
-      clearTimeout(timeoutId);
     }
   }
 
@@ -735,9 +707,6 @@ export class AuthClient {
    * Logout and invalidate session
    */
   async logout(token: string): Promise<LogoutResponse> {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), this.timeout);
-
     try {
       const response = await fetch(`${this.baseUrl}/logout`, {
         method: 'POST',
@@ -745,13 +714,12 @@ export class AuthClient {
           'Authorization': `Bearer ${token}`,
           'Cookie': `auth_session=${token}`,
         },
-        signal: controller.signal,
+        signal: AbortSignal.timeout(this.timeout),
       });
 
-      clearTimeout(timeoutId);
+      discardResponseBody(response);
       return { success: response.ok };
     } catch {
-      clearTimeout(timeoutId);
       // Even if server logout fails, we clear local token
       return { success: true };
     }

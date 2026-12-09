@@ -9,6 +9,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { AUTOHAND_PATHS } from '../constants.js';
+import { atomicWriteFile } from '../utils/atomicFile.js';
 import {
   hashCatalogContent,
   writeCatalogProvenanceEntry,
@@ -253,14 +254,7 @@ async function readCachedRegistry(cachePath: string, registryUrl: string): Promi
 async function cacheRegistry(cachePath: string, registryUrl: string, registry: CatalogRegistry): Promise<void> {
   const content = JSON.stringify({ version: 1, registryUrl, fetchedAt: Date.now(), registry });
   if (Buffer.byteLength(content, 'utf8') > MAX_CATALOG_REGISTRY_BYTES) return;
-  const temporaryPath = `${cachePath}.${randomUUID()}.tmp`;
-  try {
-    await fs.mkdir(path.dirname(cachePath), { recursive: true });
-    await fs.writeFile(temporaryPath, content, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
-    await fs.rename(temporaryPath, cachePath);
-  } finally {
-    await fs.unlink(temporaryPath).catch(() => {});
-  }
+  await atomicWriteFile(cachePath, content);
 }
 
 export async function fetchSubAgentsRegistry(options: RegistryFetchOptions = {}): Promise<CatalogRegistry> {
@@ -586,17 +580,17 @@ async function writeAgentAtomically(
   content: string,
   overwrite: boolean,
 ): Promise<void> {
+  if (overwrite) {
+    await atomicWriteFile(targetPath, content);
+    return;
+  }
   const temporaryPath = `${targetPath}.${process.pid}.${randomUUID()}.tmp`;
   await fs.writeFile(temporaryPath, content, { encoding: 'utf8', flag: 'wx' });
   try {
-    if (overwrite) {
-      await fs.rename(temporaryPath, targetPath);
-    } else {
-      // A same-directory hard link makes target creation atomic and fails with
-      // EEXIST if another process installs or creates this definition first.
-      await fs.link(temporaryPath, targetPath);
-      await fs.unlink(temporaryPath);
-    }
+    // A same-directory hard link makes target creation atomic and fails with
+    // EEXIST if another process installs or creates this definition first.
+    await fs.link(temporaryPath, targetPath);
+    await fs.unlink(temporaryPath);
   } catch (error) {
     await fs.unlink(temporaryPath).catch(() => {});
     throw error;

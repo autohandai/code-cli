@@ -13,6 +13,7 @@ import type {
   MemoryOutlineNode,
   MemoryOutlineOptions,
 } from './types.js';
+import { MEMORY_LOCK_OPTIONS as CACHE_LOCK_OPTIONS } from './MemoryEventLog.js';
 
 const CACHE_VERSION = 1;
 const DEFAULT_MAX_LINES = 12;
@@ -20,11 +21,6 @@ const DEFAULT_MAX_CHARS = 4_000;
 const DEFAULT_RECENT_RAW_COUNT = 4;
 const SUMMARY_LIMIT = 320;
 const MAX_DERIVED_SNAPSHOTS_PER_LEVEL = 8;
-const CACHE_LOCK_OPTIONS = {
-  staleMs: 30_000,
-  waitTimeoutMs: 5_000,
-  retryDelayMs: 10,
-} as const;
 
 interface MemorySummaryCache {
   version: 1;

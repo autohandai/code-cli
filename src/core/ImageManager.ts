@@ -4,11 +4,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import { compressImageBuffer, IMAGE_TARGET_RAW_SIZE } from '../utils/imageCompression.js';
+import type { ImageMimeType } from '../utils/imageHeader.js';
 
-/**
- * Supported image MIME types for multimodal LLM inputs
- */
-export type ImageMimeType = 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';
+export type { ImageMimeType };
 
 /**
  * Image attachment stored in session

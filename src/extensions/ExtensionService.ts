@@ -8,6 +8,7 @@ import nodeFs from 'node:fs/promises';
 import fs from 'fs-extra';
 import path from 'node:path';
 import { AUTOHAND_PATHS } from '../constants.js';
+import { atomicWriteJson, withFileLock } from '../utils/atomicFile.js';
 import {
   ExtensionRegistry,
   validateExtensionPackage,
@@ -75,50 +76,10 @@ function statePath(root: string, id: string): string {
   return path.join(root, '.state', `${id}.json`);
 }
 
-function delay(milliseconds: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, milliseconds));
-}
+const EXTENSION_LOCK_OPTIONS = { waitTimeoutMs: 2000, retryDelayMs: 25 } as const;
 
-async function acquireExtensionLock(root: string, id: string): Promise<() => Promise<void>> {
-  const locksRoot = path.join(root, '.locks');
-  const lockPath = path.join(locksRoot, `${id}.lock`);
-  await fs.ensureDir(locksRoot);
-  for (let attempt = 0; attempt < 80; attempt++) {
-    try {
-      const handle = await nodeFs.open(lockPath, 'wx', 0o600);
-      await handle.close();
-      return async () => {
-        await fs.remove(lockPath).catch(() => {});
-      };
-    } catch (error) {
-      const code = typeof error === 'object' && error && 'code' in error
-        ? (error as { code?: string }).code
-        : undefined;
-      if (code !== 'EEXIST') {
-        throw error;
-      }
-      await delay(25);
-    }
-  }
-  throw new Error(`Timed out waiting for extension lock "${id}"`);
-}
-
-async function writeJsonAtomic(filePath: string, value: unknown): Promise<void> {
-  const tempPath = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
-  try {
-    await fs.ensureDir(path.dirname(filePath));
-    await fs.outputFile(tempPath, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
-    const handle = await nodeFs.open(tempPath, 'r');
-    try {
-      await handle.sync();
-    } finally {
-      await handle.close();
-    }
-    await nodeFs.rename(tempPath, filePath);
-  } catch (error) {
-    await fs.remove(tempPath).catch(() => {});
-    throw error;
-  }
+function extensionLockPath(root: string, id: string): string {
+  return path.join(root, '.locks', `${id}.lock`);
 }
 
 async function packageFingerprint(packageRoot: string): Promise<string> {
@@ -194,12 +155,9 @@ export class ExtensionService {
     const root = pathForScope(this.roots, scope);
     const destination = path.join(root, source.extension.manifest.id);
     await fs.ensureDir(root);
-    const releaseRegistry = await acquireExtensionLock(root, '_registry');
-
-    try {
+    return withFileLock(extensionLockPath(root, '_registry'), async () => {
       await this.assertNoContributionConflicts(source);
-      const release = await acquireExtensionLock(root, source.extension.manifest.id);
-      try {
+      return withFileLock(extensionLockPath(root, source.extension.manifest.id), async () => {
         if (await fs.pathExists(destination)) {
           const [sourceHash, destinationHash] = await Promise.all([
             packageFingerprint(source.extension.root),
@@ -208,7 +166,7 @@ export class ExtensionService {
           if (sourceHash === destinationHash) {
             const existing = (await this.show(source.extension.manifest.id, { scope }))!;
             if (source.runtimes.length > 0 && !existing.trusted) {
-              await writeJsonAtomic(statePath(root, source.extension.manifest.id), {
+              await atomicWriteJson(statePath(root, source.extension.manifest.id), {
                 disabled: existing.disabled,
                 linked: existing.linked,
                 trusted: true,
@@ -257,7 +215,7 @@ export class ExtensionService {
 
           await fs.remove(statePath(root, source.extension.manifest.id));
           if (options.link || source.runtimes.length > 0) {
-            await writeJsonAtomic(statePath(root, source.extension.manifest.id), {
+            await atomicWriteJson(statePath(root, source.extension.manifest.id), {
               linked: options.link === true,
               trusted: source.runtimes.length > 0 && options.trust === true,
             });
@@ -273,12 +231,8 @@ export class ExtensionService {
             await nodeFs.rename(backup, destination).catch(() => {});
           }
         }
-      } finally {
-        await release();
-      }
-    } finally {
-      await releaseRegistry();
-    }
+      }, EXTENSION_LOCK_OPTIONS);
+    }, EXTENSION_LOCK_OPTIONS);
   }
 
   async setEnabled(
@@ -289,28 +243,24 @@ export class ExtensionService {
     const scope = options.scope ?? 'user';
     const root = pathForScope(this.roots, scope);
     assertExtensionId(id);
-    const release = await acquireExtensionLock(root, id);
-    try {
+    return withFileLock(extensionLockPath(root, id), async () => {
       const packageRoot = await this.requireInstalledPackage(id, scope);
       const current = await this.show(id, { scope });
       const linked = (await fs.lstat(packageRoot)).isSymbolicLink();
-      await writeJsonAtomic(statePath(root, id), {
+      await atomicWriteJson(statePath(root, id), {
         disabled: !enabled,
         linked,
         trusted: current?.trusted === true,
       });
       return (await this.show(id, { scope }))!;
-    } finally {
-      await release();
-    }
+    }, EXTENSION_LOCK_OPTIONS);
   }
 
   async remove(id: string, options: ExtensionMutationOptions = {}): Promise<LoadedExtension> {
     const scope = options.scope ?? 'user';
     const root = pathForScope(this.roots, scope);
     assertExtensionId(id);
-    const release = await acquireExtensionLock(root, id);
-    try {
+    return withFileLock(extensionLockPath(root, id), async () => {
       const packageRoot = await this.requireInstalledPackage(id, scope);
       const extension = await this.show(id, { scope })
         ?? (await validateExtensionPackage(packageRoot, scope)).extension;
@@ -321,9 +271,7 @@ export class ExtensionService {
         fs.remove(statePath(root, id)).catch(() => {}),
       ]);
       return extension;
-    } finally {
-      await release();
-    }
+    }, EXTENSION_LOCK_OPTIONS);
   }
 
   async doctor(): Promise<ExtensionDoctorReport> {

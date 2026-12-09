@@ -9,6 +9,7 @@ import fs from 'fs-extra';
 import { resolveAutohandHome } from '../constants.js';
 import { t } from '../i18n/index.js';
 import { getUpdateCommand } from '../utils/installMethod.js';
+import { killAfter } from '../utils/processTimeout.js';
 import { checkForUpdates, getInstallHint, type ReleaseChannel, type VersionCheckResult } from '../utils/versionCheck.js';
 
 /** How long an interactive start waits for the version check before it carries on without asking. */
@@ -253,10 +254,10 @@ export function readInstalledVersion(launch = relaunchCommand(process, ['--versi
       env: childEnv({ AUTOHAND_SKIP_UPDATE_CHECK: '1', [SKIP_UPDATE_PROMPT_ENV]: '1' }),
     });
     let output = '';
-    const timer = setTimeout(() => { child.kill(); resolve(null); }, VERSION_PROBE_TIMEOUT_MS);
+    killAfter(child, VERSION_PROBE_TIMEOUT_MS, () => { child.kill(); resolve(null); });
     child.stdout?.on('data', (chunk: Buffer) => { output += chunk.toString(); });
-    child.on('error', () => { clearTimeout(timer); resolve(null); });
-    child.on('close', (code) => { clearTimeout(timer); resolve(code === 0 ? parseVersionOutput(output) : null); });
+    child.on('error', () => { resolve(null); });
+    child.on('close', (code) => { resolve(code === 0 ? parseVersionOutput(output) : null); });
   });
 }
 

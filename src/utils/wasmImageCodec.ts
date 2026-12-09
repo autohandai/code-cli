@@ -6,6 +6,7 @@
 import { brotliDecompressSync } from 'node:zlib';
 import type { WasmImageCodecName } from '../generated/wasmImageCodecs.js';
 import type { ImageShrinker } from './imageShrink.js';
+import { JPEG_SOF_MARKERS, PNG_SIGNATURE } from './imageHeader.js';
 
 /**
  * Pure WebAssembly image shrinking for runtimes that cannot load sharp's
@@ -35,9 +36,6 @@ interface Dimensions {
 interface RgbaImage extends Dimensions {
   data: Uint8ClampedArray;
 }
-
-const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-const JPEG_SOF_MARKERS = new Set([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf]);
 
 function detectFormat(input: Buffer): SourceFormat {
   if (input.length >= 24 && input.subarray(0, 8).equals(PNG_SIGNATURE)) return 'PNG';

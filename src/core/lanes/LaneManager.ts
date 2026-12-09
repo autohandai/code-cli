@@ -10,6 +10,7 @@ import type { RunScopedTool } from '../agents/SubAgent.js';
 import type { ToolDefinition } from '../toolManager.js';
 import type { ToolActionOutcome } from '../../types.js';
 import { defineStateMachine, StateMachine } from '../../utils/stateMachine.js';
+import { pushBounded } from '../../utils/bounded.js';
 import { MAX_ACTIVE_LANES, MAX_RETAINED_LANES } from './feature.js';
 import { formatLaneElapsed } from './laneFormat.js';
 
@@ -457,8 +458,7 @@ export class LaneManager {
     const lane = this.lanes.get(id);
     if (!log || !lane) return;
     const event: LaneEvent = { seq: ++this.sequence, at: this.now(), kind, text: bounded(content) };
-    log.push(event);
-    if (log.length > MAX_LANE_EVENTS) log.splice(0, log.length - MAX_LANE_EVENTS);
+    pushBounded(log, event, MAX_LANE_EVENTS);
     for (const listener of this.listeners) {
       try {
         listener({ ...lane }, { ...event });

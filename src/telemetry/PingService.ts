@@ -5,10 +5,11 @@
  */
 import fs from 'fs-extra';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import os from 'node:os';
 import { AUTOHAND_HOME, AUTOHAND_FILES } from '../constants.js';
 import { atomicWriteJson } from '../utils/atomicFile.js';
+import { discardResponseBody } from '../utils/responseBody.js';
+import { getOrCreateDeviceIdSync } from '../utils/deviceId.js';
 import { defineStateMachine, StateMachine } from '../utils/stateMachine.js';
 
 const PING_INTERVAL_MS = 45 * 60 * 1000; // 45 minutes
@@ -65,17 +66,7 @@ export class PingService {
    * Get or create a persistent device ID (shared with TelemetryClient)
    */
   private getOrCreateDeviceId(): string {
-    try {
-      fs.ensureDirSync(path.dirname(AUTOHAND_FILES.deviceId));
-      if (fs.existsSync(AUTOHAND_FILES.deviceId)) {
-        return fs.readFileSync(AUTOHAND_FILES.deviceId, 'utf8').trim();
-      }
-      const id = crypto.randomUUID();
-      fs.writeFileSync(AUTOHAND_FILES.deviceId, id);
-      return id;
-    } catch {
-      return crypto.randomUUID();
-    }
+    return getOrCreateDeviceIdSync(AUTOHAND_FILES.deviceId, 'uuid');
   }
 
   /**
@@ -200,8 +191,6 @@ export class PingService {
 
       const controller = new AbortController();
       this.requestController = controller;
-      const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-      timeout.unref?.();
       try {
         const response = await fetch(`${API_BASE_URL}/v1/version/check`, {
           method: 'POST',
@@ -216,7 +205,7 @@ export class PingService {
             platform: this.platform,
             clientType: this.clientType,
           }),
-          signal: controller.signal,
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]),
         });
         this.assertActive();
 
@@ -231,8 +220,8 @@ export class PingService {
             latestVersion: data.latestVersion,
           };
         }
+        discardResponseBody(response);
       } finally {
-        clearTimeout(timeout);
         if (this.requestController === controller) {
           this.requestController = null;
         }

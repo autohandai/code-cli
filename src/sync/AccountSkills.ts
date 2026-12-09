@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { AUTOHAND_HOME } from '../constants.js';
 import { atomicRemoveFile, atomicWriteFile, atomicWriteJson, withFileLock } from '../utils/atomicFile.js';
+import { discardResponseBody } from '../utils/responseBody.js';
 import { assertCommunityPathSymlinkSafe } from '../skills/communitySkillPaths.js';
 import type { SkillDefinition } from '../skills/types.js';
 import type { LoadedConfig } from '../types.js';
@@ -82,8 +83,14 @@ export async function syncAccountSkills(config: LoadedConfig, token: string, dev
   const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
   const response = await fetch(new URL('/v1/skill-library', base), { headers, signal, redirect: 'error' });
   // A pre-rollout API must not break existing connector and file synchronization.
-  if (response.status === 404) return;
-  if (!response.ok) throw new Error(`Account skill sync failed (${response.status})`);
+  if (response.status === 404) {
+    discardResponseBody(response);
+    return;
+  }
+  if (!response.ok) {
+    discardResponseBody(response);
+    throw new Error(`Account skill sync failed (${response.status})`);
+  }
   let snapshot = await readSnapshot(response);
   if (requestedAccountId && requestedAccountId !== snapshot.accountId) throw new Error('Account skill snapshot belongs to a different account');
   const destination = cachePath(root, config.configPath);
@@ -100,7 +107,10 @@ export async function syncAccountSkills(config: LoadedConfig, token: string, dev
       snapshot = await syncLocalSkillLibrary({ root, cacheDirectory: path.dirname(destination), homeDir: options.homeDir, exclude: config.sync?.exclude,
         base, headers, signal, snapshot, refresh: async () => {
           const updated = await fetch(new URL('/v1/skill-library', base), { headers: { ...headers, 'X-Autohand-Account-Id': accountId }, signal, redirect: 'error' });
-          if (!updated.ok) throw new Error(`Account skill refresh failed (${updated.status})`);
+          if (!updated.ok) {
+            discardResponseBody(updated);
+            throw new Error(`Account skill refresh failed (${updated.status})`);
+          }
           const value = await readSnapshot(updated);
           if (value.accountId !== accountId) throw new Error('Account skill refresh belongs to a different account');
           return value;
@@ -127,5 +137,6 @@ export async function syncAccountSkills(config: LoadedConfig, token: string, dev
   // Only acknowledge after the complete local snapshot commits. Missing records revoke
   // account-managed skills; independently installed/project skills are never deleted.
   const acknowledged = await fetch(new URL('/v1/skill-library/ack', base), { method: 'POST', headers, signal, redirect: 'error', body: JSON.stringify({ deviceId, revision: snapshot.revision }) });
+  discardResponseBody(acknowledged);
   if (!acknowledged.ok) throw new Error(`Account skill acknowledgement failed (${acknowledged.status})`);
 }

@@ -23,7 +23,7 @@ import { runWithConcurrency } from '../utils/parallel.js';
 
 const SESSION_INDEX_FILE = 'index.json';
 const SESSION_INDEX_LOCK_FILE = 'index.json.lock';
-const SESSION_INDEX_LOCK_OPTIONS = {
+export const SESSION_INDEX_LOCK_OPTIONS = {
     staleMs: 5 * 60 * 1000,
     waitTimeoutMs: 10 * 1000,
     retryDelayMs: 10,

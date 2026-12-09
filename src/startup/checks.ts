@@ -11,6 +11,7 @@ import os from 'node:os';
 import chalk from 'chalk';
 import fs from 'fs-extra';
 import { resolveRipgrepCommand } from '../utils/ripgrep.js';
+import { killAfter } from '../utils/processTimeout.js';
 
 const GIT_COMMAND_TIMEOUT_MS = 5_000;
 let toolCheckResultsPromise: Promise<CheckResult[]> | undefined;
@@ -252,14 +253,13 @@ function runGitCommand(args: string[], cwd: string, timeoutMs: number = GIT_COMM
     try {
       const proc = spawn('git', args, { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
       let stdout = '';
-      const timeout = setTimeout(() => { proc.kill(); resolve(undefined); }, timeoutMs);
+      killAfter(proc, timeoutMs, () => { proc.kill(); resolve(undefined); });
 
       proc.stdout?.on('data', (chunk) => { stdout += chunk.toString(); });
       proc.on('close', (code) => {
-        clearTimeout(timeout);
         resolve(code === 0 ? stdout.trim() : undefined);
       });
-      proc.on('error', () => { clearTimeout(timeout); resolve(undefined); });
+      proc.on('error', () => { resolve(undefined); });
     } catch {
       resolve(undefined);
     }

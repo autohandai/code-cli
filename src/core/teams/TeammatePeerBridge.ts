@@ -1,7 +1,7 @@
 import { assertPeerScope } from '../../session/peers/PeerScope.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { PeerError, isPeerErrorCode, PEER_CAPABILITIES, type PeerEvent, type PeerMessage, type PeerScope } from '../../session/peers/PeerProtocol.js';
+import { PeerError, isPeerErrorCode, PEER_CAPABILITIES, peerIdentifierSchema as id, type PeerEvent, type PeerMessage, type PeerScope } from '../../session/peers/PeerProtocol.js';
 import type { PeerClient } from '../../session/peers/PeerMessaging.js';
 import { peerMessageSchema, peerReceiptSchema, type PeerMessageSelection } from '../../session/peers/PeerMessageStore.js';
 import { resolvePeerCommunicationSettings } from '../../session/peers/PeerSettings.js';
@@ -11,7 +11,6 @@ import type { PeerRunRuntime } from '../agent/PeerCommunicationRuntime.js';
 
 type Send = (method: string, params: Record<string, unknown>) => void;
 interface Execution { taskId: string; runId: string; }
-const id = z.string().min(1).max(256).refine(value => !/[\x00-\x1f\x7f]/.test(value));
 const scope = z.enum(['workspace', 'repository', 'machine']);
 const targetSchema = z.object({ taskId: id, runId: id, targetRunId: id, requestId: id });
 const requestSchema = targetSchema.extend({ operation: z.string().max(40), args: z.unknown() }).strict();

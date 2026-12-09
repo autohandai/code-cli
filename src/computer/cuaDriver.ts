@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import type { LoadedConfig, McpServerConfigEntry } from '../types.js';
 import { resolveAutohandHome } from '../constants.js';
+import { expandHomePath as expandHome } from '../utils/pathSafety.js';
 import {
   AUTOHAND_COMPUTER_USE_BUNDLE_ID,
   resolveAutohandComputerUseHostPath,
@@ -74,14 +75,6 @@ function defaultIsExecutable(candidate: string): boolean {
   } catch {
     return false;
   }
-}
-
-function expandHome(candidate: string, homeDir: string): string {
-  if (candidate === '~') return homeDir;
-  if (candidate.startsWith('~/') || candidate.startsWith('~\\')) {
-    return path.join(homeDir, candidate.slice(2));
-  }
-  return candidate;
 }
 
 function platformExecutableName(platform: NodeJS.Platform): string {

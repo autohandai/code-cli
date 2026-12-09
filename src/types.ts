@@ -10,6 +10,10 @@ import type { KeybindingProfileId } from './keybindings/profiles.js';
 import type { TeamActivitySnapshot } from './core/teams/types.js';
 import type { GoalCheckpointInput, GoalCompletionEvidence } from './goals/types.js';
 import type { ZitClaimGuard } from './utils/sessionZit.js';
+import type { ImageMimeType } from './utils/imageHeader.js';
+import type { AuthUser } from './auth/types.js';
+
+export type { AuthUser };
 
 // InkRenderer type defined inline to avoid tsx dev mode issues with .tsx imports
 interface InkRendererInterface {
@@ -644,14 +648,6 @@ export interface NetworkSettings {
 export interface ExternalAgentsConfig {
   enabled?: boolean;
   paths?: string[];
-}
-
-/** Authenticated user information */
-export interface AuthUser {
-  id: string;
-  email: string;
-  name: string;
-  avatar?: string;
 }
 
 /** Auth settings stored in config */
@@ -2177,7 +2173,7 @@ export type ToolFailureKind =
  */
 export type TurnOutcome = 'completed' | 'failed' | 'interrupted' | 'needs_review';
 
-export type ToolImageMimeType = 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';
+export type ToolImageMimeType = ImageMimeType;
 
 export interface ToolImageInput {
   data: string;

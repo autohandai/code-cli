@@ -7,6 +7,7 @@
 import fs from 'fs-extra';
 import path from 'path';
 import { getUpdateCommand } from './installMethod.js';
+import { discardResponseBody } from './responseBody.js';
 import { resolveAutohandHome } from '../constants.js';
 
 const GITHUB_REPO = 'autohandai/code-cli';
@@ -36,8 +37,10 @@ interface VersionCache {
   releaseUrl: string;
 }
 
-interface GitHubRelease {
+export interface GitHubRelease {
   tag_name?: string;
+  name?: string | null;
+  body?: string | null;
   html_url?: string;
   prerelease?: boolean;
   published_at?: string | null;
@@ -209,6 +212,7 @@ async function fetchLatestStableRelease(): Promise<{ version: string; url: strin
     });
 
     if (!response.ok) {
+      discardResponseBody(response);
       return null;
     }
 
@@ -240,6 +244,7 @@ async function fetchLatestAlphaRelease(): Promise<{ version: string; url: string
     });
 
     if (!response.ok) {
+      discardResponseBody(response);
       return null;
     }
 

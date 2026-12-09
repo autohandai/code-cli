@@ -4,7 +4,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-export type ImageHeaderMimeType = 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';
+export const IMAGE_MIME_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'] as const;
+export type ImageMimeType = (typeof IMAGE_MIME_TYPES)[number];
+export type ImageHeaderMimeType = ImageMimeType;
 
 export interface ImageHeader {
   mimeType: ImageHeaderMimeType;
@@ -12,9 +14,10 @@ export interface ImageHeader {
   height: number;
 }
 
-const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+export const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const PNG_IEND_CHUNK = Buffer.from([0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]);
-const JPEG_START_OF_FRAME = new Set([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf]);
+export const JPEG_SOF_MARKERS = new Set([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf]);
+const JPEG_START_OF_FRAME = JPEG_SOF_MARKERS;
 const JPEG_START_OF_SCAN = 0xda;
 const JPEG_END_OF_IMAGE = Buffer.from([0xff, 0xd9]);
 

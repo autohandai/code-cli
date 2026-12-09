@@ -3,11 +3,10 @@ import { z } from 'zod';
 import type { AgentAction, ToolExecutionContext } from '../types.js';
 import type { ToolDefinition } from './toolManager.js';
 import type { PeerClient } from '../session/peers/PeerMessaging.js';
-import { PeerError } from '../session/peers/PeerProtocol.js';
+import { PeerError, peerIdentifierSchema as identifier } from '../session/peers/PeerProtocol.js';
 import { type ResourceCoordinatorClient, resourceOperationSchema } from '../session/peers/ResourceCoordinator.js';
 
 export const PEER_TOOL_NAMES = new Set(['list_peers', 'send_peer_message', 'peer_messages', 'coordinate_resource']);
-const identifier = z.string().min(1).max(256).refine(value => !/[\x00-\x1f\x7f]/.test(value));
 const listSchema = z.object({ type: z.literal('list_peers'), scope: z.enum(['workspace', 'repository', 'machine']).optional(), query: z.string().max(256).optional(), cursor: z.string().max(2_048).optional() }).strict();
 const sendSchema = z.object({ type: z.literal('send_peer_message'), to: identifier, content: z.string().min(1), topic: z.string().max(256).optional(), replyTo: identifier.optional() }).strict();
 const messagesSchema = z.object({ type: z.literal('peer_messages'), after: z.string().regex(/^\d+$/).optional(), from: identifier.optional(), replyTo: identifier.optional(), messageId: identifier.optional(), waitMs: z.number().int().min(0).max(30_000).optional() }).strict();

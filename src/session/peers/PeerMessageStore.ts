@@ -3,11 +3,10 @@ import path from 'node:path';
 import { z } from 'zod';
 import { atomicWriteFile, withFileLock } from '../../utils/atomicFile.js';
 import { defineStateMachine, StateMachine } from '../../utils/stateMachine.js';
-import { PeerError, type PeerEnvelope, type PeerEvent, type PeerMessage, type PeerReceipt, type PeerReceiptState } from './PeerProtocol.js';
+import { PeerError, peerIdentifierSchema as idSchema, type PeerEnvelope, type PeerEvent, type PeerMessage, type PeerReceipt, type PeerReceiptState } from './PeerProtocol.js';
 import { resolvePeerLimits, type PeerLimits } from './PeerSettings.js';
 import { ensurePrivatePeerDirectory, readPrivatePeerFile } from './PeerStorage.js';
 
-const idSchema = z.string().min(1).max(256).refine(value => !/[\x00-\x1f\x7f]/.test(value));
 const dateSchema = z.string().refine(value => Number.isFinite(Date.parse(value)));
 const envelopeSchema = z.object({
   version: z.literal(1), messageId: idSchema, from: idSchema, senderInstanceId: idSchema,

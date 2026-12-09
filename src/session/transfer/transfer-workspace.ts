@@ -3,7 +3,8 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import * as os from 'node:os';
 import { promisify } from 'node:util';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
+import { atomicWriteFile } from '../../utils/atomicFile.js';
 import { publicRepositoryUrl, TRANSFER_MAX_BYTES, type TransferRepository } from './session-transfer.js';
 
 const execute = promisify(execFile);
@@ -59,9 +60,7 @@ async function readCheckoutState(target: string, repository: TransferRepository)
   } catch (error) { if (error instanceof Error && 'code' in error && error.code === 'ENOENT') { return null; } throw error; }
 }
 async function writeCheckoutState(target: string, state: CheckoutState): Promise<void> {
-  const file = checkoutRecord(target), temporary = `${file}.${randomUUID()}.tmp`;
-  try { await fs.writeFile(temporary, JSON.stringify(state), { flag: 'wx', mode: 0o600 }); await fs.rename(temporary, file); }
-  finally { await fs.rm(temporary, { force: true }); }
+  await atomicWriteFile(checkoutRecord(target), JSON.stringify(state));
 }
 
 /** Reserve an isolated checkout before Git writes, so an interrupted fetch can be retried. */

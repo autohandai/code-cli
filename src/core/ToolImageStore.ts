@@ -8,7 +8,7 @@ import { constants, type Stats } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { COMPUTER_USE_TOOL_PREFIX } from '../computer/computerUseOutput.js';
-import { readImageHeader } from '../utils/imageHeader.js';
+import { PNG_SIGNATURE, readImageHeader } from '../utils/imageHeader.js';
 import { shrinkImage as defaultShrinkImage, type ImageShrinker } from '../utils/imageShrink.js';
 import type {
   ContentPart,
@@ -29,8 +29,7 @@ const MAX_RETAINED_IMAGES = 6;
 const MAX_COMPUTER_USE_OBSERVATIONS = 2;
 const MAX_COMPUTER_USE_IMAGE_BYTES = 512 * 1024;
 const MAX_IMAGE_LABEL_LENGTH = 200;
-const TOOL_IMAGE_REF = /^tool-image:[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+export const TOOL_IMAGE_REF = /^tool-image:[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MAX_IMAGE_SIDE = 1600;
 const MAX_INPUT_PIXELS = 16_000_000;
 const LONGEST_DATA_URL_PREFIX = 'data:image/jpeg;base64,'.length;

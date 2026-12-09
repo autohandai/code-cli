@@ -4,9 +4,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { atomicWriteJson } from '../../utils/atomicFile.js';
 
 export const CATALOG_PROVENANCE_DIRECTORY = '.catalog';
 export const CATALOG_PROVENANCE_FILE = 'provenance.json';
@@ -46,14 +47,10 @@ export async function writeCatalogProvenanceEntry(
   agentsDir: string,
   entry: CatalogProvenanceEntry,
 ): Promise<void> {
-  const directory = path.join(agentsDir, CATALOG_PROVENANCE_DIRECTORY);
-  await fs.mkdir(directory, { recursive: true });
-  const manifestPath = path.join(directory, CATALOG_PROVENANCE_FILE);
+  const manifestPath = path.join(agentsDir, CATALOG_PROVENANCE_DIRECTORY, CATALOG_PROVENANCE_FILE);
   const manifest = await readCatalogProvenance(agentsDir);
   manifest.entries[entry.agentName] = entry;
-  const temporaryPath = path.join(directory, `${CATALOG_PROVENANCE_FILE}.${process.pid}.${randomUUID()}.tmp`);
-  await fs.writeFile(temporaryPath, `${JSON.stringify(manifest, null, 2)}\n`, { encoding: 'utf8', flag: 'wx' });
-  await fs.rename(temporaryPath, manifestPath);
+  await atomicWriteJson(manifestPath, manifest);
 }
 
 export function isCatalogManagedContent(

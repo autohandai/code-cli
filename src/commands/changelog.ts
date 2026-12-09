@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import type { GitHubRelease } from '../utils/versionCheck.js';
+
 const GITHUB_RELEASES_URL = 'https://api.github.com/repos/autohandai/code-cli/releases?per_page=10';
 const REQUEST_TIMEOUT_MS = 5_000;
 /** Two trailing spaces end a row inside a markdown paragraph. */
@@ -16,15 +18,6 @@ export interface ChangelogRelease {
   publishedAt: string | null;
   url: string;
   prerelease: boolean;
-}
-
-interface GitHubRelease {
-  tag_name?: string;
-  name?: string | null;
-  body?: string | null;
-  published_at?: string | null;
-  html_url?: string;
-  prerelease?: boolean;
 }
 
 export interface ChangelogContext {

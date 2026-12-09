@@ -5,6 +5,7 @@
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { isContainedPath } from '../utils/pathSafety.js';
 import { captureVisualEvidence, parseVisualEvidenceSteps, type VisualEvidenceStep } from '../testing/visualEvidence.js';
 import { runProjectTestScript } from '../testing/projectTestRun.js';
 import { lifecycleDelegation, startLifecycleWorkflow, type LifecycleCommandContext } from './lifecycleWorkflow.js';
@@ -51,8 +52,7 @@ async function readScenario(workspaceRoot: string, relativePath: string): Promis
   }
   const root = await fs.realpath(workspaceRoot);
   const resolved = await fs.realpath(path.resolve(root, relativePath));
-  const relative = path.relative(root, resolved);
-  if (relative.startsWith('..') || path.isAbsolute(relative)) throw new Error('Scenario file must stay inside the workspace.');
+  if (!isContainedPath(root, resolved)) throw new Error('Scenario file must stay inside the workspace.');
   const stat = await fs.stat(resolved);
   if (!stat.isFile() || stat.size > 65_536) throw new Error('Scenario must be a JSON file no larger than 64 KiB.');
   const contents = await fs.readFile(resolved, 'utf8');

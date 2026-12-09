@@ -4,27 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import type { Session } from 'tuistory';
-
-async function waitForComposer(session: Session): Promise<void> {
-  await session.text({
-    timeout: 20_000,
-    waitFor: (text) => text.includes('❯'),
-  });
-}
-
-async function runSlashCommand(
-  session: Session,
-  command: string,
-  expectedOutput: string,
-): Promise<string> {
-  await waitForComposer(session);
-  await session.type(command);
-  await session.press('enter');
-  return session.text({
-    timeout: 20_000,
-    waitFor: (text) => text.includes(expectedOutput),
-  });
-}
+import { runSlashCommand, waitForComposer } from '../drivers/tuistory-driver.js';
 
 export async function runCollaborationCommandsScenario(session: Session): Promise<string> {
   const evidence: string[] = [];

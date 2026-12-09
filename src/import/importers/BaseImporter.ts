@@ -3,7 +3,6 @@
  * Copyright 2025 Autohand AI LLC
  * SPDX-License-Identifier: Apache-2.0
  */
-import os from 'node:os';
 import { HookImportService, type HookImportOptions } from '../HookImportService.js';
 import type { ImportCategoryResult, ImportError } from '../types.js';
 import type { ImportedHookSource } from '../../types.js';
@@ -19,15 +18,11 @@ import type {
   ProgressCallback,
 } from '../types.js';
 import type { SessionMetadata, SessionMessage, SessionIndex } from '../../session/types.js';
-import { isSessionIndex } from '../../session/SessionManager.js';
+import { isSessionIndex, SESSION_INDEX_LOCK_OPTIONS } from '../../session/SessionManager.js';
 import { AUTOHAND_PATHS } from '../../constants.js';
 import { atomicWriteJson, withFileLock } from '../../utils/atomicFile.js';
+import { expandHomePath } from '../../utils/pathSafety.js';
 
-const SESSION_INDEX_LOCK_OPTIONS = {
-  staleMs: 5 * 60 * 1000,
-  waitTimeoutMs: 10 * 1000,
-  retryDelayMs: 10,
-} as const;
 const SESSION_INDEX_FILE = 'index.json';
 const SESSION_INDEX_LOCK_FILE = 'index.json.lock';
 
@@ -72,10 +67,7 @@ export abstract class BaseImporter implements Importer {
     if (this.hookImportOptions.sourceHome) return this.hookImportOptions.sourceHome;
     if (this.name === 'codex' && process.env.CODEX_HOME) return process.env.CODEX_HOME;
     if (this.name === 'claude' && process.env.CLAUDE_CONFIG_DIR) return process.env.CLAUDE_CONFIG_DIR;
-    if (this.homePath.startsWith('~/') || this.homePath === '~') {
-      return path.join(os.homedir(), this.homePath.slice(2));
-    }
-    return this.homePath;
+    return expandHomePath(this.homePath);
   }
 
   // ---------------------------------------------------------------

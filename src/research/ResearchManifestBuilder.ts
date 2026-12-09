@@ -6,6 +6,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'fs-extra';
 import path from 'node:path';
+import { isContainedPath as isInside } from '../utils/pathSafety.js';
 import type { Code, Heading, Image, Link, Paragraph, PhrasingContent, Root } from 'mdast';
 import remarkGfm from 'remark-gfm';
 import remarkParse from 'remark-parse';
@@ -513,11 +514,6 @@ async function realRegularFile(
     }
     throw validation(`The ${label} is missing or unreadable.`, 'file_unreadable');
   }
-}
-
-function isInside(root: string, candidate: string): boolean {
-  const relative = path.relative(root, candidate);
-  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
 }
 
 function toPosixPath(value: string): string {

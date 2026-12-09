@@ -6,17 +6,9 @@
  * Code Linters
  * Supports eslint, pylint, clippy, golangci-lint, and more
  */
-import { signalCoordinatedProcess, spawnCoordinatedProcess, waitForProcessPublication } from '../session/peers/CommandCoordinationGate.js';
-import { killAfter } from '../utils/processTimeout.js';
+import { isCommandAvailable, type FormatterInfo } from './formatters.js';
 
-export interface LinterInfo {
-  name: string;
-  command: string;
-  extensions: string[];
-  description: string;
-  checkCmd: string[];
-  installed?: boolean;
-}
+export type LinterInfo = FormatterInfo;
 
 /**
  * Available linters with their configurations
@@ -81,24 +73,6 @@ export const LINTERS: Record<string, LinterInfo> = {
 };
 
 /**
- * Check if a command is available in PATH
- */
-async function isCommandAvailable(command: string, args: string[] = ['--version']): Promise<boolean> {
-  const proc = await spawnCoordinatedProcess({ file: command, args, cwd: process.cwd() }, {
-    stdio: 'ignore', shell: process.platform === 'win32',
-  });
-  return new Promise<boolean>((resolve) => {
-    proc.on('error', () => { resolve(false); });
-    proc.on('close', (code) => { resolve(code === 0); });
-
-    killAfter(proc, 3000, () => {
-      signalCoordinatedProcess(proc);
-      resolve(false);
-    });
-  }).finally(() => waitForProcessPublication(proc));
-}
-
-/**
  * Check which linters are available
  */
 export async function checkAvailableLinters(): Promise<Record<string, boolean>> {
@@ -107,9 +81,9 @@ export async function checkAvailableLinters(): Promise<Record<string, boolean>> 
   const checks = Object.entries(LINTERS).map(async ([name, info]) => {
     if (name === 'clippy') {
       // Clippy is a cargo subcommand
-      results[name] = await isCommandAvailable('cargo', ['clippy', '--version']);
+      results[name] = await isCommandAvailable('cargo', ['clippy', '--version'], 3000);
     } else {
-      results[name] = await isCommandAvailable(info.command);
+      results[name] = await isCommandAvailable(info.command, ['--version'], 3000);
     }
   });
 

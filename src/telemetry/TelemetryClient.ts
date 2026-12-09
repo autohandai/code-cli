@@ -9,6 +9,7 @@ import type { SessionSyncData, TelemetryEvent, TelemetryConfig } from './types.j
 import { AUTOHAND_PATHS, AUTOHAND_FILES } from '../constants.js';
 import { atomicWriteJson } from '../utils/atomicFile.js';
 import { discardResponseBody } from '../utils/responseBody.js';
+import { getOrCreateDeviceIdSync } from '../utils/deviceId.js';
 
 const TELEMETRY_DIR = AUTOHAND_PATHS.telemetry;
 const QUEUE_FILE = AUTOHAND_FILES.telemetryQueue;
@@ -258,18 +259,7 @@ export class TelemetryClient {
    * Get or create a persistent device ID
    */
   private getOrCreateDeviceId(): string {
-    try {
-      fs.ensureDirSync(path.dirname(DEVICE_ID_FILE));
-      if (fs.existsSync(DEVICE_ID_FILE)) {
-        return fs.readFileSync(DEVICE_ID_FILE, 'utf8').trim();
-      }
-      const id = crypto.randomUUID();
-      fs.writeFileSync(DEVICE_ID_FILE, id);
-      return id;
-    } catch {
-      // Fallback to session-based ID if file operations fail
-      return crypto.randomUUID();
-    }
+    return getOrCreateDeviceIdSync(DEVICE_ID_FILE, 'uuid');
   }
 
   /**

@@ -14,6 +14,7 @@ import discoveryWorkerSource from './workerSource.js';
 import { FFFSearchProvider } from '../search/fffSearchProvider.js';
 import { getUserSkillLocations } from '../constants.js';
 import { createDiscoveryAnalyzer } from './analysis.js';
+import { killAfter } from '../utils/processTimeout.js';
 import { createDiscoveryProgress } from './progress.js';
 import type { DiscoveryProgressEvent } from './DiscoveryProgress.js';
 import {
@@ -221,13 +222,11 @@ export async function spawnDiscoveryProcess(
     shell: false,
   });
   let cancelled: NodeJS.Signals | undefined;
-  let deadline: ReturnType<typeof setTimeout> | undefined;
   const cancel = (signal: NodeJS.Signals) => {
     if (cancelled) return;
     cancelled = signal;
     child.kill(signal);
-    deadline = setTimeout(() => child.kill('SIGKILL'), 5000);
-    deadline.unref();
+    killAfter(child, 5000, () => child.kill('SIGKILL'));
   };
   const interrupt = () => cancel('SIGINT');
   const terminate = () => cancel('SIGTERM');
@@ -253,7 +252,6 @@ export async function spawnDiscoveryProcess(
       );
     });
   } finally {
-    if (deadline) clearTimeout(deadline);
     process.off('SIGINT', interrupt);
     process.off('SIGTERM', terminate);
   }

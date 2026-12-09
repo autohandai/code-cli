@@ -16,6 +16,8 @@ import type {
   ShareApiConfig,
 } from './types.js';
 import { AUTOHAND_PATHS } from '../constants.js';
+import { discardResponseBody } from '../utils/responseBody.js';
+import { getOrCreateDeviceId } from '../utils/deviceId.js';
 import packageJson from '../../package.json' with { type: 'json' };
 
 // ============ Types ============
@@ -68,26 +70,7 @@ export class ShareApiClient {
    */
   async getDeviceId(): Promise<string> {
     if (this.deviceId) return this.deviceId;
-
-    try {
-      if (await fs.pathExists(this.deviceIdPath)) {
-        this.deviceId = (await fs.readFile(this.deviceIdPath, 'utf8')).trim();
-        return this.deviceId;
-      }
-    } catch {
-      // Generate new ID
-    }
-
-    // Generate anonymous ID (not tied to user identity)
-    this.deviceId = `anon_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
-
-    try {
-      await fs.ensureDir(path.dirname(this.deviceIdPath));
-      await fs.writeFile(this.deviceIdPath, this.deviceId);
-    } catch {
-      // Non-critical, continue with in-memory ID
-    }
-
+    this.deviceId = await getOrCreateDeviceId(this.deviceIdPath, 'anon');
     return this.deviceId;
   }
 
@@ -158,9 +141,6 @@ export class ShareApiClient {
     body?: unknown,
     extraHeaders?: Record<string, string>
   ): Promise<T> {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), this.config.timeout);
-
     try {
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
@@ -172,10 +152,8 @@ export class ShareApiClient {
         method,
         headers,
         body: body ? JSON.stringify(body) : undefined,
-        signal: controller.signal,
+        signal: AbortSignal.timeout(this.config.timeout),
       });
-
-      clearTimeout(timeoutId);
 
       if (!response.ok) {
         const errorText = await response.text().catch(() => 'Unknown error');
@@ -185,9 +163,7 @@ export class ShareApiClient {
       const data = (await response.json()) as T;
       return data;
     } catch (error) {
-      clearTimeout(timeoutId);
-
-      if ((error as Error).name === 'AbortError') {
+      if ((error as Error).name === 'TimeoutError' || (error as Error).name === 'AbortError') {
         throw new Error('Request timeout');
       }
 
@@ -305,20 +281,16 @@ export class ShareApiClient {
    * Check if API is reachable
    */
   async healthCheck(): Promise<boolean> {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 5000);
-
     try {
       const response = await fetch(`${this.config.baseUrl}/health`, {
         method: 'GET',
-        signal: controller.signal,
+        signal: AbortSignal.timeout(5000),
       });
 
+      discardResponseBody(response);
       return response.ok;
     } catch {
       return false;
-    } finally {
-      clearTimeout(timeoutId);
     }
   }
 }
