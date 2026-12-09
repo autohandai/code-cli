@@ -65,20 +65,6 @@ export class GitHubRegistryFetcher {
     return this.validateRegistry(data);
   }
 
-  /**
-   * Fetch a single file from a skill directory
-   */
-  async fetchSkillFile(skillDirectory: string, filePath: string): Promise<string> {
-    const directory = validateCommunityRelativePath(
-      skillDirectory,
-      'community skill source directory'
-    );
-    const file = validateCommunityRelativePath(filePath, 'community skill file path');
-    const url = `${this.baseUrl}/${encodeCommunityUrlPath(directory)}/${encodeCommunityUrlPath(file)}`;
-
-    return this.fetchText(url, filePath);
-  }
-
   private async fetchText(url: string, errorLabel: string): Promise<string> {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), this.timeout);
@@ -257,16 +243,6 @@ export class GitHubRegistryFetcher {
 
       return searchText.includes(lowerQuery);
     });
-  }
-
-  /**
-   * Get skills by category
-   */
-  getSkillsByCategory(
-    skills: GitHubCommunitySkill[],
-    categoryId: string
-  ): GitHubCommunitySkill[] {
-    return skills.filter((skill) => skill.category === categoryId);
   }
 
   /**

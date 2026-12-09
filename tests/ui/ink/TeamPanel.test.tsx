@@ -9,7 +9,6 @@ import React from 'react';
 import { stripVTControlCharacters } from 'node:util';
 import { cleanup, render } from 'ink-testing-library';
 import { TeamPanel } from '../../../src/ui/ink/TeamPanel.js';
-import { TeammateView } from '../../../src/ui/ink/TeammateView.js';
 import { ThemeProvider } from '../../../src/ui/theme/ThemeContext.js';
 import { Theme } from '../../../src/ui/theme/Theme.js';
 import { loadTheme } from '../../../src/ui/theme/loader.js';
@@ -187,53 +186,5 @@ describe('TeamPanel', () => {
     const output = lastFrame();
     expect(output).toContain('0/0 done');
     expect(output).toContain('No tasks yet');
-  });
-});
-
-describe('TeammateView', () => {
-  it('should render teammate name and status', () => {
-    const { lastFrame } = renderWithTheme(
-      <TeammateView name="hunter" status="working" logs={[]} />
-    );
-    const output = lastFrame();
-    expect(output).toContain('hunter');
-    expect(output).toContain('working');
-  });
-
-  it('should render log entries', () => {
-    const logs = [
-      { level: 'info', text: 'Scanning for dead code...', timestamp: '10:00' },
-      { level: 'info', text: 'Found 3 unused exports', timestamp: '10:01' },
-    ];
-    const { lastFrame } = renderWithTheme(
-      <TeammateView name="hunter" status="working" logs={logs} />
-    );
-    const output = lastFrame();
-    expect(output).toContain('Scanning for dead code');
-    expect(output).toContain('3 unused exports');
-  });
-
-  it('should show waiting message when no logs', () => {
-    const { lastFrame } = renderWithTheme(
-      <TeammateView name="hunter" status="spawning" logs={[]} />
-    );
-    const output = lastFrame();
-    expect(output).toContain('Waiting for output');
-  });
-
-  it('should limit visible logs', () => {
-    const logs = Array.from({ length: 20 }, (_, i) => ({
-      level: 'info',
-      text: `Line ${i}`,
-      timestamp: '10:00',
-    }));
-    const { lastFrame } = renderWithTheme(
-      <TeammateView name="hunter" status="working" logs={logs} maxLines={5} />
-    );
-    const output = lastFrame();
-    // Should show last 5 lines (15-19)
-    expect(output).toContain('Line 19');
-    expect(output).toContain('Line 15');
-    expect(output).not.toContain('Line 0');
   });
 });

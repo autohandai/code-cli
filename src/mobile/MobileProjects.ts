@@ -18,19 +18,19 @@ import type { SessionMetadata } from '../session/types.js';
  * git branch and a few recent sessions (id, title, last activity, message
  * count). Message text never leaves the computer here.
  */
-export const MOBILE_PROJECTS_SCHEMA_VERSION = 1;
-export const MAX_MOBILE_PROJECTS = 30;
+const MOBILE_PROJECTS_SCHEMA_VERSION = 1;
+const MAX_MOBILE_PROJECTS = 30;
 export const MAX_MOBILE_PROJECT_SESSIONS = 5;
-export const MAX_MOBILE_PROJECT_TITLE = 120;
+const MAX_MOBILE_PROJECT_TITLE = 120;
 
-export interface MobileProjectSession {
+interface MobileProjectSession {
   id: string;
   title: string | null;
   lastActiveAt: string;
   messageCount: number;
 }
 
-export interface MobileProject {
+interface MobileProject {
   name: string;
   path: string;
   /** The checked-out branch; null outside git or when git could not answer. */
@@ -47,7 +47,7 @@ export interface MobileProjectsPayload {
   projects: MobileProject[];
 }
 
-export type MobileBranchResolver = (workspaceRoot: string) => Promise<string | null>;
+type MobileBranchResolver = (workspaceRoot: string) => Promise<string | null>;
 
 const TEMPORARY_ROOTS = ['/tmp', '/private/tmp', '/var/folders', '/private/var/folders', '/var/tmp', '/private/var/tmp'];
 

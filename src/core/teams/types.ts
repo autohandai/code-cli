@@ -8,7 +8,7 @@ import { z } from 'zod';
 
 // --- Team Member ---
 
-export const TeamMemberStatusSchema = z.enum(['spawning', 'working', 'idle', 'shutdown']);
+const TeamMemberStatusSchema = z.enum(['spawning', 'working', 'idle', 'shutdown']);
 export type TeamMemberStatus = z.infer<typeof TeamMemberStatusSchema>;
 
 export const TeamMemberSchema = z.object({
@@ -28,7 +28,7 @@ export type TeamMember = z.infer<typeof TeamMemberSchema>;
 
 // --- Team ---
 
-export const TeamStatusSchema = z.enum(['active', 'completed']);
+const TeamStatusSchema = z.enum(['active', 'completed']);
 
 export const TeamSchema = z.object({
   name: z.string().min(1),
@@ -42,7 +42,7 @@ export type Team = z.infer<typeof TeamSchema>;
 
 // --- Task ---
 
-export const TaskStatusSchema = z.enum(['pending', 'in_progress', 'completed', 'failed', 'cancelled']);
+const TaskStatusSchema = z.enum(['pending', 'in_progress', 'completed', 'failed', 'cancelled']);
 export type TaskStatus = z.infer<typeof TaskStatusSchema>;
 
 export const TeamTaskSchema = z.object({
@@ -70,7 +70,7 @@ export interface TeamActivitySnapshot {
 
 // --- Project Profile ---
 
-export const SignalTypeSchema = z.enum([
+const SignalTypeSchema = z.enum([
   'dead-code',
   'todo',
   'missing-docs',
@@ -81,7 +81,7 @@ export const SignalTypeSchema = z.enum([
 ]);
 export type SignalType = z.infer<typeof SignalTypeSchema>;
 
-export const SeveritySchema = z.enum(['low', 'medium', 'high']);
+const SeveritySchema = z.enum(['low', 'medium', 'high']);
 
 export const ProjectSignalSchema = z.object({
   type: SignalTypeSchema,

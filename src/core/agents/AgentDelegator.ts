@@ -337,10 +337,6 @@ export class AgentDelegator {
         }
     }
 
-    public async delegateParallel(tasks: ParallelDelegationTask[]): Promise<string> {
-        return this.toLegacyOutput(await this.delegateParallelForTool(tasks));
-    }
-
     public async delegateParallelForTool(
         tasks: ParallelDelegationTask[],
         options: Omit<DelegationExecutionOptions, 'subagentId'> = {},
@@ -426,14 +422,6 @@ export class AgentDelegator {
         return this.getToolDefinitions;
     }
 
-    public getSubagentAssignmentResolver(): SubagentAssignmentResolver | undefined {
-        return this.resolveSubagentAssignment;
-    }
-
-    public getSubagentProviderFactory(): SubagentProviderFactory | undefined {
-        return this.createSubagentProvider;
-    }
-
     public withProvider(provider: LLMProvider): AgentDelegator {
         return new AgentDelegator(provider, this.actionExecutor, { ...this.options, threadBudget: this.threadBudget });
     }
@@ -443,12 +431,5 @@ export class AgentDelegator {
      */
     getDepth(): number {
         return this.currentDepth;
-    }
-
-    /**
-     * Check if further delegation is allowed
-     */
-    canDelegate(): boolean {
-        return this.currentDepth < this.maxDepth;
     }
 }

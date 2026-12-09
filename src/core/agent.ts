@@ -26,7 +26,6 @@ import path from 'node:path';
 import { AUTOHAND_HOME } from '../constants.js';
 import { AgentPeerRuntime } from './agent/AgentPeerRuntime.js';
 import { withCommandCoordination } from '../session/peers/CommandCoordinationGate.js';
-import { showModal, type ModalOption } from '../ui/ink/components/Modal.js';
 import { FileActionManager } from '../actions/filesystem.js';
 import { getProviderConfig, saveConfig } from '../config.js';
 import { resolveAutohandAIModelForTier } from './agent/AutohandAIModelTierPolicy.js';
@@ -245,7 +244,6 @@ import {
   handleAgentPlanCreated,
   handleAgentSkillTool,
   handleAgentSlashCommand,
-  isAgentDestructiveCommand,
   isAgentSlashCommand,
   isAgentSlashCommandSupported,
   parseAgentSlashCommand,
@@ -256,8 +254,6 @@ import {
   switchAgentWorkspaceContext,
 } from './agent/AgentCommandRuntime.js';
 import {
-  addAgentUIToolOutput,
-  addAgentUIToolOutputs,
   buildAgentSpinnerStatusText,
   withPeerLineExtension,
   cleanupAgentUI,
@@ -298,7 +294,6 @@ import {
 } from './agent/AgentUIRuntime.js';
 import {
   buildAgentTurnContext,
-  collectAgentContextSummary,
   formatAgentStatusLine,
   generateAgentSessionBootstrap,
   injectAgentProjectKnowledge,
@@ -322,10 +317,8 @@ import {
   handleAgentMemoryStore,
   reportAgentMemoryStore,
   performAgentAutoCommit,
-  printAgentGitDiff,
   runAgentEnvironmentBootstrap,
   runAgentQualityPipeline,
-  undoAgentLastMutation,
   type AgentProjectOperationsHost,
 } from './agent/AgentProjectOperations.js';
 import {
@@ -340,7 +333,6 @@ import {
   getAndResetAgentExecutedActions,
   getAndResetAgentFileModCount,
   markAgentFilesModified,
-  normalizeAgentCompletionNotificationBody,
   recordAgentExecutedAction,
   saveAgentAssistantMessage,
   saveAgentUserMessage,
@@ -766,13 +758,6 @@ export class AutohandAgent {
   }
   private persistentConsoleBridgeCleanup: (() => void) | null = null;
 
-  rebindInteractiveStreams(
-    input: NodeJS.ReadStream = process.stdin,
-    output: NodeJS.WriteStream = process.stdout
-  ): void {
-    this.persistentInput.rebindStreams(input, output);
-  }
-
   async runInteractive(initialInstruction?: string): Promise<void> {
     this.startAccountPlanRefresh();
     this.programStatus.start();
@@ -1109,41 +1094,6 @@ export class AutohandAgent {
     } finally {
       if (deadlineTimer) clearTimeout(deadlineTimer);
     }
-  }
-
-  private printGitDiff(): void {
-    return printAgentGitDiff(this.createProjectOperationsHost());
-  }
-
-  private async undoLastMutation(): Promise<void> {
-    return undoAgentLastMutation(this.createProjectOperationsHost());
-  }
-
-
-  private async promptApprovalMode(): Promise<void> {
-    const options: ModalOption[] = [
-      { label: 'Require approval before risky actions', value: 'confirm' },
-      { label: 'Auto-confirm actions (dangerous)', value: 'prompt' }
-    ];
-
-    const result = await showModal({
-      title: 'Choose confirmation mode',
-      options,
-      initialIndex: this.runtime.options.yes ? 1 : 0
-    });
-
-    if (!result) {
-      // User cancelled, keep current setting
-      return;
-    }
-
-    this.baseYesMode = result.value === 'prompt';
-    this.runtime.options.yes = this.baseYesMode;
-    console.log(
-      result.value === 'prompt'
-        ? chalk.yellow('Auto-confirm enabled. Use responsibly.')
-        : chalk.green('Manual approvals required before risky writes.')
-    );
   }
 
   private async createAgentsFile(): Promise<void> {
@@ -1697,16 +1647,6 @@ export class AutohandAgent {
     }).build();
   }
 
-  /**
-   * Generate a concise summary of removed messages using LLM-powered summarization.
-   * Delegates to the summarizer module for rich summaries,
-   * falling back to static extraction if LLM is unavailable.
-   */
-  private async summarizeRemovedMessages(messages: LLMMessage[]): Promise<string> {
-    const { summarizeWithLLM } = await import('./context/summarizer.js');
-    return summarizeWithLLM(messages, this.llm, this.memoryManager);
-  }
-
   private cleanupModelResponse(content: string): string {
     let cleaned = content;
 
@@ -1993,20 +1933,6 @@ export class AutohandAgent {
     return notifyAgentUser(this, message);
   }
 
-  /**
-   * Add tool output to the UI.
-   */
-  private addUIToolOutput(tool: string, success: boolean, output: string): void {
-    return addAgentUIToolOutput(this, tool, success, output);
-  }
-
-  /**
-   * Add batched tool outputs to the UI.
-   */
-  private addUIToolOutputs(outputs: Array<{ tool: string; success: boolean; output: string; thought?: string }>): void {
-    return addAgentUIToolOutputs(this, outputs);
-  }
-
   private async handleInkSubmittedInstruction(text: string): Promise<void> {
     return handleAgentInkSubmittedInstruction(this, text);
   }
@@ -2031,10 +1957,6 @@ export class AutohandAgent {
 
   private async executeImmediateShellCommandForInk(shellCmd: string): Promise<{ success: boolean; output?: string; error?: string }> {
     return executeAgentImmediateShellCommandForInk(this, shellCmd);
-  }
-
-  private async collectContextSummary(): Promise<{ workspaceRoot: string; gitStatus?: string; recentFiles: string[] }> {
-    return collectAgentContextSummary(this as unknown as AgentContextRuntimeHost);
   }
 
   private async loadInstructionFiles(): Promise<string[]> {
@@ -3033,13 +2955,6 @@ export class AutohandAgent {
     return getAgentCompletionNotificationBody(this as unknown as AgentSessionAccountingHost);
   }
 
-  private normalizeCompletionNotificationBody(raw: string): string {
-    return normalizeAgentCompletionNotificationBody(
-      this as unknown as AgentSessionAccountingHost,
-      raw
-    );
-  }
-
   steerActiveInstruction(text: string): Promise<boolean> {
     return steerAgentActiveInstruction(this, text);
   }
@@ -3144,10 +3059,6 @@ export class AutohandAgent {
 
   private async exitSessionWorktree(keep = false, discardChanges = false): Promise<string> {
     return exitAgentSessionWorktree(this, keep, discardChanges);
-  }
-
-  private isDestructiveCommand(command: string): boolean {
-    return isAgentDestructiveCommand(this, command);
   }
 
   setStatusListener(listener?: (snapshot: AgentStatusSnapshot) => void): void {

@@ -12,7 +12,7 @@ import type { AgentUILineExtensions, AgentUIState } from '../../ui/ink/AgentUI.j
 import { isAgentRunActive } from '../agents/AgentRunStore.js';
 import type { LineExtension, LineSegment } from '../../ui/ink/StatusLine.js';
 import { resolveStatusBarConfig } from './StatusBarConfig.js';
-import { resolveStatusLineGitLabel, type StatusLineGitLabelHost } from './AgentContextRuntime.js';
+import type { StatusLineGitLabelHost } from './AgentContextRuntime.js';
 import { emojiForProject } from '../../ui/statusbar/sessionEmoji.js';
 import {
   buildStatusLineExtension,
@@ -367,24 +367,3 @@ function segmentsToExtension(segments: LineSegment[]): LineExtension | undefined
 }
 
 
-/**
- * Build status bar extensions from a host object, extracting available data
- * from the runtime and config. This is the bridge between the agent runtime
- * and the section-based renderer.
- */
-export function buildStatusBarExtensionsFromHost(
-  host: StatusBarRenderHost,
-  extraData?: Partial<StatusBarRenderData>,
-): AgentUILineExtensions | undefined {
-  const config = host.runtime?.config;
-  const workspaceRoot = host.runtime?.workspaceRoot;
-
-  const data: StatusBarRenderData = {
-    workspaceRoot,
-    gitLabel: resolveStatusLineGitLabel(host),
-    interactionMode: host.getInteractionMode?.(),
-    ...extraData,
-  };
-
-  return buildStatusBarExtensions(config, data);
-}

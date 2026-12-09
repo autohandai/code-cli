@@ -270,10 +270,6 @@ export class ToolsRegistry {
     return diagnostics;
   }
 
-  hasMetaTool(name: string): boolean {
-    return this.metaToolCache.has(name);
-  }
-
   getAllMetaTools(): MetaToolDefinition[] {
     return Array.from(this.metaToolCache.values());
   }

@@ -13,8 +13,7 @@ import { assertPeerScope, defaultPeerAlias, peerIdFor, peerScopeIncludes, resolv
 import { resolvePeerCommunicationSettings, type PeerCommunicationSettings, type PeerLimits, type ResolvedPeerCommunicationSettings } from './PeerSettings.js';
 import { ensurePrivatePeerDirectory, readPrivatePeerFile } from './PeerStorage.js';
 
-export type { PeerListQuery, PeerListResult } from './PeerDirectory.js';
-export type { PeerDescriptor, PeerEvent, PeerMessage, PeerReceipt } from './PeerProtocol.js';
+export type { PeerEvent, PeerMessage } from './PeerProtocol.js';
 
 export interface PeerMessagingOptions {
   home: string;

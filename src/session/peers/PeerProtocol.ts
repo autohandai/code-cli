@@ -1,7 +1,6 @@
 import type { Readable, Writable } from 'node:stream';
 import { createPublicKey, randomUUID } from 'node:crypto';
 
-export const PEER_PROTOCOL_VERSION = 1;
 export type PeerScope = 'workspace' | 'repository' | 'machine';
 export type PeerCapability = 'message.send' | 'message.receive' | 'message.wait' | 'resource.request' | 'resource.control';
 export type PeerAvailability = 'available' | 'offline' | 'presence_only' | 'unsupported';

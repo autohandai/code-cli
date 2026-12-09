@@ -92,7 +92,7 @@ export const DEFAULT_HOOKS: HookDefinition[] = [
  * Smart commit hook script content
  * This is written to ~/.autohand/hooks/smart-commit.sh
  */
-export const SMART_COMMIT_HOOK_SCRIPT = `#!/bin/bash
+const SMART_COMMIT_HOOK_SCRIPT = `#!/bin/bash
 # Smart Commit Hook for Autohand
 # Runs lint, test, and creates commit with LLM-generated message
 
@@ -530,7 +530,7 @@ export const HOOK_SCRIPTS: Record<string, string> = {
 /**
  * Sound Alert Hook Script (PowerShell)
  */
-export const SOUND_ALERT_SCRIPT_PS1 = `# Sound Alert Hook for Autohand (PowerShell)
+const SOUND_ALERT_SCRIPT_PS1 = `# Sound Alert Hook for Autohand (PowerShell)
 # Plays a sound when task completes
 
 param()
@@ -549,7 +549,7 @@ exit 0
 /**
  * Auto-Format Hook Script (PowerShell)
  */
-export const AUTO_FORMAT_SCRIPT_PS1 = `# Auto-Format Hook for Autohand (PowerShell)
+const AUTO_FORMAT_SCRIPT_PS1 = `# Auto-Format Hook for Autohand (PowerShell)
 # Formats files on modification using prettier or eslint
 
 param()
@@ -614,7 +614,7 @@ exit 0
 /**
  * Slack Notification Hook Script (PowerShell)
  */
-export const SLACK_NOTIFY_SCRIPT_PS1 = `# Slack Notification Hook for Autohand (PowerShell)
+const SLACK_NOTIFY_SCRIPT_PS1 = `# Slack Notification Hook for Autohand (PowerShell)
 # Sends notification to Slack when task completes
 
 param()
@@ -674,7 +674,7 @@ exit 0
 /**
  * Git Auto-Stage Hook Script (PowerShell)
  */
-export const GIT_AUTO_STAGE_SCRIPT_PS1 = `# Git Auto-Stage Hook for Autohand (PowerShell)
+const GIT_AUTO_STAGE_SCRIPT_PS1 = `# Git Auto-Stage Hook for Autohand (PowerShell)
 # Automatically stages modified files to git
 
 param()
@@ -730,7 +730,7 @@ exit 0
 /**
  * Security Guard Hook Script (PowerShell)
  */
-export const SECURITY_GUARD_SCRIPT_PS1 = `# Security Guard Hook for Autohand (PowerShell)
+const SECURITY_GUARD_SCRIPT_PS1 = `# Security Guard Hook for Autohand (PowerShell)
 # Blocks dangerous commands and file operations
 # Exit code 2 = block execution
 
@@ -837,7 +837,7 @@ exit 0
 /**
  * Smart Commit Hook Script (PowerShell)
  */
-export const SMART_COMMIT_HOOK_SCRIPT_PS1 = `# Smart Commit Hook for Autohand (PowerShell)
+const SMART_COMMIT_HOOK_SCRIPT_PS1 = `# Smart Commit Hook for Autohand (PowerShell)
 # Runs lint, test, and creates commit with LLM-generated message
 
 param()

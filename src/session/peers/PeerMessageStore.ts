@@ -266,17 +266,6 @@ export class PeerMessageStore {
     });
   }
 
-  async findMessage(messageId: string, principal: string): Promise<PeerEnvelope | undefined> {
-    return this.transaction(state => {
-      const envelopes = [...state.inbox, ...state.outbox].map(entry => entry.envelope)
-        .filter(envelope => envelope.messageId === messageId && (envelope.from === principal || envelope.to === principal));
-      const distinct = new Map(envelopes.map(envelope => [inboxKey(envelope), envelope]));
-      if (distinct.size > 1) throw new PeerError('AMBIGUOUS_TARGET', 'This message ID belongs to more than one authorized conversation.');
-      const envelope = [...distinct.values()][0];
-      return envelope ? { ...envelope } : undefined;
-    });
-  }
-
   async endRecipient(to: string): Promise<void> {
     await this.transaction(state => {
       for (const entry of state.inbox) {

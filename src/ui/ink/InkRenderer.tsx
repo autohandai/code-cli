@@ -62,7 +62,7 @@ import type { LaneViewState } from '../../core/lanes/laneRuntime.js';
 import type { GoalSessionSnapshot } from '../../goals/types.js';
 import type { TaskListPosition } from '../../types.js';
 import type { PeerDescriptor, PeerReceipt, PeerScope } from '../../session/peers/PeerProtocol.js';
-import type { PeerComposerDraft, PeerInstructionMetadata, PeerReference } from '../peerMention.js';
+import type { PeerComposerDraft, PeerInstructionMetadata } from '../peerMention.js';
 import type { LineExtension, LineSegment } from './StatusLine.js';
 import type { AxoCommand } from '../axo/axoCommand.js';
 import { AXO_NO_ANSWER } from '../axo/axoPose.js';
@@ -771,9 +771,6 @@ export class InkRenderer {
         this.unpatchedStdout = null;
       }
 
-      // Clear any pending instruction waiter to prevent dangling promises
-      this._instructionWaiter = null;
-
       await waitForExit?.catch(() => undefined);
       this.releaseScreen?.();
       this.releaseScreen = undefined;
@@ -1197,13 +1194,6 @@ export class InkRenderer {
         },
       ],
     });
-  }
-
-  /**
-   * Clear tool outputs
-   */
-  clearToolOutputs(): void {
-    this.updateState({ toolOutputs: [], expandedToolOutputId: undefined });
   }
 
   /**
@@ -1651,30 +1641,6 @@ export class InkRenderer {
     this.updateState({ showModeLabel });
   }
 
-  /**
-   * Replace only the status-line extension point.
-   */
-  setStatusLineExtension(status: AgentUILineExtensions['status']): void {
-    this.updateState({
-      lineExtensions: {
-        ...this.state.lineExtensions,
-        status,
-      },
-    });
-  }
-
-  /**
-   * Replace only the composer help-line extension point.
-   */
-  setHelpLineExtension(help: AgentUILineExtensions['help']): void {
-    this.updateState({
-      lineExtensions: {
-        ...this.state.lineExtensions,
-        help,
-      },
-    });
-  }
-
   setRuntimeSlashCommands(commands: SlashCommand[]): void {
     this.updateState({ runtimeSlashCommands: [...commands] });
   }
@@ -1881,12 +1847,6 @@ export class InkRenderer {
       queuedInstructionSequences: this.queueSequences(),
       queuedInstructionMetadata: this.queueMetadata()
     });
-    // Resolve any pending waiter so the main loop can continue
-    if (this._instructionWaiter) {
-      const waiter = this._instructionWaiter;
-      this._instructionWaiter = null;
-      waiter();
-    }
   }
 
   /**
@@ -1983,23 +1943,6 @@ export class InkRenderer {
     this.queuedInstructionEntries = [];
     this.updateState({ queuedInstructions: [], queuedInstructionSequences: [], queuedInstructionMetadata: [] });
   }
-
-  /**
-   * Wait for the next instruction to be queued.
-   * Returns a promise that resolves as soon as addQueuedInstruction is called.
-   * Used by the main loop to await the Ink composer instead of stopping it
-   * and falling back to readline (which causes stdin conflicts).
-   */
-  waitForInstruction(): Promise<void> {
-    if (this.state.queuedInstructions.length > 0) {
-      return Promise.resolve();
-    }
-    return new Promise((resolve) => {
-      this._instructionWaiter = resolve;
-    });
-  }
-
-  private _instructionWaiter: (() => void) | null = null;
 
   /**
    * Set the final response (displayed when not working)

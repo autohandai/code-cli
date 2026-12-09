@@ -2693,13 +2693,6 @@ export class ToolManager {
   }
 
   /**
-   * Get the current tool filter
-   */
-  getFilter(): ToolFilter {
-    return this.toolFilter;
-  }
-
-  /**
    * Check if a specific tool is allowed in the current context
    */
   isToolAllowed(toolName: string): boolean {
