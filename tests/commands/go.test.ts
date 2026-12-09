@@ -190,7 +190,7 @@ describe('/go command', () => {
       'https://autohand.ai/code/go?pairing=pairing-1&token=secret',
       {
         type: 'utf8',
-        errorCorrectionLevel: 'M',
+        errorCorrectionLevel: 'L',
         margin: 4,
       }
     );
