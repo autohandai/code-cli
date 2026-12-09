@@ -314,7 +314,7 @@ export async function go(ctx: GoContext, args: string[] = []): Promise<string | 
     const appUrl = nativeAppUrl(pairing.pairingUrl);
     const rawQr = await QRCode.toString(pairing.pairingUrl, {
       type: 'utf8',
-      errorCorrectionLevel: 'M',
+      errorCorrectionLevel: 'L',
       margin: 4,
     });
     // Preserve a full four-module quiet zone for camera reliability while
