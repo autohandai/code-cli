@@ -6,6 +6,9 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import {
+  createMockOpenRouterServer,
+  createTempAutohandHome,
+  exitInteractive,
   expectCleanExit,
   launchBuiltAutohand,
   waitForExit,
@@ -21,6 +24,47 @@ afterEach(async () => {
 });
 
 describe('built CLI autoresearch', () => {
+  it.each([
+    '--measure "echo METRIC elapsed=42"',
+    String.raw`--measure-command='printf "%s\n" "METRIC elapsed=42"' --checks="test \"x  y\" = 'x  y'"`,
+  ])('records the baseline metric for the inline /autoresearch options %s', async options => {
+    const server = await createMockOpenRouterServer('Baseline recorded.');
+    const state = await createTempAutohandHome({
+      writePackageJson: false,
+      config: { openrouter: { baseUrl: server.baseUrl }, agent: { autoMemory: false } },
+    });
+    let session: Session | undefined;
+    try {
+      const cwd = state.workspaceRoot;
+      await fs.writeFile(path.join(cwd, '.gitignore'), '.autohand/\n');
+      await execFileAsync('git', ['add', '.gitignore'], { cwd });
+      await execFileAsync('git', ['-c', 'user.name=Tests', '-c', 'user.email=tests@example.com', 'commit', '-m', 'baseline'], { cwd });
+
+      session = await launchBuiltAutohand(['--config', state.configPath, '--path', cwd, '--yes'], {
+        cwd, autohandHome: state.autohandHome, cols: 210,
+      });
+      await session.waitForText('❯');
+      const command = `/autoresearch check throughput --metric elapsed --unit ms --direction lower ${options} --max-iterations 2`;
+      await session.type(command);
+      await session.waitForText(command);
+      await session.press('enter');
+      const screen = await session.text({ timeout: 20_000, waitFor: text =>
+        text.includes('Initialized benchmark config') || text.includes('Auto-research initialization failed'),
+      });
+      expect(screen).toContain('Initialized benchmark config');
+      const ledger = await fs.readFile(path.join(cwd, '.auto', 'ledger', 'events.jsonl'), 'utf8');
+      const events = ledger.trim().split('\n').map(line => JSON.parse(line));
+      expect(events.find(event => event.type === 'evaluation')).toMatchObject({
+        context: { baseline: true }, aggregates: { elapsed: { median: 42 } }, execution: { outcome: 'passed' },
+      });
+      await exitInteractive(session);
+    } finally {
+      session?.close();
+      await server.close();
+      await state.cleanup();
+    }
+  }, 60_000);
+
   it('starts through auto-research and resumes through the autoresearch alias', async () => {
     const workspace = await fs.mkdtemp(path.join(os.tmpdir(), 'autohand-tuistory-autoresearch-'));
     workspaces.push(workspace);

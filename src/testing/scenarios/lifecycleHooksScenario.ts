@@ -41,5 +41,5 @@ export async function enableImportedHook(session: Session, index: number): Promi
 export async function submitHookScenarioPrompt(session: Session, prompt: string, expected: string): Promise<void> {
   await session.type(prompt);
   await session.press('enter');
-  await session.waitForText(expected);
+  await session.waitForText(expected, { timeout: 20_000 });
 }

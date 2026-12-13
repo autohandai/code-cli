@@ -18,8 +18,7 @@ You are running in auto-mode, an autonomous development loop. Continue working o
 1. Review your previous work (check git log, file changes, test results)
 2. Identify what remains to be done
 3. Make progress on the task
-4. If the task is complete, output: <promise>DONE</promise>
+4. When every requirement is verified, return a JSON object containing "automode":"complete" and a user-visible "finalResponse" summarizing the result.
 
-IMPORTANT: Only output <promise>DONE</promise> when ALL requirements are fully met.
 Do not stop early - keep improving until the task is truly complete.`;
 }

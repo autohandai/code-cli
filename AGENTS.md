@@ -60,8 +60,8 @@ The interactive runtime is now split across `src/core/agent` into focused layers
 
 - **Install**: `bun install`
 - **Dev**: `bun dev`
-- **Build**: `bun build`
-- **Test**: `bun test`
+- **Build**: `bun run build`
+- **Test**: `bun run build` followed by `bun run test`
 - **Lint**: `bun lint`
 - **Proof**: `bun run proof`
 
@@ -114,7 +114,7 @@ Rules for creating the commit after validation:
 
 ## Testing
 
-This project uses **Vitest**.
+Vitest runs the built CLI through Tuistory. Put regression scenarios in `tests/tuistory/` and exercise the public terminal, protocol, and persisted session behavior.
 
 ### Mandatory Rules
 
@@ -129,8 +129,7 @@ This project uses **Vitest**.
 
 For all TUI features:
 
-- use `ink-testing-library` for component and rendering tests
-- use `node-pty` for real terminal interaction tests
+- drive the built CLI through Tuistory in a real terminal
 - validate actual terminal output
 - test keyboard navigation flows
 - test snapshots for terminal screens
@@ -145,7 +144,7 @@ TUI testing is mandatory for:
 - command help flows
 - interactive agent screens
 
-Unit tests alone are not sufficient for TUI features.
+Run focused scenarios with `bun run test:tuistory tests/tuistory/<name>.tuistory.test.ts` after building.
 
 ---
 

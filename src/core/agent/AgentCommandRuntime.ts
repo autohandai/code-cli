@@ -405,6 +405,17 @@ export function parseAgentSlashCommand(host: AgentCommandRuntimeHost, input: str
     const trimmed = input.trim();
     const parts = trimmed.split(/\s+/);
 
+    if (parts[0] === '/autoresearch') {
+      // Evaluator commands can be quoted shell snippets; the objective is ordinary prose.
+      const tokens = /(--(?:measure|checks)(?:-command)?)(?:=|\s+)(?:"((?:[^"\\]|\\.)*)"|'([^']*)')(?=\s|$)|\S+/gs;
+      const args = Array.from(trimmed.slice(parts[0].length).matchAll(tokens), ([word, flag, doubleQuoted, singleQuoted]) => {
+        if (!flag) return word;
+        const command = singleQuoted ?? doubleQuoted.replace(/\\(["\\])/g, '$1');
+        return `${flag}=${command}`;
+      });
+      return { command: parts[0], args };
+    }
+
     // Check for two-word commands like "/skills install", "/mcp install"
     const twoWordCommands = ['/skills install', '/skills new', '/skills use', '/agents new', '/mcp install', '/handoff session', '/handoff web', '/handoff cloud'];
     const potentialTwoWord = parts.slice(0, 2).join(' ');

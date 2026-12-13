@@ -178,6 +178,7 @@ export interface GoalQualityFailure {
 const GOAL_QUALITY_RETRY_LIMIT = 3;
 
 interface GoalQualityRetries {
+  progress?: { goalId: string; credits: Set<string> };
   fingerprint?: string;
   attempts: number;
 }
@@ -187,6 +188,7 @@ export async function resolveActiveGoalContinuation(
   turnSucceeded: boolean,
   retries: GoalQualityRetries = { attempts: 0 },
   qualityFailure?: GoalQualityFailure,
+  resolvedTodos: readonly string[] = [],
 ): Promise<QueuedAgentInstruction | null> {
   if (turnSucceeded || !qualityFailure) retries.attempts = 0;
   if (
@@ -204,13 +206,32 @@ export async function resolveActiveGoalContinuation(
     });
     const goal = await manager.getActiveGoalForSession();
     if (!goal) {
+      retries.progress = undefined;
       return null;
     }
     const instruction = buildGoalContinuationInstruction(goal.objective);
     const continuation = (text: string): QueuedAgentInstruction => ({
       text, echoInTranscript: false, executionPolicy: { goalId: goal.goalId },
     });
-    if (turnSucceeded || !qualityFailure) return continuation(instruction);
+    if (turnSucceeded || !qualityFailure) {
+      // A tool invocation, elapsed time or a newly generated todo ID is not evidence of progress.
+      const observedEffects = goal.checkpoint?.continuity?.pendingEffects
+        .filter(effect => effect.status === 'observed' && effect.observation?.evidence)
+        .map(effect => `effect:${effect.id}:${effect.observation?.status}`) ?? [];
+      const evidence = [...observedEffects, ...resolvedTodos.map(title => `todo:${title.trim()}`)];
+      const first = retries.progress?.goalId !== goal.goalId;
+      const progress = first || !retries.progress ? { goalId: goal.goalId, credits: new Set<string>() } : retries.progress;
+      const previous = progress.credits.size;
+      for (const key of evidence) {
+        if (progress.credits.size < 1024) progress.credits.add(key);
+      }
+      retries.progress = progress;
+      if (!first && progress.credits.size === previous) {
+        host.notifyUser?.(`Goal remains open: ${goal.objective}. Automatic continuation stopped after one reminder without recorded progress.`);
+        return null;
+      }
+      return continuation(instruction);
+    }
 
     const { turnGoalId, failedChecks } = qualityFailure;
     const reason = `Project quality checks failed${failedChecks ? ` (${failedChecks})` : ''}.`;

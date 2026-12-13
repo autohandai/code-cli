@@ -51,7 +51,6 @@ import {
 } from '../agent/ToolLoopPolicy.js';
 import { evaluateAssistantTurn } from '../agent/TurnOutcomeEvaluator.js';
 import { TruncationRecoveryTracker } from '../agent/TruncationRecovery.js';
-import { DEFAULT_RESPONSE_COMPLETION_HOOKS } from '../agent/ResponseCompletionClassifier.js';
 import { getSessionPromptCacheDirective, isPromptCachingEnabled } from '../agent/PromptCache.js';
 import { CODE_MODE_TOOL_NAME, codeModeToolDefinitions, runCodeModeScript, selectCodeModeTools, isScriptCallableTool } from '../agent/CodeModeRunner.js';
 import { normalizePromptRoles, toTextOnlyContent } from '../../providers/messagePayload.js';
@@ -494,6 +493,7 @@ export class SubAgent {
         const contextWindow = getContextWindow(model, providerSettings?.contextWindow);
         const maxTokens = Math.min(16000, Math.max(1, Math.floor(contextWindow * 0.25)));
         const loopGuard = new ToolLoopGuard();
+        let latestPublicReply: string | undefined;
         const reflectionGuard = new ToolReflectionGuard();
         let withholdToolsNextRequest = false;
         let consecutiveRepairCount = 0;
@@ -552,7 +552,7 @@ export class SubAgent {
             } catch (error) {
                 if (!finalIteration || options.signal?.aborted || error instanceof UnattendedApprovalError
                     || (error instanceof Error && error.name === 'AbortError')) throw error;
-                return this.finishPartial(undefined, maxIterations, (error instanceof Error ? error.message : String(error)).slice(0, 1000));
+                return this.finishPartial(latestPublicReply, maxIterations, (error instanceof Error ? error.message : String(error)).slice(0, 1000));
             }
             this.options.runBudget?.recordUsage(completion.usage);
             if (completion.usage) {
@@ -575,25 +575,27 @@ export class SubAgent {
             const turnOutcome = evaluateAssistantTurn({
                 completion,
                 payload,
-                cleanupModelResponse: content => content,
-                responseCompletionHooks: DEFAULT_RESPONSE_COMPLETION_HOOKS,
             });
 
+            if (turnOutcome.type === 'refused') {
+                return this.finishRecovery(turnOutcome.response ?? latestPublicReply, 'The provider declined the delegated request.');
+            }
+            if (turnOutcome.type === 'finish') latestPublicReply = turnOutcome.response;
+            if (turnOutcome.type === 'repair' && turnOutcome.partialResponse) latestPublicReply = turnOutcome.partialResponse;
+
             if (finalIteration) {
-                return this.finishPartial(turnOutcome.type === 'finish' ? turnOutcome.response : undefined, maxIterations);
+                return this.finishPartial(latestPublicReply, maxIterations);
             }
 
             if (turnOutcome.type === 'repair') {
                 if (turnOutcome.reason === 'truncated_response') {
                     consecutiveRepairCount = 0;
-                    if (completion.content.trim()) {
-                        this.conversation.addMessage({ role: 'assistant', content: completion.content });
+                    if (turnOutcome.partialResponse) {
+                        this.conversation.addMessage({ role: 'assistant', content: turnOutcome.partialResponse });
                     }
                     const truncationDecision = truncationRecovery.observeTruncation(turnOutcome.instruction);
                     if (truncationDecision.type === 'exhausted') {
-                        throw new SubAgentExecutionError(
-                            `[${this.name}] Provider ${truncationDecision.summary} before the delegated task completed.`,
-                        );
+                        return this.finishRecovery(latestPublicReply, `Provider ${truncationDecision.summary}.`);
                     }
                     this.conversation.addSystemNote(truncationDecision.note);
                     continue;
@@ -602,9 +604,9 @@ export class SubAgent {
                 truncationRecovery.observeCompleteResponse();
                 consecutiveRepairCount += 1;
                 if (consecutiveRepairCount >= 3) {
-                    throw new SubAgentExecutionError(
-                        `[${this.name}] Failed to provide a complete delegated result after three recovery attempts.`,
-                    );
+                    return this.finishRecovery(latestPublicReply, turnOutcome.reason === 'malformed_tool_call'
+                        ? 'The provider returned malformed tool calls after three attempts.'
+                        : 'The provider returned no user-visible result after three attempts.');
                 }
                 this.conversation.addSystemNote(turnOutcome.instruction);
                 continue;
@@ -689,7 +691,7 @@ export class SubAgent {
                         + 'Stop calling tools and provide the final answer using the existing results.'
                     );
                     if (decision.type === 'reject' && decision.exhausted) {
-                        throw new SubAgentExecutionError(`[${this.name}] Stopped repeated tool calls to prevent a loop and token waste.`);
+                        return this.finishRecovery(latestPublicReply, 'Repeated tool calls stopped without progress.');
                     }
                     continue;
                 }
@@ -757,7 +759,11 @@ export class SubAgent {
             return turnOutcome.response;
         }
 
-        return this.finishPartial(undefined, maxIterations);
+        return this.finishPartial(latestPublicReply, maxIterations);
+    }
+
+    private finishRecovery(reply: string | undefined, reason: string): never {
+        throw new SubAgentExecutionError([reply, reason].filter(Boolean).join('\n\n'));
     }
 
     private finishPartial(summary: string | undefined, maxIterations: number, summaryError?: string): string {

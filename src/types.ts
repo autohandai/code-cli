@@ -2156,6 +2156,8 @@ export interface ToolCallRequest {
 }
 
 export interface AssistantReactPayload {
+  malformedToolCall?: boolean;
+  automode?: 'complete';
   thought?: string;
   reflection?: string;
   toolCalls?: ToolCallRequest[];

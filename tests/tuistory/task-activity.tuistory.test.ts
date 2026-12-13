@@ -113,7 +113,7 @@ describe('interactive task activity', () => {
     expect(viewport).not.toContain('5/5 done');
     expect(viewport).not.toContain('Completed in');
     expect(viewport).not.toContain('100%');
-    expect(viewport).not.toContain('Report the task-view result');
+    expect(viewport).toContain('1 open todo: Report the task-view result.');
 
     await exitInteractive(session);
   }, 60_000);

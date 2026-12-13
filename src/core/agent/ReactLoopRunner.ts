@@ -72,8 +72,6 @@ import {
 } from './ToolLoopPolicy.js';
 import { isAutohandDebugEnabled } from '../../utils/debugLog.js';
 import { syncDynamicRuntimeExtensions } from './dynamicRuntimeExtensions.js';
-import { isDeferredFinalResponse } from './ResponseCompletionClassifier.js';
-import type { ResponseCompletionHook } from './ResponseCompletionClassifier.js';
 import { evaluateAssistantTurn } from './TurnOutcomeEvaluator.js';
 import { TruncationRecoveryTracker } from './TruncationRecovery.js';
 import {
@@ -96,7 +94,6 @@ import { areProviderBackgroundCallsEnabled, canUseMoaAdvisor, isAutohandOrchestr
 import { createTeamMemberProvider } from '../teams/TeamModelPolicy.js';
 
 const COMPLETION_REMINDER_TOOL_BATCH_THRESHOLD = 3;
-const MAX_TOOL_FREE_RECOVERIES = 2;
 
 /**
  * Turns provider retry events into a visible countdown. The periodic status renderer rewrites
@@ -154,13 +151,6 @@ export function createRetryWaitStatus(
     },
     dispose: resume,
   };
-}
-
-class LoopAbortedError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'LoopAbortedError';
-  }
 }
 
 export interface ReactLoopInkRenderer {
@@ -222,7 +212,6 @@ export interface AgentReactLoopHost {
   llm: LLMProvider;
   memoryManager?: MemoryManager;
   projectManager: Pick<ProjectManager, 'recordFailure' | 'recordSuccess'>;
-  responseCompletionHooks?: readonly ResponseCompletionHook[];
   runtime: AgentRuntime;
   searchQueries: string[];
   sessionManager: Pick<SessionManager, 'getCurrentSession'>;
@@ -247,7 +236,6 @@ export interface AgentReactLoopHost {
   /** Most recent request's prompt tokens (current context-window occupancy). */
   lastContextTokens: number;
 
-  cleanupModelResponse(content: string): string;
   emitOutput(event: AgentOutputEvent): void;
   ensureSpinnerRunning(): void;
   forceRenderSpinner(): void;
@@ -257,7 +245,7 @@ export interface AgentReactLoopHost {
   attachRegisteredToolImages?(message: LLMMessage, imageRefs: readonly string[], signal: AbortSignal): Promise<{ attached: number; error?: string }>;
   getReactionParser(): { parseAssistantResponse(completion: LLMResponse): AssistantReactPayload };
   handleSmartContextCrop(call: ToolCallRequest): Promise<string>;
-  hasIncompleteTodoActivity?(): boolean;
+  getPendingTodoTitles?(): readonly string[];
   isContextOverflowError(errorOrMessage: Error | string): boolean;
   isPromptCachingEnabled?(): boolean;
   /** Keeps Autohand AI cloud tool lists stable for the session; see PromptCacheToolSet. */
@@ -282,12 +270,13 @@ export interface AgentLoopStep {
 }
 
 export interface ReactLoopControl {
+  onAutomodeCompletion?(): void;
   onStepFinish?: (step: AgentLoopStep) => boolean | Promise<boolean>;
 }
 
 export type ReactLoopResult =
   | { status: 'completed' }
-  | { status: 'incomplete'; reason: 'iteration_limit' | 'pending_todos' | 'advisor_review' | 'goal_completion' | 'approval_required' }
+  | { status: 'incomplete'; reason: 'iteration_limit' | 'pending_todos' | 'advisor_review' | 'goal_completion' | 'approval_required' | 'provider_response' }
   | { status: 'stopped'; stepNumber: number }
   | { status: 'aborted' };
 
@@ -533,10 +522,13 @@ function getToolCallFilePath(call: ToolCallRequest | undefined): string | null {
   return null;
 }
 
-export { isDeferredFinalResponse };
 
 function wasInterrupted(result: ToolExecutionResult): boolean {
   return !result.success && result.kind === 'aborted';
+}
+
+function formatPendingTodos(titles: readonly string[]): string {
+  return `${titles.length} open todo${titles.length === 1 ? '' : 's'}: ${titles.join(', ')}.`;
 }
 
 export async function runAgentReactLoop(
@@ -749,20 +741,28 @@ export async function runAgentReactLoop(
     const toolConsecutiveFailures = new Map<string, number>();
     const reflectionGuard = new ToolReflectionGuard();
     let expectedOutboundToolResultIds: string[] = [];
-    let invalidDeferredActionCount = 0;
     let consecutiveEmptyResponseCount = 0;
     const truncationRecovery = new TruncationRecoveryTracker();
     let consecutiveSuccessfulToolBatches = 0;
     let completionReminderSent = false;
-    let pendingToolFreeRecovery = false;
-    let toolFreeRecoveryCount = 0;
-    let invalidLoopGuardFinalCount = 0;
+    let pendingIntegrityRecovery = false;
     let pendingTodoReminderSent = false;
     // The relay of the most recent model request; the final events it already
     // streamed to output listeners are flagged so protocol hosts do not repeat them.
     let streamedOutput: StreamedOutputRelay | undefined;
 
+    let latestPublicReply: string | undefined;
     let visibleDraft: string | undefined;
+    const diagnosticWithReply = (reason: string): string => {
+      const pending = host.getPendingTodoTitles?.() ?? [];
+      return [latestPublicReply, reason, pending.length ? formatPendingTodos(pending) : undefined].filter(Boolean).join('\n\n');
+    };
+    const finishWithDiagnostic = async (reason: string): Promise<ReactLoopResult> => {
+      host.conversation.addSystemNote(reason);
+      await host.saveAssistantMessage(reason);
+      renderFinalResponse(diagnosticWithReply(reason));
+      return { status: 'incomplete', reason: 'provider_response' };
+    };
     const renderProvisionalResponse = async (response: string, reason: string): Promise<void> => {
       const notice = `Turn update: ${reason}`;
       const content = visibleDraft === response ? notice : `Draft — completion is not confirmed\n\n${response}\n\n${notice}`;
@@ -857,7 +857,7 @@ export async function runAgentReactLoop(
       if (denied.length === 0) return undefined;
       const summary = summarizeUnattendedApprovals(denied);
       host.conversation.addSystemNote(`${summary} Stop this turn without retrying tools.`);
-      renderFinalResponse(summary);
+      renderFinalResponse(diagnosticWithReply(summary));
       return { status: 'incomplete', reason: 'approval_required' };
     };
     const preparationFailure = stopForUnattendedApproval();
@@ -896,11 +896,9 @@ export async function runAgentReactLoop(
         }
       }
 
-      // Set whenever the loop deliberately removes tools for a recovery turn:
-      // the assistant physically cannot emit a tool call, so announcing a next
-      // step is narration rather than a deferred action worth rejecting.
-      let toolsWithheldForRecovery = pendingToolFreeRecovery;
-      pendingToolFreeRecovery = false;
+      // Integrity recovery rejects calls made while the request has no tools.
+      let toolsWithheldForRecovery = pendingIntegrityRecovery;
+      pendingIntegrityRecovery = false;
       const toolsWithheldByLoopGuard = loopGuard.isForcingFinalResponse();
       if (toolsWithheldByLoopGuard || toolsWithheldForRecovery) {
         tools = [];
@@ -1130,6 +1128,9 @@ export async function runAgentReactLoop(
           }
         }
 
+        if (latestPublicReply && !abortController.signal.aborted) {
+          return finishWithDiagnostic(`The follow-up request failed: ${errMsg}`);
+        }
         throw llmError;
       }
 
@@ -1168,13 +1169,22 @@ export async function runAgentReactLoop(
       const turnOutcome = evaluateAssistantTurn({
         completion,
         payload,
-        cleanupModelResponse: host.cleanupModelResponse,
-        responseCompletionHooks: host.responseCompletionHooks,
       });
 
       const goalLanes = host.goalLanes;
-      const draft = turnOutcome.type === 'finish' ? turnOutcome.response
-        : turnOutcome.type === 'repair' ? turnOutcome.rejectedResponse : undefined;
+      if (turnOutcome.type === 'refused') {
+        if (turnOutcome.response) {
+          host.conversation.addMessage({ role: 'assistant', content: turnOutcome.response });
+          latestPublicReply = turnOutcome.response;
+          await host.saveAssistantMessage(turnOutcome.response);
+        }
+        return finishWithDiagnostic('The provider declined the request.');
+      }
+      const draft = turnOutcome.type === 'finish' ? turnOutcome.response : undefined;
+      if (draft) {
+        latestPublicReply = draft;
+        await host.saveAssistantMessage(completion.content.trim() === draft ? completion.content : draft);
+      }
       const pendingLanes = draft ? goalLanes?.pendingGoalLanes(pendingGoalCompletion?.goalId) : undefined;
       const laneGoalId = pendingLanes?.[0]?.goalId;
       if (draft && goalLanes && pendingLanes && laneGoalId) {
@@ -1183,7 +1193,10 @@ export async function runAgentReactLoop(
         const names = pendingLanes.map(lane => lane.name).join(', ');
         host.setSpinnerStatus(`Waiting for goal lane reports: ${names} (esc to interrupt)`);
         const reports = await goalLanes.collectGoalReports(laneGoalId, abortController.signal);
-        if (abortController.signal.aborted) return { status: 'aborted' };
+        if (abortController.signal.aborted) {
+          await renderProvisionalResponse(draft, 'lane collection was interrupted.');
+          return { status: 'aborted' };
+        }
         if (reports.length) {
           await renderProvisionalResponse(draft, `collecting lane reports for ${names} before verification.`);
           const verification = prepared
@@ -1202,96 +1215,38 @@ export async function runAgentReactLoop(
 
       if (turnOutcome.type === 'repair') {
         if (turnOutcome.reason === 'truncated_response') {
-          const partialContent = completion.content.trim();
+          const partialContent = turnOutcome.partialResponse;
+          if (partialContent) latestPublicReply = partialContent;
           if (partialContent) {
             host.conversation.addMessage({
               role: 'assistant',
-              content: completion.content,
+              content: partialContent,
             });
-            await host.saveAssistantMessage(completion.content);
+            await host.saveAssistantMessage(partialContent);
             host.updateContextUsage(host.conversation.history(), tools);
           }
 
           const truncationDecision = truncationRecovery.observeTruncation(turnOutcome.instruction);
           if (truncationDecision.type === 'exhausted') {
-            renderFinalResponse(
-              `The provider ${truncationDecision.summary}. I stopped without marking the task complete so partial output is not mistaken for a finished result. Please retry with a narrower requested output or a model with a larger output limit.`,
-            );
-            throw new LoopAbortedError(`The provider ${truncationDecision.summary}`);
+            return finishWithDiagnostic(`The provider ${truncationDecision.summary}.`);
           }
           host.conversation.addSystemNote(truncationDecision.note);
           continue;
         }
 
         truncationRecovery.observeCompleteResponse();
-        if (turnOutcome.reason === 'invalid_deferred_action') {
-          if (toolsWithheldForRecovery) {
-            invalidDeferredActionCount = 0;
-            if (toolFreeRecoveryCount >= MAX_TOOL_FREE_RECOVERIES) {
-              renderFinalResponse(
-                `The model kept announcing steps instead of executing them through ${MAX_TOOL_FREE_RECOVERIES} tool-free recoveries. `
-                + 'I stopped without marking the task complete so the narrated plan is not mistaken for a finished result.',
-              );
-              throw new LoopAbortedError('Tool-free recovery limit exceeded');
-            }
-            host.conversation.addSystemNote(
-              '[System] RECOVERY: The tool-free recovery response still described unfinished work. '
-              + 'Tool access is restored for the next response. Emit the required tool call, or provide a complete answer now.'
-            );
-            continue;
-          }
-
-          if (toolsWithheldByLoopGuard) {
-            invalidLoopGuardFinalCount += 1;
-            if (invalidLoopGuardFinalCount >= 2) {
-              renderFinalResponse('The repeated-tool loop stopped without a complete answer. The task remains incomplete; the available tool results are preserved in the session.');
-              throw new LoopAbortedError('The model could not provide a complete answer after the repeated-tool loop guard');
-            }
-            host.conversation.addSystemNote(
-              '[System] RECOVERY: Repeated tools remain disabled. Provide a complete answer from the available evidence; '
-              + 'do not describe another future action.'
-            );
-            continue;
-          }
-
-          invalidDeferredActionCount += 1;
-          if (invalidDeferredActionCount < 2) {
-            host.conversation.addSystemNote(turnOutcome.instruction);
-            continue;
-          }
-
-          invalidDeferredActionCount = 0;
-          pendingToolFreeRecovery = true;
-          toolFreeRecoveryCount += 1;
-          host.conversation.addSystemNote(
-            '[System] RECOVERY: You twice announced an action without emitting a tool call. ' +
-            'Tools are unavailable for one recovery response. Do not narrate another action, progress update, ' +
-            'or next step; provide a complete final answer from the evidence already available. ' +
-            'If work is still required, tool access will be restored on the following response.',
-          );
-          continue;
+        consecutiveEmptyResponseCount += 1;
+        if (consecutiveEmptyResponseCount >= 3) {
+          return finishWithDiagnostic(turnOutcome.reason === 'malformed_tool_call'
+            ? 'The provider returned malformed tool calls after three attempts.'
+            : 'The model did not return a user-visible answer after three attempts.');
         }
-
-        if (turnOutcome.reason === 'empty_no_tool_response') {
-          consecutiveEmptyResponseCount += 1;
-
-          if (consecutiveEmptyResponseCount >= 3) {
-            if (debugMode) host.writeDebugLine('[AGENT DEBUG] Exiting after 3 consecutive empty responses');
-            console.log(chalk.yellow('\n⚠ Model not providing response after multiple attempts. Showing available context.'));
-            const fallback = 'The model did not provide a clear response. Please try rephrasing your question.';
-            host.setComposerIdle();
-            renderFinalResponse(fallback);
-            throw new LoopAbortedError('Model produced empty responses after multiple attempts');
-          }
-        }
-
         host.conversation.addSystemNote(turnOutcome.instruction);
         continue;
       }
 
       consecutiveEmptyResponseCount = 0;
       truncationRecovery.observeCompleteResponse();
-      invalidDeferredActionCount = 0;
       const assistantToolCalls = resolveAssistantToolCalls(
         completion.toolCalls,
         payload.toolCalls,
@@ -1308,7 +1263,7 @@ export async function runAgentReactLoop(
         assistantMessage.reasoningBlocks = completion.reasoningBlocks;
       }
       host.conversation.addMessage(assistantMessage);
-      await host.saveAssistantMessage(completion.content, payload.toolCalls);
+      if (!draft) await host.saveAssistantMessage(completion.content, payload.toolCalls);
       host.updateContextUsage(host.conversation.history(), tools);
 
       // Debug: show what the model returned (helps diagnose response issues)
@@ -1340,7 +1295,7 @@ export async function runAgentReactLoop(
       if (toolsWithheldForRecovery && payload.toolCalls?.length) {
         await recordRejectedNativeToolCalls(
           payload.toolCalls,
-          'Tool call not executed: tools were unavailable for the one-response completion recovery.',
+          'Tool call not executed: tools were unavailable for the one-response integrity recovery.',
         );
         expectedOutboundToolResultIds = currentAssistantToolCallIds;
         host.conversation.addSystemNote(
@@ -1353,7 +1308,7 @@ export async function runAgentReactLoop(
         requireExplicitReflection: !supportsNativeToolCalling,
       });
       if (reflectionDecision.type === 'integrity_failure' && payload.toolCalls?.length) {
-        pendingToolFreeRecovery = true;
+        pendingIntegrityRecovery = true;
         const integrityMessage =
           '[Tool Result Integrity] The assistant reported that prior tool results were unavailable. ' +
           'The proposed follow-up tools were not executed to prevent a blind retry loop. ' +
@@ -1408,7 +1363,7 @@ export async function runAgentReactLoop(
             expectedOutboundToolResultIds = currentAssistantToolCallIds;
             advisorRejections += 1;
             if (review.verdict === 'unavailable' || advisorRejections >= 3) {
-              renderFinalResponse(`Work paused for Moa review: ${review.feedback}`);
+              renderFinalResponse(diagnosticWithReply(`Work paused for Moa review: ${review.feedback}`));
               return { status: 'incomplete', reason: 'advisor_review' };
             }
             continue;
@@ -1427,15 +1382,7 @@ export async function runAgentReactLoop(
           );
 
           if (loopDecision.exhausted) {
-            host.stopStatusUpdates();
-            const loopFallback =
-              'I stopped repeated tool calls to prevent a loop and token waste. ' +
-              'Please confirm if you want a direct answer now or a narrower retry instruction.';
-            host.lastAssistantResponseForNotification = loopFallback;
-            host.setComposerIdle();
-            host.setComposerFinalResponse(loopFallback);
-            host.emitOutput({ type: 'message', content: loopFallback });
-            throw new LoopAbortedError('Repeated tool-call limit exceeded');
+            return finishWithDiagnostic('Repeated tool calls stopped without progress.');
           }
 
           continue;
@@ -1842,7 +1789,7 @@ export async function runAgentReactLoop(
               if (review.verdict !== 'approved') {
                 advisorRejections += 1;
                 if (review.verdict === 'unavailable' || advisorRejections >= 3) {
-                  renderFinalResponse(`Work paused for Moa review: ${review.feedback}`);
+                  renderFinalResponse(diagnosticWithReply(`Work paused for Moa review: ${review.feedback}`));
                   return { status: 'incomplete', reason: 'advisor_review' };
                 }
               }
@@ -1919,7 +1866,6 @@ export async function runAgentReactLoop(
 
         if (stepResults.length > 0 && stepResults.every((result) => result.success)) {
           consecutiveSuccessfulToolBatches += 1;
-          toolFreeRecoveryCount = 0;
         } else {
           consecutiveSuccessfulToolBatches = 0;
         }
@@ -2002,17 +1948,19 @@ export async function runAgentReactLoop(
         await renderProvisionalResponse(turnOutcome.response, 'new peer messages need to be handled before this turn finishes.');
         continue;
       }
-      if (host.hasIncompleteTodoActivity?.()) {
+      const outstanding = host.getPendingTodoTitles?.() ?? [];
+      if (outstanding.length) {
+        const notice = formatPendingTodos(outstanding);
         if (!pendingTodoReminderSent && !toolsWithheldByLoopGuard) {
           pendingTodoReminderSent = true;
           host.conversation.addSystemNote(
-            '[Completion Check] The current turn still has unfinished todo items. '
+            `[Completion Check] ${notice} `
             + 'Continue the work and update the todo list explicitly before providing a final answer.'
           );
-          await renderProvisionalResponse(turnOutcome.response, 'the current turn still has unfinished todo items.');
+          await renderProvisionalResponse(turnOutcome.response, notice);
           continue;
         }
-        renderFinalResponse(turnOutcome.response, { thought: payload.thought });
+        renderFinalResponse(`${turnOutcome.response}\n\n${notice}`, { thought: payload.thought });
         return { status: 'incomplete', reason: 'pending_todos' };
       }
       if (advisor && hadToolWork) {
@@ -2046,6 +1994,7 @@ export async function runAgentReactLoop(
         }
         host.conversation.addSystemNote(`[Goal completion after delivery] ${completed.message}`);
       }
+      if (payload.automode === 'complete') control.onAutomodeCompletion?.();
       return { status: 'completed' };
     }
     if (abortController.signal.aborted) {
@@ -2059,43 +2008,7 @@ export async function runAgentReactLoop(
 
     await drainSteering();
 
-    // Try to get a final summary from the LLM instead of hard-throwing
-    try {
-      host.conversation.addSystemNote(
-        '[System] You have used all available iterations. Provide a final summary of what was accomplished and what remains to be done. Do not call any more tools.'
-      );
-
-      const summaryCompletion = await host.llm.complete({
-        messages: host.conversation.history(),
-        temperature: 0.2,
-        model: host.runtime.options.model,
-        maxTokens: 2000,
-      });
-
-      const summaryResponse = summaryCompletion.content?.trim();
-      if (summaryResponse) {
-        host.lastAssistantResponseForNotification = summaryResponse;
-        host.setComposerIdle();
-        host.setComposerFinalResponse(summaryResponse);
-        host.emitOutput({ type: 'message', content: summaryResponse });
-        return { status: 'incomplete', reason: 'iteration_limit' };
-      }
-    } catch {
-      // Summary call failed - fall through to static summary
-    }
-
-    // Last resort: show a static summary of what was accomplished
-    const { summarizeWithLLM } = await import('../context/summarizer.js');
-    const staticSummary = await summarizeWithLLM(
-      host.conversation.history().slice(1), // skip system prompt
-      host.llm,
-      host.memoryManager,
-    );
-    const fallbackMsg = `Task did not complete within ${maxIterations} iterations.\n\nProgress summary:\n${staticSummary}`;
-    host.lastAssistantResponseForNotification = fallbackMsg;
-    host.setComposerIdle();
-    host.setComposerFinalResponse(fallbackMsg);
-    host.emitOutput({ type: 'message', content: fallbackMsg });
+    renderFinalResponse(diagnosticWithReply(`The iteration limit (${maxIterations}) was reached before completion.`));
     return { status: 'incomplete', reason: 'iteration_limit' };
     } finally {
       if (workspaceChangeCapture?.hasExceededBudget() && !host.workspaceChangeCaptureDisabled) {

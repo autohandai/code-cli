@@ -5,10 +5,13 @@ import type { Session } from 'tuistory';
 import { createMockOpenRouterSequenceServer, createTempAutohandHome, launchBuiltAutohand, waitForExit } from './helpers/autohandTuistory.js';
 
 describe('auto-mode command safety in a terminal', () => {
-  it('stops on completion and leaves its branch available for review', async () => {
-    const server = await createMockOpenRouterSequenceServer([
-      JSON.stringify({ toolCalls: [], finalResponse: '<promise>DONE</promise>' }),
-    ]);
+  it.each([
+    { name: 'legacy explicit marker', replies: ['<promise>DONE</promise>'] },
+    { name: 'structured completion after a quoted marker', replies: ['The example says "DONE".', { finalResponse: 'Verified work', automode: 'complete' }] },
+  ])('stops on $name and leaves its branch available for review', async ({ replies }) => {
+    const server = await createMockOpenRouterSequenceServer(replies.map(reply => JSON.stringify({
+      toolCalls: [], ...(typeof reply === 'string' ? { finalResponse: reply } : reply),
+    })));
     const state = await createTempAutohandHome({ config: {
       openrouter: { baseUrl: server.baseUrl },
       agent: { autoMemory: false, maxIterations: 2, sessionRetryLimit: 0 },
@@ -34,7 +37,7 @@ describe('auto-mode command safety in a terminal', () => {
       await waitForExit(session, 30_000);
       const output = session.readAll();
       expect(session.exitInfo?.exitCode, output).toBe(0);
-      expect(output).toContain('completed after 1 iterations');
+      expect(output).toContain(`completed after ${replies.length} iterations`);
       expect(output).toContain('Merge: git');
       expect(output).toContain('Cleanup worktree: git');
       expect(git('rev-parse', 'HEAD')).toBe(originalHead);

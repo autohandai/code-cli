@@ -179,7 +179,6 @@ import {
   type ReactLoopControl,
   type ReactLoopResult,
 } from './agent/ReactLoopRunner.js';
-import { DEFAULT_RESPONSE_COMPLETION_HOOKS } from './agent/ResponseCompletionClassifier.js';
 import { initializeAgentDependencies, type AgentDependencyHost } from './agent/AgentDependencyComposer.js';
 import type { ComputerUseLifecycle } from '../computer/ComputerUseLifecycle.js';
 import {
@@ -1463,8 +1462,12 @@ export class AutohandAgent {
     this.actionExecutor?.beginTodoActivityTurn();
   }
 
-  private hasIncompleteTodoActivity(): boolean {
-    return this.actionExecutor?.hasIncompleteTodoActivity() ?? false;
+  getResolvedTodoTitles(): readonly string[] {
+    return this.actionExecutor?.getResolvedTodoTitles() ?? [];
+  }
+
+  getPendingTodoTitles(): string[] {
+    return this.actionExecutor?.getPendingTodoTitles() ?? [];
   }
 
   private clearActivityForCompletedTurn(): void {
@@ -1491,7 +1494,6 @@ export class AutohandAgent {
       conversation: agent.conversation,
       skillsRegistry: agent.skillsRegistry,
       get inkRenderer() { return agent.inkRenderer as AgentReactLoopHost['inkRenderer']; },
-      responseCompletionHooks: DEFAULT_RESPONSE_COMPLETION_HOOKS,
       get lastAssistantResponseForNotification() { return agent.lastAssistantResponseForNotification; },
       set lastAssistantResponseForNotification(value) { agent.lastAssistantResponseForNotification = value; },
       llm: agent.llm,
@@ -1518,7 +1520,6 @@ export class AutohandAgent {
       set sessionCompletionTokens(value) { agent.sessionCompletionTokens = value; },
       get lastContextTokens() { return agent.lastContextTokens; },
       set lastContextTokens(value) { agent.lastContextTokens = value; },
-      cleanupModelResponse: (content) => agent.cleanupModelResponse(content),
       emitOutput: (event) => agent.emitOutput(event),
       ensureSpinnerRunning: () => agent.ensureSpinnerRunning(),
       forceRenderSpinner: () => agent.forceRenderSpinner(),
@@ -1528,7 +1529,7 @@ export class AutohandAgent {
       attachRegisteredToolImages: (message, imageRefs, signal) => agent.getToolImageStore().attachRegistered(message, imageRefs, signal),
       getReactionParser: () => agent.getReactionParser(),
       handleSmartContextCrop: (call) => agent.handleSmartContextCrop(call),
-      hasIncompleteTodoActivity: () => agent.hasIncompleteTodoActivity(),
+      getPendingTodoTitles: () => agent.getPendingTodoTitles(),
       isContextOverflowError: (errorOrMessage) => agent.isContextOverflowError(errorOrMessage),
       isPromptCachingEnabled: () => agent.isPromptCachingEnabled(),
       promptCacheToolSet: agent.promptCacheToolSet,
