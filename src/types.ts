@@ -26,7 +26,6 @@ interface InkRendererInterface {
   addToolCall(tool: string, detail: string): void;
   addToolOutput(tool: string, success: boolean, output: string): void;
   addToolOutputs(outputs: Array<{ tool: string; success: boolean; output: string }>): void;
-  clearToolOutputs(): void;
   setThinking(thought: string | null): void;
   addUserMessage(message: string): void;
   addQueuedInstruction(instruction: string): void;
@@ -360,8 +359,6 @@ export const STATUS_SECTION_IDS = [
   // Line 2: state
   'agents', 'mcp', 'diff', 'research', 'tasks', 'hints',
 ] as const;
-
-export type StatusSectionId = (typeof STATUS_SECTION_IDS)[number];
 
 /** Layout mode for the status bar. */
 export type StatusBarLayout = 'classic' | 'two-line';

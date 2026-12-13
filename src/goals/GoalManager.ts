@@ -629,10 +629,6 @@ export class GoalManager {
     return { ...this.result(next, true, `Queued ${queued.length} goals.`), queued };
   }
 
-  async enqueueResolvedGoalInput(input: string, source: QueuedGoal['source']): Promise<GoalMutationResult> {
-    return this.withMutation(() => this.enqueueResolvedGoalInputUnlocked(input, source));
-  }
-
   private async enqueueResolvedGoalInputUnlocked(input: string, source: QueuedGoal['source']): Promise<GoalMutationResult> {
     const resolved = await this.resolveObjective(input);
     if (!resolved.ok) {

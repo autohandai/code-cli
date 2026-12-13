@@ -9,8 +9,6 @@ import { HerdrReporter, type HerdrCommandRunner } from './reporter.js';
 import { deriveHerdrTransition, INITIAL_HERDR_PANE_STATE, type HerdrPaneState } from './stateMachine.js';
 
 export { resolveHerdrEnvironment } from './environment.js';
-export { HerdrReporter } from './reporter.js';
-export { deriveHerdrTransition } from './stateMachine.js';
 
 export interface HerdrLifecycleSource {
   subscribeLifecycle(listener: (context: Readonly<HookContext>) => void): () => void;

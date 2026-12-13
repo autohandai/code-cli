@@ -26,7 +26,6 @@ interface CloudLaunchDependencies {
   transferClient?: SessionTransferClient;
 }
 
-const workspaceList = z.object({ workspaces: z.array(cloudWorkspaceSchema).max(100) });
 const modelsSchema = z.object({ models: z.array(z.object({ id: z.string(), name: z.string().optional(), available: z.boolean() })).max(100) });
 const providersSchema = z.object({ providers: z.array(z.object({ id: z.string(), name: z.string(), available: z.boolean() })).max(20) });
 

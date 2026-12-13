@@ -60,11 +60,6 @@ async function render(pipeline: Sharp, signal?: AbortSignal): Promise<Buffer> {
   }
 }
 
-export const shrinkImageWithSharp: ImageShrinker = async (input, { maxSide, maxBytes, signal }) => {
-  signal?.throwIfAborted();
-  return shrinkWithSharp(await loadSharp(), input, { maxSide, maxBytes, signal });
-};
-
 async function shrinkWithSharp(
   sharp: typeof sharpDefault,
   input: Buffer,

@@ -166,7 +166,7 @@ export const GoalPanel = memo(function GoalPanel({
       {snapshot.queue.length > 0 ? (
         <Box flexDirection="column" marginTop={1}>
           <Text color={colors.muted}>Queue · {snapshot.queue.length} pending</Text>
-          {snapshot.queue.map((goal, queueIndex) => {
+          {snapshot.queue.map((_goal, queueIndex) => {
             const index = queueStartIndex + queueIndex;
             return (
               <GoalRow

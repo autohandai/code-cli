@@ -296,22 +296,6 @@ export class IntentDetector {
   }
 
   /**
-   * Get list of tools available for intent
-   * @param intent - Detected intent
-   * @returns Array of allowed tool names
-   */
-  getToolsForIntent(intent: Intent): string[] {
-    const allTools = [
-      ...this.readOnlyTools,
-      ...this.editTools,
-      ...this.gitTools,
-      ...this.commandTools,
-    ];
-
-    return allTools.filter((tool) => this.isToolAllowed(tool, intent));
-  }
-
-  /**
    * Format intent for display
    * @param result - Intent detection result
    * @returns Formatted string for terminal display
@@ -341,14 +325,5 @@ export class IntentDetector {
       return `${header}\n       Detected: ${muted(`"${kws}"`)}`;
     }
     return header;
-  }
-
-  /**
-   * Check if confidence is low enough to require clarification
-   * @param confidence - Confidence score
-   * @returns true if clarification should be requested
-   */
-  needsClarification(confidence: number): boolean {
-    return confidence < 0.3;
   }
 }

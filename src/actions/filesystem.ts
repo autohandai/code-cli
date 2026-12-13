@@ -312,14 +312,6 @@ export class FileActionManager {
   }
 
   /**
-   * Set current tool context for batched changes
-   */
-  setCurrentTool(toolId: string, toolName: string): void {
-    this.currentToolId = toolId;
-    this.currentToolName = toolName;
-  }
-
-  /**
    * Get all pending changes
    */
   getPendingChanges(): BatchedChange[] {
@@ -1483,12 +1475,6 @@ export class FileActionManager {
     this.recordUndo(destinationContents === null
       ? { kind: 'remove-file', absolutePath: toPath, expectedContents: sourceContents }
       : { kind: 'restore-file', absolutePath: toPath, previousContents: destinationContents, previousMode: destination?.mode, expectedContents: sourceContents }, turn);
-  }
-
-  async replaceInFile(relativePath: string, searchValue: string | RegExp, replaceValue: string): Promise<void> {
-    const current = await this.readFile(relativePath);
-    const updated = current.replace(searchValue as any, replaceValue);
-    await this.writeFile(relativePath, updated);
   }
 
   async formatFile(

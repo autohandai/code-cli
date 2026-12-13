@@ -40,13 +40,6 @@ export class CommunitySkillsCache {
   }
 
   /**
-   * Get the cache directory path
-   */
-  getCacheDir(): string {
-    return this.cacheDir;
-  }
-
-  /**
    * Get cached registry if it exists and is not expired
    */
   async getRegistry(): Promise<CommunitySkillsRegistry | null> {
@@ -76,15 +69,6 @@ export class CommunitySkillsCache {
     const cached = await this.readCachedRegistry();
     if (!cached) return null;
     return Date.now() - cached.fetchedAt;
-  }
-
-  /**
-   * Check if cache is expired
-   */
-  async isExpired(): Promise<boolean> {
-    const age = await this.getCacheAge();
-    if (age === null) return true;
-    return age >= this.ttlMs;
   }
 
   /**
@@ -213,14 +197,6 @@ export class CommunitySkillsCache {
    */
   async clear(): Promise<void> {
     await fs.remove(this.cacheDir);
-  }
-
-  /**
-   * Clear only the registry cache (keep skill bodies)
-   */
-  async clearRegistry(): Promise<void> {
-    await assertCommunityPathSymlinkSafe(this.cacheDir, this.registryPath, 'registry cache path');
-    await fs.remove(this.registryPath);
   }
 
   /**

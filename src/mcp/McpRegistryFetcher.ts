@@ -150,27 +150,6 @@ export class McpRegistryFetcher {
   }
 
   /**
-   * Fetch a README file for a specific MCP server
-   */
-  async fetchServerReadme(serverDirectory: string): Promise<string> {
-    const url = `${this.baseUrl}/${serverDirectory}/README.md`;
-
-    const response = await fetch(url, {
-      headers: {
-        'User-Agent': 'autohand-cli',
-      },
-      signal: AbortSignal.timeout(this.timeout),
-    });
-
-    if (!response.ok) {
-      discardResponseBody(response);
-      throw new Error(`Failed to fetch README: HTTP ${response.status}`);
-    }
-
-    return response.text();
-  }
-
-  /**
    * Validate and normalize the registry data
    */
   private validateRegistry(data: unknown): CommunityMcpRegistry {
@@ -200,23 +179,6 @@ export class McpRegistryFetcher {
 
       return searchText.includes(lowerQuery);
     });
-  }
-
-  /**
-   * Get servers by category
-   */
-  getServersByCategory(
-    servers: GitHubCommunityMcp[],
-    categoryId: string
-  ): GitHubCommunityMcp[] {
-    return servers.filter((server) => server.category === categoryId);
-  }
-
-  /**
-   * Get featured servers
-   */
-  getFeaturedServers(servers: GitHubCommunityMcp[]): GitHubCommunityMcp[] {
-    return servers.filter((server) => server.isFeatured);
   }
 
   /**

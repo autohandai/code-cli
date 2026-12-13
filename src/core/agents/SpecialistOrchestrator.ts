@@ -9,7 +9,7 @@ import { AgentRegistry } from './AgentRegistry.js';
 import type { AgentDelegator, DelegationExecutionOptions } from './AgentDelegator.js';
 import type { ToolActionOutcome } from '../../types.js';
 import { randomUUID } from 'node:crypto';
-export { detectSpecialistRequest, userAuthoredInstruction } from './TaskAnalyzer.js';
+export { detectSpecialistRequest } from './TaskAnalyzer.js';
 import { CAPABILITY_DEFINITIONS as ROLE_DEFINITIONS, executionModeFor, requestsLeadDelegation, userAuthoredInstruction } from './TaskAnalyzer.js';
 import {
   fetchSubAgentsRegistry,

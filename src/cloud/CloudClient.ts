@@ -6,11 +6,11 @@ import type { TransferIdentity } from '../session/transfer/transfer-client.js';
 
 const uuid = z.string().uuid();
 const accountId = z.string().regex(/^[A-Za-z0-9_-]{1,200}$/);
-export const cloudConversationSchema = z.object({ id: uuid, title: z.string().max(120), model: z.string().min(1).max(120), updated_at: z.string().max(80) });
-export const cloudMessageSchema = z.object({ id: uuid, role: z.enum(['user', 'assistant']), content: z.string().max(120_000), status: z.enum(['complete', 'streaming', 'stopped', 'error']), request_id: uuid });
-export const cloudJobSchema = z.object({ id: uuid, state: z.enum(['queued', 'scheduled', 'running', 'waiting', 'succeeded', 'failed', 'cancelled']), revision: z.number().int().nonnegative().default(0), content: z.string().max(32_000).default(''), errorMessage: z.string().nullable().optional() });
+const cloudConversationSchema = z.object({ id: uuid, title: z.string().max(120), model: z.string().min(1).max(120), updated_at: z.string().max(80) });
+const cloudMessageSchema = z.object({ id: uuid, role: z.enum(['user', 'assistant']), content: z.string().max(120_000), status: z.enum(['complete', 'streaming', 'stopped', 'error']), request_id: uuid });
+const cloudJobSchema = z.object({ id: uuid, state: z.enum(['queued', 'scheduled', 'running', 'waiting', 'succeeded', 'failed', 'cancelled']), revision: z.number().int().nonnegative().default(0), content: z.string().max(32_000).default(''), errorMessage: z.string().nullable().optional() });
 export const cloudWorkspaceSchema = z.object({ id: uuid, repository: z.string().max(300), branch: z.string().max(200), provider: z.string().max(80), status: z.string().max(40), error: z.string().nullable().optional() });
-export const cloudInteractionSchema = z.object({ id: uuid, revision: z.number().int().nonnegative(), state: z.string(), payload: z.discriminatedUnion('kind', [
+const cloudInteractionSchema = z.object({ id: uuid, revision: z.number().int().nonnegative(), state: z.string(), payload: z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('question'), questions: z.array(z.object({ id: z.string().max(50), title: z.string().max(500), options: z.array(z.string().max(200)).max(4).default([]) })).max(3) }),
   z.object({ kind: z.literal('approval'), repository: z.string().max(300), action: z.record(z.string(), z.unknown()) }),
   z.object({ kind: z.literal('connector_approval'), connectorName: z.string().max(80), tool: z.string().max(200), arguments: z.record(z.string(), z.unknown()) }),
@@ -21,8 +21,7 @@ export type CloudConversation = z.infer<typeof cloudConversationSchema>;
 export type CloudMessage = z.infer<typeof cloudMessageSchema>;
 export type CloudJob = z.infer<typeof cloudJobSchema>;
 export type CloudInteraction = z.infer<typeof cloudInteractionSchema>;
-export type CloudWorkspace = z.infer<typeof cloudWorkspaceSchema>;
-export type CloudEvent = z.infer<typeof eventSchema>;
+type CloudEvent = z.infer<typeof eventSchema>;
 
 export function parseCloudReference(reference: string): { id: string; accountId?: string } {
   if (uuid.safeParse(reference).success) return { id: reference };

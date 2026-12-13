@@ -88,7 +88,7 @@ export const darkTheme: ThemeDefinition = {
  * Dracula theme - popular dark theme with vibrant colors.
  * Based on the official Dracula color palette.
  */
-export const draculaTheme: ThemeDefinition = {
+const draculaTheme: ThemeDefinition = {
   name: 'dracula',
   vars: {
     // Dracula palette
@@ -166,7 +166,7 @@ export const draculaTheme: ThemeDefinition = {
  * Sandy theme - warm, earthy tones inspired by desert landscapes.
  * Perfect for a cozy, muted aesthetic.
  */
-export const sandyTheme: ThemeDefinition = {
+const sandyTheme: ThemeDefinition = {
   name: 'sandy',
   vars: {
     // Sandy/desert palette
@@ -244,7 +244,7 @@ export const sandyTheme: ThemeDefinition = {
  * TUI theme - New Zealand inspired colors for terminal.
  * Features silver fern greens, paua shell blues/purples, and Maori-inspired accents.
  */
-export const tuiTheme: ThemeDefinition = {
+const tuiTheme: ThemeDefinition = {
   name: 'tui',
   vars: {
     // New Zealand palette
@@ -395,7 +395,7 @@ export const githubDarkTheme: ThemeDefinition = {
   },
 };
 
-export const auroraTheme: ThemeDefinition = {
+const auroraTheme: ThemeDefinition = {
   name: 'aurora',
   vars: {
     background: '#111216',
@@ -457,7 +457,7 @@ export const auroraTheme: ThemeDefinition = {
   },
 };
 
-export const tuataraTheme: ThemeDefinition = {
+const tuataraTheme: ThemeDefinition = {
   name: 'tuatara',
   vars: {
     burrow: '#171c17',

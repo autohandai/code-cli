@@ -28,15 +28,10 @@ const BLINK_OFF = '\x1b[25m';
  *   progress.finish();
  */
 export class StepProgress {
-  private currentLabel = '';
-  private stepCount = 0;
-
   /**
    * Start the progress display with the first step.
    */
   start(label: string): void {
-    this.currentLabel = label;
-    this.stepCount = 1;
     console.log(`  ${BLINK_ON}${chalk.cyan('◌')}${BLINK_OFF} ${chalk.cyan(label)}`);
   }
 
@@ -44,8 +39,6 @@ export class StepProgress {
    * Mark the current step as done and start a new one.
    */
   advance(label: string): void {
-    this.currentLabel = label;
-    this.stepCount++;
     console.log(`  ${BLINK_ON}${chalk.cyan('◌')}${BLINK_OFF} ${chalk.cyan(label)}`);
   }
 
@@ -53,13 +46,13 @@ export class StepProgress {
    * Mark the final step as done.
    */
   finish(): void {
-    this.currentLabel = '';
+    // No-op in console.log mode, kept for API compat.
   }
 
   /**
    * Clean up (no-op in console.log mode, kept for API compat).
    */
   clear(): void {
-    this.currentLabel = '';
+    // No-op in console.log mode, kept for API compat.
   }
 }

@@ -7,7 +7,6 @@
 import fs from 'fs-extra';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import chalk from 'chalk';
 import type { GitIgnoreParser } from '../../utils/gitIgnore.js';
 import { killAfter } from '../../utils/processTimeout.js';
 
@@ -152,17 +151,6 @@ export class WorkspaceFileCollector {
    */
   getCachedFiles(): string[] {
     return this.workspaceFiles;
-  }
-
-  /**
-   * List workspace files to console (sorted alphabetically)
-   */
-  async listWorkspaceFiles(): Promise<void> {
-    const entries = await fs.readdir(this.workspaceRoot);
-    const sorted = entries.sort((a, b) => a.localeCompare(b));
-    console.log('\n' + chalk.cyan('Workspace files:'));
-    console.log(sorted.map((entry) => ` - ${entry}`).join('\n'));
-    console.log();
   }
 
   /**

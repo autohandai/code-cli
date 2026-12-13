@@ -4,7 +4,6 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import crypto from 'node:crypto';
-import os from 'node:os';
 import path from 'node:path';
 import fs from 'fs-extra';
 import type { LoadedConfig } from '../types.js';
@@ -300,16 +299,5 @@ export class RemoteFeatureFlagManager {
     } catch {
       // Remote flag telemetry should never affect CLI behavior.
     }
-  }
-
-  getStatus() {
-    return {
-      apiBaseUrl: this.apiBaseUrl,
-      environment: this.environment,
-      deviceId: this.deviceId,
-      platform: process.platform,
-      osVersion: os.release(),
-      evaluatedAt: this.snapshot?.evaluatedAt || null,
-    };
   }
 }

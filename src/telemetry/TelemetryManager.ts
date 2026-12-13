@@ -16,7 +16,6 @@ import type {
   SkillUseData,
   ContextCompactionData,
   GoalEventData,
-  OutcomeData,
   SessionFailureBugData
 } from './types.js';
 import packageJson from '../../package.json' with { type: 'json' };
@@ -281,16 +280,6 @@ export class TelemetryManager {
       action: data.action,
       status: data.status,
       source: data.source,
-    });
-  }
-
-  /** Track how a unit of work ended. */
-  async trackOutcome(data: OutcomeData): Promise<void> {
-    await this.trackEvent('outcome', {
-      outcome: data.outcome,
-      surface: data.surface,
-      action: data.action,
-      message: data.message,
     });
   }
 

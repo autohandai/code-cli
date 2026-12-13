@@ -15,9 +15,9 @@ import {
   writeCatalogProvenanceEntry,
 } from '../core/agents/catalogProvenance.js';
 
-export const DEFAULT_SUB_AGENT_REGISTRY_URL =
+const DEFAULT_SUB_AGENT_REGISTRY_URL =
   'https://raw.githubusercontent.com/autohandai/awesome-sub-agents/main/registry.json';
-export const DEFAULT_SUB_AGENT_RAW_BASE_URL =
+const DEFAULT_SUB_AGENT_RAW_BASE_URL =
   'https://raw.githubusercontent.com/autohandai/awesome-sub-agents/main';
 
 const CATALOG_REQUEST_TIMEOUT_MS = 10_000;
@@ -27,7 +27,7 @@ const CATALOG_CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 class CatalogRequestError extends Error {}
 
-export interface CatalogSubAgent {
+interface CatalogSubAgent {
   name: string;
   description: string;
   category: string;
@@ -50,12 +50,12 @@ interface RegistryFetchOptions {
   cachePath?: string | false;
 }
 
-export interface SearchSubAgentsOptions extends RegistryFetchOptions {
+interface SearchSubAgentsOptions extends RegistryFetchOptions {
   category?: string;
   limit?: number;
 }
 
-export interface InstallSubAgentOptions {
+interface InstallSubAgentOptions {
   destinationDir?: string;
   overwrite?: boolean;
   fetchImpl?: typeof fetch;
@@ -288,7 +288,7 @@ const STOP_TOKENS = new Set([
 ]);
 
 /** Split query into searchable tokens (hyphens/underscores count as separators). */
-export function tokenizeSubAgentQuery(query: string): string[] {
+function tokenizeSubAgentQuery(query: string): string[] {
   return query
     .toLowerCase()
     .trim()
@@ -352,7 +352,7 @@ function tokenWeight(token: string): number {
  * name hits so realistic LLM queries like "UI design specialist" still surface
  * ui-designer even when not every adjective appears in the registry description.
  */
-export function scoreSubAgentMatch(agent: CatalogSubAgent, query: string): number {
+function scoreSubAgentMatch(agent: CatalogSubAgent, query: string): number {
   const tokens = tokenizeSubAgentQuery(query);
   if (tokens.length === 0) {
     return 1;

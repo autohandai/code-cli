@@ -11,7 +11,7 @@ import fs from 'fs-extra';
 import { z } from 'zod';
 import { atomicWriteFile } from '../utils/atomicFile.js';
 
-export const LEDGER_SCHEMA_VERSION = 1 as const;
+const LEDGER_SCHEMA_VERSION = 1 as const;
 export const LEDGER_POLICY_VERSION = '1' as const;
 
 const Sha256Schema = z.string().regex(/^[a-f0-9]{64}$/);
@@ -31,14 +31,14 @@ const RecordBaseSchema = z.object({
   context: z.record(z.string(), JsonValueSchema),
 });
 
-export const MetricAggregateSchema = z.object({
+const MetricAggregateSchema = z.object({
   median: z.number().finite(),
   mad: z.number().finite().nonnegative(),
   sampleCount: z.number().int().positive(),
 });
 export type MetricAggregate = z.infer<typeof MetricAggregateSchema>;
 
-export const EnvironmentFingerprintSchema = z.object({
+const EnvironmentFingerprintSchema = z.object({
   platform: z.string().min(1),
   architecture: z.string().min(1),
   cliVersion: z.string().min(1),
@@ -104,7 +104,7 @@ export const EvaluationRecordSchema = RecordBaseSchema.extend({
 });
 export type EvaluationRecord = z.infer<typeof EvaluationRecordSchema>;
 
-export const ConstraintResultSchema = z.object({
+const ConstraintResultSchema = z.object({
   metricName: z.string().min(1),
   operator: z.enum(['<', '<=', '>', '>=']),
   threshold: z.number().finite(),
@@ -128,13 +128,13 @@ export const DecisionRecordSchema = RecordBaseSchema.extend({
 });
 export type DecisionRecord = z.infer<typeof DecisionRecordSchema>;
 
-export const PinRecordSchema = RecordBaseSchema.extend({
+const PinRecordSchema = RecordBaseSchema.extend({
   type: z.literal('pin'),
   pinned: z.boolean(),
 });
 export type PinRecord = z.infer<typeof PinRecordSchema>;
 
-export const ArtifactPrunedRecordSchema = RecordBaseSchema.extend({
+const ArtifactPrunedRecordSchema = RecordBaseSchema.extend({
   type: z.literal('artifact_pruned'),
   objects: z.array(Sha256Schema),
   bytesFreed: z.number().int().nonnegative(),
@@ -142,7 +142,7 @@ export const ArtifactPrunedRecordSchema = RecordBaseSchema.extend({
 });
 export type ArtifactPrunedRecord = z.infer<typeof ArtifactPrunedRecordSchema>;
 
-export const LedgerEventSchema = z.discriminatedUnion('type', [
+const LedgerEventSchema = z.discriminatedUnion('type', [
   CandidateRecordSchema,
   EvaluationRecordSchema,
   DecisionRecordSchema,
@@ -151,7 +151,7 @@ export const LedgerEventSchema = z.discriminatedUnion('type', [
 ]);
 export type LedgerEvent = z.infer<typeof LedgerEventSchema>;
 
-export class LedgerCorruptionError extends Error {
+class LedgerCorruptionError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'LedgerCorruptionError';
