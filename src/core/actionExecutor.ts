@@ -4406,18 +4406,44 @@ export class ActionExecutor {
       }
     }
 
-    // Git-style format: <<<<<<< SEARCH ... ======= ... >>>>>>> REPLACE
+    // Git-style format: <<<<<<< SEARCH ... ======= ... >>>>>>> REPLACE.
+    // Markers count only as whole lines: a SEARCH or REPLACE text may hold
+    // "=======" as content, and a git conflict holds git's own divider.
     const MARKERS = { search: '<<<<<<< SEARCH', div: '=======', replace: '>>>>>>> REPLACE' };
     let remaining = blocks;
 
-    while (remaining.includes(MARKERS.search)) {
-      const searchStart = remaining.indexOf(MARKERS.search);
-      const divPos = remaining.indexOf(MARKERS.div, searchStart);
-      const replaceEnd = remaining.indexOf(MARKERS.replace, divPos);
+    while (true) {
+      const searchStarts = this.markerLinePositions(remaining, MARKERS.search);
+      if (searchStarts.length === 0) {
+        break;
+      }
+      const searchStart = searchStarts[0];
+      const replaceStarts = this.markerLinePositions(
+        remaining,
+        MARKERS.replace,
+        searchStart + MARKERS.search.length
+      );
+      const replaceEnd = replaceStarts.length > 0 ? replaceStarts[0] : -1;
+      const divs =
+        replaceEnd === -1
+          ? []
+          : this.markerLinePositions(
+              remaining,
+              MARKERS.div,
+              searchStart + MARKERS.search.length,
+              replaceEnd
+            );
 
-      if (divPos === -1 || replaceEnd === -1) {
+      if (replaceEnd === -1 || divs.length !== 1) {
+        if (divs.length > 1) {
+          throw new Error(
+            'SEARCH/REPLACE block has more than one "=======" line, so the divider is ambiguous. ' +
+              'A git merge conflict inside SEARCH is refused: rewrite the whole file with write_file instead of search_replace.'
+          );
+        }
         throw new Error('Malformed SEARCH/REPLACE block');
       }
+      const divPos = divs[0];
 
       const searchText = remaining.slice(searchStart + MARKERS.search.length, divPos).replace(/^\n/, '').replace(/\n$/, '');
       const replaceText = remaining.slice(divPos + MARKERS.div.length, replaceEnd).replace(/^\n/, '').replace(/\n$/, '');
@@ -4432,6 +4458,24 @@ export class ActionExecutor {
     }
 
     return result;
+  }
+
+  /**
+   * Positions where `marker` is a whole line of `text`, starting at or after
+   * `from` and, when `to` is given, before it.
+   */
+  private markerLinePositions(text: string, marker: string, from = 0, to = text.length): number[] {
+    const positions: number[] = [];
+    let at = text.indexOf(marker, from);
+    while (at !== -1 && at < to) {
+      const startsLine = at === 0 || text[at - 1] === '\n';
+      const endsLine = at + marker.length === text.length || text[at + marker.length] === '\n' || text.startsWith('\r\n', at + marker.length);
+      if (startsLine && endsLine) {
+        positions.push(at);
+      }
+      at = text.indexOf(marker, at + 1);
+    }
+    return positions;
   }
 
   /**

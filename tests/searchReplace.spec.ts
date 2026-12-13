@@ -192,4 +192,71 @@ newline2
 newline3
 line3`);
   });
+
+  it('refuses a block whose SEARCH text holds a git conflict divider', async () => {
+    const content = `one
+<<<<<<< HEAD
+ours
+=======
+theirs
+>>>>>>> feature
+two`;
+    const files = createFiles({ readFile: vi.fn().mockResolvedValue(content) });
+    const executor = createExecutor(files);
+
+    const blocks = `<<<<<<< SEARCH
+<<<<<<< HEAD
+ours
+=======
+theirs
+>>>>>>> feature
+=======
+resolved
+>>>>>>> REPLACE`;
+
+    await expect(
+      executor.execute({ type: 'search_replace', path: 'test.txt', blocks })
+    ).rejects.toThrow(/write_file/);
+    expect(files.writeFile).not.toHaveBeenCalled();
+  });
+
+  it('does not mistake "=======" inside a line for the divider', async () => {
+    const content = `const banner = "=======";
+hello`;
+    const files = createFiles({ readFile: vi.fn().mockResolvedValue(content) });
+    const executor = createExecutor(files);
+
+    const blocks = `<<<<<<< SEARCH
+const banner = "=======";
+hello
+=======
+const banner = "-------";
+goodbye
+>>>>>>> REPLACE`;
+
+    await executor.execute({ type: 'search_replace', path: 'test.txt', blocks });
+
+    expect(files.writeFile).toHaveBeenCalledWith('test.txt', `const banner = "-------";
+goodbye`);
+  });
+
+  it('refuses a block with more than one "=======" line', async () => {
+    const content = `intro
+hello
+outro`;
+    const files = createFiles({ readFile: vi.fn().mockResolvedValue(content) });
+    const executor = createExecutor(files);
+
+    const blocks = `<<<<<<< SEARCH
+hello
+=======
+Title
+=======
+>>>>>>> REPLACE`;
+
+    await expect(
+      executor.execute({ type: 'search_replace', path: 'test.txt', blocks })
+    ).rejects.toThrow(/more than one "=======" line|git conflict divider/);
+    expect(files.writeFile).not.toHaveBeenCalled();
+  });
 });
