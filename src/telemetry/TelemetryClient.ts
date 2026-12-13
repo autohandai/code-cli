@@ -6,6 +6,7 @@ import fs from 'fs-extra';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import type { SessionSyncData, TelemetryEvent, TelemetryConfig } from './types.js';
+import { callingSurface, CLIENT_SURFACES } from '../clientSurface.js';
 import { AUTOHAND_PATHS, AUTOHAND_FILES } from '../constants.js';
 import { atomicWriteJson } from '../utils/atomicFile.js';
 import { discardResponseBody } from '../utils/responseBody.js';
@@ -39,8 +40,7 @@ const TELEMETRY_EVENT_TYPES = new Set<TelemetryEvent['eventType']>([
 ]);
 const TELEMETRY_CLIENT_TYPES = new Set<TelemetryEvent['clientType']>([
   'cli',
-  'vscode',
-  'zed',
+  ...CLIENT_SURFACES,
   'unknown',
 ]);
 
@@ -242,7 +242,7 @@ export class TelemetryClient {
       maxRetries: 3,
       enableSessionSync: false,
       companySecret: '',
-      clientType: 'cli',
+      clientType: callingSurface() ?? 'cli',
       clientVersion: undefined,
       ...config
     };

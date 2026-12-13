@@ -12,6 +12,7 @@ import type {
   FunctionDefinition,
   MultimodalMessage,
 } from "../types.js";
+import { callingSurface } from "../clientSurface.js";
 import { joinReasoning, splitInlineThinking } from "./inlineThinking.js";
 import { ApiError, classifyApiError, readContentBlockedError, waitForProviderRetry } from "./errors.js";
 import { normalizeOutboundMessages, toTextOnlyContent } from "./messagePayload.js";
@@ -368,6 +369,11 @@ export class LLMGatewayClient {
     }
     if (this.inferenceProvider === "autohandai") {
       headers["x-autohand-client-request-id"] = crypto.randomUUID();
+      // Unnamed launches keep using x-source. Never send arbitrary environment values.
+      const surface = callingSurface();
+      if (surface) {
+        headers["x-autohand-client-type"] = surface;
+      }
     }
 
     // Validate payload size before sending
