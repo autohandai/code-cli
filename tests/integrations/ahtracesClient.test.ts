@@ -87,6 +87,17 @@ describe('ahtraces component client', () => {
     });
   });
 
+  it('uses the selected account for cloud sync only and respects shell overrides', () => {
+    const saved = { ...config(true), api: { ...config(true).api, accountId: ' team_saved ' } };
+    const env = { AUTOHAND_ACCOUNT_ID: ' team_override ' };
+    expect(createAhTracesSettings(saved, 'device', {})).toHaveProperty('accountId', 'team_saved');
+    expect(createAhTracesSettings(saved, 'device', env)).toHaveProperty('accountId', 'team_override');
+    expect(createAhTracesSettings(config(true), 'device', {})).not.toHaveProperty('accountId');
+    expect(createAhTracesSettings({
+      ...saved, traces: { ...saved.traces, cloudSync: false },
+    }, 'device', env)).not.toHaveProperty('accountId');
+  });
+
   it('prefers the trace-specific API endpoint over shared API and environment defaults', () => {
     expect(createAhTracesSettings({
       ...config(true),
