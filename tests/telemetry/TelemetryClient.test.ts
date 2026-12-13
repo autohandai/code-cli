@@ -450,6 +450,25 @@ describe('TelemetryClient session sync', () => {
       });
     }
 
+    it.each(['slack', 'chrome', 'desktop', 'mobile'])('retains the original %s surface on queued sessions', async (surface) => {
+      const queuePath = `${tempRoot}/telemetry/queue.json`;
+      vi.stubEnv('AUTOHAND_CLIENT_NAME', surface);
+      try {
+        const initial = createEnabledClient();
+        await initial.track({ ...event, eventType: 'session_start' }, { upload: false });
+        initial.stopFlushTimer();
+        vi.stubEnv('AUTOHAND_CLIENT_NAME', 'unrecognized-client-name');
+        const resumed = createEnabledClient();
+        await resumed.track({ ...event, sessionId: 'session-2', eventType: 'session_start' }, { upload: false });
+        expect(await fs.readJson(queuePath)).toMatchObject([
+          { clientType: surface, sessionId: 'session-1' },
+          { clientType: 'cli', sessionId: 'session-2' },
+        ]);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
     function persistedEvent(id: string) {
       return {
         ...event,

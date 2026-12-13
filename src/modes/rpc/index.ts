@@ -486,6 +486,7 @@ export async function runRpcMode(options: CLIOptions): Promise<0 | 1> {
     return runBlueprintAnswerOnlyRpcMode(options);
   }
 
+  const previousClient = process.env.AUTOHAND_CLIENT_NAME;
   // Suppress console output - all communication via JSON-RPC
   suppressConsole();
 
@@ -662,6 +663,11 @@ export async function runRpcMode(options: CLIOptions): Promise<0 | 1> {
       );
     }
     const clientContext: ClientContext = requestedClient ?? 'cli';
+    // The Chrome native host and integrations also run the CLI. Preserve the
+    // caller on hosted requests, including when an older host passes 'chrome'.
+    if (clientContext === 'browser' || clientContext === 'slack' || clientContext === 'vscode') {
+      process.env.AUTOHAND_CLIENT_NAME = clientContext === 'browser' ? 'chrome' : clientContext;
+    }
     const runtime: AgentRuntime = {
       config,
       workspaceRoot,
@@ -837,6 +843,8 @@ export async function runRpcMode(options: CLIOptions): Promise<0 | 1> {
       );
     }
   } finally {
+    if (previousClient === undefined) delete process.env.AUTOHAND_CLIENT_NAME;
+    else process.env.AUTOHAND_CLIENT_NAME = previousClient;
     reader?.dispose();
     process.stdin.off('error', handleStdinError);
     process.stdin.off('end', handleStdinEnd);

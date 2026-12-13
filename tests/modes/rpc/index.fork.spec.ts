@@ -108,6 +108,17 @@ const startup = (options: StartupOptions) => runRpcMode(options);
 
 describe('RPC fork startup', () => {
   afterEach(() => { vi.clearAllMocks(); rpcMocks.enabled = true; rpcMocks.readCount = 0; rpcMocks.events.length = 0; });
+  it.each([['browser', 'chrome'], ['slack', 'slack'], ['vscode', 'vscode']] as const)(
+    'scopes the %s client name to the RPC lifetime',
+    async (clientContext, surface) => {
+      const previous = process.env.AUTOHAND_CLIENT_NAME;
+      let during: string | undefined;
+      rpcMocks.initializeAgent.mockImplementationOnce(async () => { during = process.env.AUTOHAND_CLIENT_NAME; });
+      await expect(startup({ clientContext })).resolves.toBe(0);
+      expect(during).toBe(surface);
+      expect(process.env.AUTOHAND_CLIENT_NAME).toBe(previous);
+    },
+  );
   it('branches and attaches the fork before serving requests', async () => {
     await expect(startup({ fork: 'source-session' })).resolves.toBe(0);
     expect(rpcMocks.branchSession).toHaveBeenCalledWith('source-session', { type: 'fork' });
