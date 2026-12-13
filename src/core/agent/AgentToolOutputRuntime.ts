@@ -78,10 +78,35 @@ export async function saveAgentToolMessage(
   await session.append(message);
 }
 
+// Terminal styling is for the person watching, never for the model. An edit's
+// diff preview wraps nearly every token in truecolor escapes and pads each
+// line to the terminal width, so 42-46% of a tool result's characters were
+// escapes the model had to read past (issue #784).
+const ANSI_ESCAPE = /\u001B\[[0-9;?]*[ -/]*[@-~]/g;
+
+export function stripTerminalStyling(text: string): string {
+  if (!text.includes('\u001B[')) {
+    return text;
+  }
+  return text
+    .replace(ANSI_ESCAPE, '')
+    .split('\n')
+    .map((line) => line.replace(/[ \t]+$/, ''))
+    .join('\n');
+}
+
 export function formatToolObservation(result: ToolExecutionResult): string {
-  if (result.modelOutput !== undefined) return result.modelOutput;
-  if (result.success) return result.output ?? '(no output)';
-  if (!result.output) return result.error ?? 'Tool failed without error message';
-  if (!result.error || result.output.includes(result.error)) return result.output;
-  return `${result.error}\n${result.output}`;
+  let text: string;
+  if (result.modelOutput !== undefined) {
+    text = result.modelOutput;
+  } else if (result.success) {
+    text = result.output ?? '(no output)';
+  } else if (!result.output) {
+    text = result.error ?? 'Tool failed without error message';
+  } else if (!result.error || result.output.includes(result.error)) {
+    text = result.output;
+  } else {
+    text = `${result.error}\n${result.output}`;
+  }
+  return stripTerminalStyling(text);
 }
