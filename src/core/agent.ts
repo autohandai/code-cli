@@ -399,14 +399,6 @@ interface TurnMemoryReflectionRequest {
 }
 
 export class AutohandAgent {
-  private static readonly INTERACTIVE_SLASH_COMMANDS = new Set([
-    '/browser', '/chrome', '/hooks', '/feedback', '/permissions', '/login', '/logout', '/account',
-    '/agents-new', '/agents new', '/resume', '/theme', '/language',
-    '/model', '/skills', '/skills install', '/skills-install',
-    '/skills new', '/skills-new', '/mcp', '/mcp install', '/mcp-install',
-    '/experiments', '/squad', '/publish-research', '/peers',
-  ]);
-
   private contextWindow!: number;
   private contextPercentLeft = 100;
   private ignoreFilter!: GitIgnoreParser;

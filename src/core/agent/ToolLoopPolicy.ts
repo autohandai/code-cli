@@ -99,16 +99,6 @@ export class ToolLoopGuard {
 
   observeCalls(calls: ToolCallRequest[]): ToolLoopCallDecision {
     const signature = buildToolLoopCallSignature(calls);
-    if (signature === this.lastCallSignature) {
-      this.identicalCallCount += 1;
-    } else {
-      this.lastCallSignature = signature;
-      this.identicalCallCount = 1;
-      this.lastResultSignature = '';
-      this.identicalResultCount = 0;
-      this.forcedToolCallCount = 0;
-    }
-
     if (this.forceFinal) {
       this.forcedToolCallCount += 1;
       return {
@@ -117,6 +107,15 @@ export class ToolLoopGuard {
         violationCount: this.forcedToolCallCount,
         exhausted: this.forcedToolCallCount >= this.forcedToolCallLimit,
       };
+    }
+
+    if (signature === this.lastCallSignature) {
+      this.identicalCallCount += 1;
+    } else {
+      this.lastCallSignature = signature;
+      this.identicalCallCount = 1;
+      this.lastResultSignature = '';
+      this.identicalResultCount = 0;
     }
 
     if (this.identicalCallCount >= this.identicalCallHardLimit) {
@@ -171,50 +170,45 @@ export function reportsMissingToolObservation(...values: Array<string | undefine
 }
 
 export class ToolReflectionGuard {
-  private awaitingReflection = false;
-  private violationCount = 0;
+  private state: 'idle' | 'awaiting' | 'reminded' = 'idle';
 
   expectReflection(): void {
-    this.awaitingReflection = true;
+    this.state = 'awaiting';
   }
 
   evaluate(
     payload: AssistantReactPayload,
     options: ToolReflectionEvaluationOptions = {},
   ): ToolReflectionDecision {
-    if (!this.awaitingReflection) {
+    if (this.state === 'idle') {
       return { type: 'allow' };
     }
 
     const toolCalls = payload.toolCalls ?? [];
     if (toolCalls.length === 0) {
-      this.awaitingReflection = false;
-      this.violationCount = 0;
+      this.state = 'idle';
       return { type: 'allow' };
     }
 
     if (reportsMissingToolObservation(payload.reflection, payload.thought)) {
-      this.awaitingReflection = false;
-      this.violationCount = 0;
+      this.state = 'idle';
       return { type: 'integrity_failure' };
     }
 
     if (options.requireExplicitReflection === false) {
-      this.awaitingReflection = false;
-      this.violationCount = 0;
+      this.state = 'idle';
       return { type: 'allow' };
     }
 
     const hasMeaningfulReflection = Boolean(payload.reflection?.trim());
     const hasSubstantiveThought = (payload.thought?.trim().length ?? 0) > 50;
     if (hasMeaningfulReflection || hasSubstantiveThought) {
-      this.awaitingReflection = false;
-      this.violationCount = 0;
+      this.state = 'idle';
       return { type: 'allow' };
     }
 
-    this.violationCount += 1;
-    if (this.violationCount < 2) {
+    if (this.state === 'awaiting') {
+      this.state = 'reminded';
       return { type: 'require_reflection' };
     }
 
@@ -223,8 +217,7 @@ export class ToolReflectionGuard {
     // announced, and the user gets a progress note instead of an answer.
     // Repetition and blind retries stay covered by ToolLoopGuard and the
     // tool-result integrity check, so step aside and let the work proceed.
-    this.awaitingReflection = false;
-    this.violationCount = 0;
+    this.state = 'idle';
     return { type: 'proceed_unreflected' };
   }
 }

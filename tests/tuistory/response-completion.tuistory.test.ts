@@ -61,6 +61,24 @@ describe('response completion', () => {
     expect((await savedReplies(state.autohandHome)).filter(reply => reply === content)).toHaveLength(1);
   });
 
+  it('rejects a blind retry and restores tools after one recovery response', async () => {
+    const forbidden = { name: 'write_file', args: { path: 'blind-retry.txt', content: 'unexpected' } };
+    const { session, server, state } = await start([
+      { content: '', toolCall: { id: 'read', name: 'read_file', args: { path: 'package.json' } } },
+      { content: 'Previous tool results were unavailable.', toolCall: { id: 'blind', ...forbidden } },
+      { content: '', toolCall: { id: 'disabled', ...forbidden } },
+      { content: '', toolCall: { id: 'retry', name: 'read_file', args: { path: 'package.json' } } },
+      { content: 'Reviewed the package after recovery.' },
+    ]);
+    await session.waitForText('Completed in', { timeout: 20_000 });
+    expect(server.requests).toHaveLength(5);
+    expect(server.requests[2]?.tools ?? []).toHaveLength(0);
+    expect(JSON.stringify(server.requests[2]?.messages)).toContain('prior tool-result visibility');
+    expect(JSON.stringify(server.requests[3]?.messages)).toContain('one-response integrity recovery');
+    expect(server.requests[3]?.tools).toEqual(expect.arrayContaining([expect.objectContaining({ type: 'function' })]));
+    expect(await readdir(state.workspaceRoot)).not.toContain('blind-retry.txt');
+  });
+
   it('names current-turn todos once, keeps tools available and returns the last reply', async () => {
     const { session, server } = await start([
       { content: '', toolCall: { id: 'todos', name: 'todo_write', args: {

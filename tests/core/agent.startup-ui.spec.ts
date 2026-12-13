@@ -1589,28 +1589,28 @@ describe('agent startup and active input UI', () => {
     }
   });
 
-  it('does not start persistent input for interactive slash commands', () => {
-    // Regression: interactive commands like /permissions, /hooks, /browser
-    // must NOT activate the persistent input because it renders a status line
-    // that conflicts with the command's own interactive UI.
-    const interactiveCommands = (AutohandAgent as any).INTERACTIVE_SLASH_COMMANDS as Set<string>;
-
-    expect(interactiveCommands).toBeInstanceOf(Set);
-    expect(interactiveCommands.has('/permissions')).toBe(true);
-    expect(interactiveCommands.has('/hooks')).toBe(true);
-    expect(interactiveCommands.has('/browser')).toBe(true);
-    // The deprecated alias remains classified as interactive even though it is
-    // intentionally absent from command discovery and help.
-    expect(interactiveCommands.has('/chrome')).toBe(true);
-    expect(interactiveCommands.has('/theme')).toBe(true);
-    expect(interactiveCommands.has('/model')).toBe(true);
-    expect(interactiveCommands.has('/resume')).toBe(true);
-    expect(interactiveCommands.has('/feedback')).toBe(true);
-
-    // Non-interactive commands should NOT be in the set
-    expect(interactiveCommands.has('/diff')).toBe(false);
-    expect(interactiveCommands.has('/status')).toBe(false);
-    expect(interactiveCommands.has('/help')).toBe(false);
+  it('leaves interactive commands in control of input and captures input for ordinary commands', async () => {
+    const agent = Object.create(AutohandAgent.prototype);
+    agent.runtime = { options: {}, config: {} };
+    agent.handleSlashCommand = vi.fn(async (command: string) => command);
+    agent.persistentInput = { start: vi.fn(), stop: vi.fn(), getCurrentInput: () => '', hasQueued: () => false };
+    agent.installPersistentConsoleBridge = () => () => {};
+    const restoreInput = overrideStreamTTY(process.stdin, true);
+    const restoreOutput = overrideStreamTTY(process.stdout, true);
+    try {
+      for (const command of ['/permissions', '/hooks', '/browser', '/chrome', '/theme', '/model', '/resume', '/feedback', '/status']) {
+        expect(await agent.runSlashCommandWithInput(command, [])).toBe(command);
+      }
+      expect(agent.persistentInput.start).not.toHaveBeenCalled();
+      for (const command of ['/diff', '/help']) {
+        expect(await agent.runSlashCommandWithInput(command, [])).toBe(command);
+      }
+      expect(agent.persistentInput.start).toHaveBeenCalledTimes(2);
+      expect(agent.persistentInput.stop).toHaveBeenCalledTimes(2);
+    } finally {
+      restoreOutput();
+      restoreInput();
+    }
   });
 
   it('does not dispatch slash commands in bare mode', async () => {
@@ -2039,7 +2039,7 @@ describe('agent startup and active input UI', () => {
     expect((agent as any).isSimpleChat('search for TODO comments')).toBe(false);
   });
 
-  it.skip('routes casual prompts through runInstruction in interactive loop', async () => {
+  it('routes casual prompts through runInstruction in interactive loop', async () => {
     const agent = Object.create(AutohandAgent.prototype) as any;
     const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
 
@@ -2107,6 +2107,16 @@ describe('agent startup and active input UI', () => {
     };
     agent.activeProvider = 'openai';
     agent.contextPercentLeft = 100;
+    agent.shouldExit = false;
+    agent.parseSlashCommand = vi.fn((input: string) => ({ command: input.trim(), args: [] }));
+    agent.isSlashCommandSupported = vi.fn(() => true);
+    agent.handleSlashCommand = vi.fn(async (cmd: string) => {
+      if (cmd === '/exit') {
+        agent.shouldExit = true;
+        return 'exit';
+      }
+      return null;
+    });
 
     try {
       await (agent as any).runInteractiveLoop();
@@ -2810,13 +2820,12 @@ describe('agent startup and active input UI', () => {
 
     try {
       await expect((agent as any).runReactLoop(new AbortController()))
-        .rejects
-        .toThrow('Repeated tool-call limit exceeded');
+        .resolves.toEqual({ status: 'incomplete', reason: 'provider_response' });
       expect(executeTools).toHaveBeenCalledTimes(3);
       expect(addSystemNote).toHaveBeenCalledWith(expect.stringContaining('Critical Loop Guard'));
       expect(emitSpy).toHaveBeenCalledWith(expect.objectContaining({
         type: 'message',
-        content: expect.stringContaining('repeated tool calls'),
+        content: expect.stringContaining('Repeated tool calls stopped without progress.'),
       }));
     } finally {
       logSpy.mockRestore();

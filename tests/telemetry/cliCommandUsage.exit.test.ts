@@ -2,9 +2,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'fs-extra';
 import { reportCliCommand } from '../../src/telemetry/commandUsage.js';
 
-const { tempRoot } = vi.hoisted(() => ({
-  tempRoot: `/tmp/autohand-cli-command-usage-${process.pid}`,
-}));
+const { tempRoot } = await vi.hoisted(async () => {
+  const [{ mkdtempSync }, os, path] = await Promise.all([
+    import('node:fs'),
+    import('node:os'),
+    import('node:path'),
+  ]);
+  return {
+    tempRoot: mkdtempSync(path.join(os.tmpdir(), 'autohand-cli-command-usage-')),
+  };
+});
 
 vi.mock('../../src/constants.js', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../src/constants.js')>(),
@@ -45,7 +52,7 @@ describe('top-level command reporting and process exit', () => {
     await fs.outputJson(`${tempRoot}/telemetry/queue.json`, pending);
 
     await reportCliCommand({ commandPath: ['web'], loadConfig: enabled, clientVersion: '0.9.14' });
-    await new Promise(resolve => setTimeout(resolve, 50));
+    await new Promise<void>(resolve => setImmediate(resolve));
 
     expect(network).not.toHaveBeenCalled();
     const queued = await fs.readJson(`${tempRoot}/telemetry/queue.json`) as Array<{ eventType: string; eventData?: { command?: string } }>;

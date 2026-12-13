@@ -19,7 +19,7 @@ export class SteeringQueue {
   push(text: string): boolean {
     const content = text.trim();
     if (!content || content.length > MAX_STEERING_MESSAGE_LENGTH) return false;
-    if (this.pending.length >= MAX_STEERING_MESSAGES) this.pending.shift();
+    if (this.pending.length >= MAX_STEERING_MESSAGES) return false;
     this.pending.push(content);
     return true;
   }

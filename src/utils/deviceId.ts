@@ -5,7 +5,8 @@
  */
 import crypto from 'node:crypto';
 import path from 'node:path';
-import fs from 'fs-extra';
+import fs from 'node:fs';
+import { getErrorCode } from './errors.js';
 
 export type DeviceIdFormat = 'anon' | 'uuid';
 
@@ -16,49 +17,36 @@ function generateDeviceId(format: DeviceIdFormat): string {
   return crypto.randomUUID();
 }
 
-/**
- * Asynchronously read or create a persistent device ID at `filePath`.
- */
-export async function getOrCreateDeviceId(
-  filePath: string,
-  format: DeviceIdFormat = 'anon',
-): Promise<string> {
+export async function getOrCreateDeviceId(filePath: string, format: DeviceIdFormat = 'anon'): Promise<string> {
   try {
-    if (await fs.pathExists(filePath)) {
-      return (await fs.readFile(filePath, 'utf8')).trim();
-    }
+    return (await fs.promises.readFile(filePath, 'utf8')).trim();
   } catch {
-    // Generate new ID
+    return getOrCreateDeviceIdSync(filePath, format);
   }
-
-  const deviceId = generateDeviceId(format);
-
-  try {
-    await fs.ensureDir(path.dirname(filePath));
-    await fs.writeFile(filePath, deviceId);
-  } catch {
-    // Non-critical, continue with in-memory ID
-  }
-
-  return deviceId;
 }
 
-/**
- * Synchronously read or create a persistent device ID at `filePath`.
- */
-export function getOrCreateDeviceIdSync(
-  filePath: string,
-  format: DeviceIdFormat = 'uuid',
-): string {
+export function getOrCreateDeviceIdSync(filePath: string, format: DeviceIdFormat = 'uuid'): string {
   try {
-    fs.ensureDirSync(path.dirname(filePath));
-    if (fs.existsSync(filePath)) {
-      return fs.readFileSync(filePath, 'utf8').trim();
-    }
-    const deviceId = generateDeviceId(format);
-    fs.writeFileSync(filePath, deviceId);
-    return deviceId;
-  } catch {
-    return generateDeviceId(format);
+    return fs.readFileSync(filePath, 'utf8').trim();
+  } catch (error) {
+    if (getErrorCode(error) !== 'ENOENT') return generateDeviceId(format);
   }
+  const id = generateDeviceId(format);
+  const candidate = filePath + '.' + crypto.randomUUID();
+  try {
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    try {
+      fs.writeFileSync(candidate, id, { flag: 'wx', mode: 0o600 });
+      // Publish complete contents only if no other process already won.
+      fs.linkSync(candidate, filePath);
+    } catch (error) {
+      if (getErrorCode(error) !== 'EEXIST') throw error;
+      return fs.readFileSync(filePath, 'utf8').trim();
+    } finally {
+      try { fs.unlinkSync(candidate); } catch { /* Best effort on a read-only or disappearing volume. */ }
+    }
+  } catch {
+    // Telemetry and feedback can still operate with a process-local identity.
+  }
+  return id;
 }

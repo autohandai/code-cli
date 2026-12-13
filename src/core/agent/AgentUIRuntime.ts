@@ -727,7 +727,7 @@ function trySteerAgentActiveInstruction(host: AgentUIRuntimeHost, text: string):
     const content = text.trim();
     if (!content || !host.isInstructionActive || !host.steering || !canSteerComposerInput(content)) return false;
     if (!host.steering.push(content)) {
-      host.inkRenderer?.addNotification?.('That message is too long to steer the running turn.');
+      host.inkRenderer?.addNotification?.('Could not steer this message. Shorten it or wait for the running turn to read its queue.');
       return false;
     }
     host.inkRenderer?.addUserMessage?.(content);

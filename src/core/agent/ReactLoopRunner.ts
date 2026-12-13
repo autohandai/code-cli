@@ -1,4 +1,3 @@
-import { describeShellCommand } from '../../utils/shellExecution.js';
 import { summarizeUnattendedApprovals } from '../../permissions/unattended.js';
 /**
  * @license
@@ -78,10 +77,9 @@ import {
   WorkspaceChangeCapture,
   WorkspaceChangeCaptureBudgetError,
   WORKSPACE_CHANGE_CAPTURE_BUDGET_MS,
-  type WorkspaceChangeCheckpoint,
   type WorkspaceChangeSet,
 } from './WorkspaceChangeCapture.js';
-import { stripAnsiCodes } from '../../ui/displayUtils.js';
+import { collapseToolCallLogLines, excludeInternalTaskStateChanges, getToolCallFilePath, isFileDiffPreview, normalizeWorkspaceChangePath, shouldDisplayToolOutput, truncateToolCallDetail } from './ToolCallPresentation.js';
 import {
   getSessionPromptCacheDirective as deriveSessionPromptCacheDirective,
   PromptCacheToolSet,
@@ -89,10 +87,12 @@ import {
 import { usesAutohandAICloud } from '../../providers/AutohandAIProvider.js';
 import { combineDeltaHandlers, StreamedOutputRelay, StreamingResponsePreview } from './StreamingResponsePreview.js';
 import type { RunBudgetGate } from './RunBudget.js';
-import { CheckpointAdvisor, checkpointForCalls, type AdvisorCheckpoint, type AdvisorReview, type TurnAdvisor } from './CheckpointAdvisor.js';
+import { CheckpointAdvisor, checkpointForCalls, type AdvisorReview, type TurnAdvisor } from './CheckpointAdvisor.js';
 import { areProviderBackgroundCallsEnabled, canUseMoaAdvisor, isAutohandOrchestrationEnabled, ORCHESTRATION_INSTRUCTIONS } from './AutohandOrchestration.js';
+import { createTurnReviewEvidence } from './TurnReviewEvidence.js';
 import { createTeamMemberProvider } from '../teams/TeamModelPolicy.js';
 
+const MAX_TRACKED_SEARCH_QUERIES = 20;
 const COMPLETION_REMINDER_TOOL_BATCH_THRESHOLD = 3;
 
 /**
@@ -200,7 +200,7 @@ export interface AgentReactLoopHost {
   contextPercentLeft: number;
   conversation: Pick<ConversationManager, 'addMessage' | 'addSystemNote' | 'history'>;
   /** Messages the user steered into this turn; drained before each model request. */
-  steering?: Pick<SteeringQueue, 'drain'>;
+  steering?: Pick<SteeringQueue, 'drain' | 'size'>;
   /** Narrows advertised tool schemas to what the effective permissions can authorize. */
   permissionManager?: Pick<PermissionManager, 'filterAdvertisedTools' | 'setExtensionPolicies'>;
   /** Set once the per-turn git snapshot exceeded its budget on this repository. */
@@ -335,194 +335,6 @@ export function addUsageToTurn(existing: TurnUsage, provider: ProviderName | und
   };
 }
 
-export function formatComposerToolCallStatus(toolCount: number): string {
-  return toolCount === 1 ? 'Calling tool...' : `Calling ${toolCount} tools...`;
-}
-
-export function shouldDisplayToolOutput(config: { ui?: { silentToolOutput?: boolean } }): boolean {
-  return config.ui?.silentToolOutput !== true;
-}
-
-function getStringArg(args: ToolCallRequest['args'] | undefined, key: string): string | undefined {
-  const value = args?.[key];
-  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
-}
-
-function getStringArrayArg(args: ToolCallRequest['args'] | undefined, key: string): string[] {
-  const value = args?.[key];
-  return Array.isArray(value)
-    ? value.filter((item): item is string => typeof item === 'string')
-    : [];
-}
-
-function truncateToolCallDetail(value: string, maxLength = 160): string {
-  return value.length > maxLength ? `${value.slice(0, maxLength - 3)}...` : value;
-}
-
-type ToolArgs = ToolCallRequest['args'];
-
-function getNumberArg(args: ToolArgs | undefined, key: string): number | undefined {
-  const value = args?.[key];
-  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
-}
-
-function joinDetailParts(parts: Array<string | undefined>): string {
-  return parts.filter((part): part is string => Boolean(part && part.length > 0)).join(' · ');
-}
-
-/**
- * Per-tool argument summaries for the spinner status line. Without these, tools
- * whose arguments are neither a path, command, query, nor URL fall through to a
- * raw `JSON.stringify(args)` dump — which is how `sleep` used to render as
- * `sleep {"reason":"...","seconds":180}`.
- */
-const TOOL_DETAIL_FORMATTERS: Record<string, (args: ToolArgs | undefined) => string> = {
-  // A script is many lines of code; its one-line purpose is what belongs in the log.
-  run_tool_script: (args) =>
-    getStringArg(args, 'description')
-    ?? getStringArg(args, 'script')?.split('\n').map((line) => line.trim()).find(Boolean)
-    ?? '',
-  sleep: (args) => {
-    const seconds = getNumberArg(args, 'seconds');
-    return joinDetailParts([seconds === undefined ? undefined : `${seconds}s`, getStringArg(args, 'reason')]);
-  },
-  task_list: (args) => joinDetailParts([getStringArg(args, 'status'), getStringArg(args, 'owner')]),
-  task_get: (args) => getStringArg(args, 'task_id') ?? '',
-  task_stop: (args) => getStringArg(args, 'task_id') ?? '',
-  task_output: (args) => getStringArg(args, 'task_id') ?? '',
-  task_update: (args) => {
-    const id = getStringArg(args, 'task_id');
-    const status = getStringArg(args, 'status');
-    if (!id) return status ?? '';
-    return status ? `${id} → ${status}` : id;
-  },
-  create_task: (args) => getStringArg(args, 'subject') ?? '',
-  add_teammate: (args) => getStringArg(args, 'name') ?? '',
-  todo_write: (args) => {
-    const tasks = args?.tasks;
-    if (!Array.isArray(tasks)) return '';
-    return `${tasks.length} task${tasks.length === 1 ? '' : 's'}`;
-  },
-};
-
-/** Scalar-only summary. Nested objects and arrays must never reach the status line. */
-function formatScalarArgs(args: NonNullable<ToolArgs>): string {
-  const parts: string[] = [];
-  for (const [key, value] of Object.entries(args)) {
-    if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
-      parts.push(`${key}=${value}`);
-    }
-  }
-  return parts.join(', ');
-}
-
-export function formatToolCallLogDetail(call: ToolCallRequest): string {
-  const args = call.args;
-
-  const humanize = TOOL_DETAIL_FORMATTERS[call.tool];
-  if (humanize) {
-    return truncateToolCallDetail(humanize(args));
-  }
-
-  const path = getStringArg(args, 'path') ?? getStringArg(args, 'file') ?? getStringArg(args, 'cwd');
-  if (path) {
-    return truncateToolCallDetail(path);
-  }
-
-  const command = args?.command ?? args?.cmd;
-  if (typeof command === 'string' && command) {
-    const commandArgs = getStringArrayArg(args, 'args');
-    return truncateToolCallDetail(describeShellCommand(command, commandArgs));
-  }
-
-  const query = getStringArg(args, 'query') ?? getStringArg(args, 'pattern') ?? getStringArg(args, 'search_query');
-  if (query) {
-    return truncateToolCallDetail(query);
-  }
-
-  const url = getStringArg(args, 'url') ?? getStringArg(args, 'uri');
-  if (url) {
-    return truncateToolCallDetail(url);
-  }
-
-  if (!args || Object.keys(args).length === 0) {
-    return '';
-  }
-
-  return truncateToolCallDetail(formatScalarArgs(args));
-}
-
-export interface ToolCallLogLine {
-  tool: AgentAction['type'];
-  detail: string;
-}
-
-const MAX_GROUPED_LOG_DETAILS = 2;
-/** Only the most recent searches are ever summarised back to the model; older ones are dropped. */
-export const MAX_TRACKED_SEARCH_QUERIES = 20;
-
-/**
- * Collapse runs of parallel calls to the same tool into a single log line so
- * the Ink history shows one "⠋ read_file a.ts, b.ts (+N more)" entry instead
- * of one entry per file.
- */
-export function collapseToolCallLogLines(calls: ToolCallRequest[]): ToolCallLogLine[] {
-  const lines: ToolCallLogLine[] = [];
-  let index = 0;
-  while (index < calls.length) {
-    const tool = calls[index]!.tool;
-    const details: string[] = [];
-    let count = 0;
-    while (index < calls.length && calls[index]!.tool === tool) {
-      const detail = formatToolCallLogDetail(calls[index]!);
-      if (detail) {
-        details.push(detail);
-      }
-      count += 1;
-      index += 1;
-    }
-    if (count === 1) {
-      lines.push({ tool, detail: details[0] ?? '' });
-      continue;
-    }
-    const shown = details.slice(0, MAX_GROUPED_LOG_DETAILS);
-    const hidden = details.length - shown.length;
-    const joined = shown.join(', ');
-    lines.push({
-      tool,
-      detail: truncateToolCallDetail(hidden > 0 ? `${joined} (+${hidden} more)` : joined),
-    });
-  }
-  return lines;
-}
-
-function isFileDiffPreview(result: ToolExecutionResult): boolean {
-  if (!result.success || !result.output) return false;
-  if (result.tool === 'git_diff' || result.tool === 'git_diff_range') return false;
-  return /^\s*Added .+, removed .+/m.test(stripAnsiCodes(result.output));
-}
-
-function normalizeWorkspaceChangePath(value: string): string {
-  return value.replaceAll('\\', '/').replace(/^\.\//, '');
-}
-
-const INTERNAL_TASK_STATE_PATH = '.autohand/agents/tasks/todos.json';
-
-export function excludeInternalTaskStateChanges(changeSet: WorkspaceChangeSet): WorkspaceChangeSet {
-  const files = changeSet.files.filter(
-    (file) => normalizeWorkspaceChangePath(file.path) !== INTERNAL_TASK_STATE_PATH,
-  );
-  return files.length === changeSet.files.length ? changeSet : { ...changeSet, files };
-}
-
-function getToolCallFilePath(call: ToolCallRequest | undefined): string | null {
-  const pathValue = getStringArg(call?.args, 'path') ?? getStringArg(call?.args, 'file_path');
-  if (pathValue) return normalizeWorkspaceChangePath(pathValue);
-  if (call?.tool === 'add_dependency' || call?.tool === 'remove_dependency') return 'package.json';
-  return null;
-}
-
-
 function wasInterrupted(result: ToolExecutionResult): boolean {
   return !result.success && result.kind === 'aborted';
 }
@@ -612,24 +424,7 @@ export async function runAgentReactLoop(
           return null;
         })
       : null;
-    // What the workspace looked like before this turn's first tool ran, so a completion review
-    // can tell uncommitted work that was already there from work this turn did.
-    let turnChangeCapture: WorkspaceChangeCapture | null = null;
-    let turnBaseline: WorkspaceChangeCheckpoint | undefined;
-    const recordTurnBaseline = async (): Promise<void> => {
-      if (host.workspaceChangeCaptureDisabled) return;
-      try {
-        turnChangeCapture = workspaceChangeCapture ?? await WorkspaceChangeCapture.create(host.runtime.workspaceRoot);
-        turnBaseline = await turnChangeCapture.begin();
-      } catch (error) {
-        abortController.signal.throwIfAborted();
-        if (debugMode) host.writeDebugLine(`[DEBUG] Turn baseline unavailable: ${error instanceof Error ? error.message : String(error)}`);
-      }
-    };
-    const turnLeftWorkspaceUnchanged = async (): Promise<boolean> => {
-      if (!turnChangeCapture || !turnBaseline) return false;
-      return turnChangeCapture.isUnchangedSince(turnBaseline).catch(() => false);
-    };
+    const reviewEvidence = createTurnReviewEvidence(host, workspaceChangeCapture, abortController.signal, debugMode);
 
     try {
     const advisor = !areProviderBackgroundCallsEnabled(host.runtime.config, host.activeProvider) ? undefined
@@ -666,58 +461,13 @@ export async function runAgentReactLoop(
     let hadToolWork = false;
     let pendingGoalCompletion: { goalId?: string; commit: () => Promise<GoalMutationResult> } | undefined;
     let advisorRejections = 0;
-    const consultAdvisor = async (checkpoint: AdvisorCheckpoint, evidence: string): Promise<AdvisorReview> => {
-      host.setSpinnerStatus(`Moa reviewing ${checkpoint.replaceAll('_', ' ')}... (esc to interrupt)`);
-      let context = evidence;
-      if (checkpoint === 'commit' || checkpoint === 'completion') {
-        let unavailableDiffReason: string | undefined;
-        if (checkpoint === 'completion' && (host.workspaceChangeCaptureDisabled || workspaceChangeCapture?.hasExceededBudget())) {
-          host.workspaceChangeCaptureDisabled = true;
-          unavailableDiffReason = 'Workspace change capture exceeded its time budget earlier in this session';
-        } else {
-          try {
-            if (host.captureAdvisorDiff) context += `\n${await host.captureAdvisorDiff()}`;
-            else {
-              const changes = await WorkspaceChangeCapture.pending(host.runtime.workspaceRoot);
-              if (changes?.omittedFiles || changes?.files.some(file => file.patch.includes('[diff truncated]'))) {
-                // Uncommitted work that predates the turn is not this turn's to answer for.
-                if (checkpoint !== 'completion' || !await turnLeftWorkspaceUnchanged()) {
-                  return { verdict: 'unavailable', feedback: 'The workspace diff exceeds the review limit. Review a smaller change before completing.' };
-                }
-                unavailableDiffReason = 'The uncommitted workspace diff exceeds the review limit, and all of it predates this turn: the workspace is exactly as it was before this turn ran its first tool';
-              } else context += `\nWorkspace diff against HEAD (includes staged and untracked files): ${JSON.stringify(changes ?? { unavailable: 'This workspace is not a Git repository; use the session evidence and disclose this limit.' })}`;
-            }
-          } catch (error) {
-            abortController.signal.throwIfAborted();
-            if (checkpoint !== 'completion' || !(error instanceof WorkspaceChangeCaptureBudgetError)) {
-              return { verdict: 'unavailable', feedback: `Cannot capture the workspace diff: ${error instanceof Error ? error.message : String(error)}` };
-            }
-            host.workspaceChangeCaptureDisabled = true;
-            unavailableDiffReason = error.message;
-          }
-        }
-        if (unavailableDiffReason) {
-          context += `\nWorkspace diff unavailable: ${unavailableDiffReason}. Review the available session evidence and disclose this limitation. Do not assume the workspace has no changes.`;
-        }
-      }
-      abortController.signal.throwIfAborted();
-      const reviewContext = { history: host.conversation.history(), context, signal: abortController.signal };
-      let review = await advisor!.review(checkpoint, reviewContext);
-      if (review.verdict === 'unavailable') {
-        abortController.signal.throwIfAborted();
-        host.setSpinnerStatus('Moa review unavailable; retrying review... (esc to interrupt)');
-        review = await advisor!.review(checkpoint, reviewContext);
-      }
-      host.conversation.addSystemNote(`[Moa ${checkpoint} review: ${review.verdict}] ${review.feedback}`);
-      return review;
-    };
     const executeNestedToolCalls: NonNullable<ToolExecutionContext['executeNestedToolCalls']> = async (calls, execute) => {
       const refused = (feedback: string): ToolExecutionResult[] => calls.map(call => ({
         tool: call.tool, success: false, kind: 'authorization', error: `Checkpoint review: ${feedback}`,
       }));
       const checkpoint = checkpointForCalls(calls);
       if (advisor && checkpoint) {
-        const review = await consultAdvisor(checkpoint, JSON.stringify(calls));
+        const review = await reviewEvidence.consultAdvisor(advisor, checkpoint, JSON.stringify(calls));
         if (review.verdict !== 'approved') {
           advisorRejections += 1;
           return refused(review.feedback);
@@ -727,7 +477,7 @@ export async function runAgentReactLoop(
       for (const [index, result] of results.entries()) {
         const call = calls[index];
         if (advisor && call && advisor.observeFailure(call, result)) {
-          const review = await consultAdvisor('repeated_failure', JSON.stringify({ call, result }));
+          const review = await reviewEvidence.consultAdvisor(advisor, 'repeated_failure', JSON.stringify({ call, result }));
           if (review.verdict !== 'approved') {
             advisorRejections += 1;
             return refused(review.feedback);
@@ -844,6 +594,10 @@ export async function runAgentReactLoop(
     // message between a tool call and its result is a shape providers reject.
     const drainSteering = async (): Promise<boolean> => {
       const steered = host.steering?.drain() ?? [];
+      if (steered.length && pendingGoalCompletion) {
+        pendingGoalCompletion = undefined;
+        host.conversation.addSystemNote('New steering invalidated the prepared goal completion. Verify the updated request before preparing completion again.');
+      }
       for (const content of steered) {
         await host.saveUserMessage(content);
         host.conversation.addMessage({ role: 'user', content });
@@ -1353,11 +1107,11 @@ export async function runAgentReactLoop(
       }
 
       if (payload.toolCalls && payload.toolCalls.length > 0) {
-        if (advisor && !hadToolWork) await recordTurnBaseline();
+        if (advisor && !hadToolWork) await reviewEvidence.recordTurnBaseline();
         hadToolWork = true;
         const checkpoint = checkpointForCalls(payload.toolCalls);
         if (advisor && checkpoint) {
-          const review = await consultAdvisor(checkpoint, JSON.stringify(payload));
+          const review = await reviewEvidence.consultAdvisor(advisor, checkpoint, JSON.stringify(payload));
           if (review.verdict !== 'approved') {
             await recordRejectedNativeToolCalls(payload.toolCalls, `Checkpoint review: ${review.feedback}`);
             expectedOutboundToolResultIds = currentAssistantToolCallIds;
@@ -1785,7 +1539,7 @@ export async function runAgentReactLoop(
           for (const [resultIndex, result] of results.entries()) {
             const call = otherCalls[resultIndex];
             if (advisor && call && advisor.observeFailure(call, result)) {
-              const review = await consultAdvisor('repeated_failure', JSON.stringify({ call, result }));
+              const review = await reviewEvidence.consultAdvisor(advisor, 'repeated_failure', JSON.stringify({ call, result }));
               if (review.verdict !== 'approved') {
                 advisorRejections += 1;
                 if (review.verdict === 'unavailable' || advisorRejections >= 3) {
@@ -1966,7 +1720,7 @@ export async function runAgentReactLoop(
       if (advisor && hadToolWork) {
         let review: AdvisorReview;
         try {
-          review = await consultAdvisor('completion', turnOutcome.response);
+          review = await reviewEvidence.consultAdvisor(advisor, 'completion', turnOutcome.response);
         } catch (error) {
           if (abortController.signal.aborted) {
             await renderProvisionalResponse(turnOutcome.response, 'completion review was interrupted; this draft has not been approved.');
@@ -1985,6 +1739,12 @@ export async function runAgentReactLoop(
         }
       }
       if (abortController.signal.aborted) return { status: 'aborted' };
+      // Review and peer settlement can yield to input after the first steering check.
+      if (host.steering?.size) {
+        await drainSteering();
+        await renderProvisionalResponse(turnOutcome.response, 'new user instructions arrived before delivery.');
+        continue;
+      }
       renderFinalResponse(turnOutcome.response, { thought: payload.thought });
       if (pendingGoalCompletion) {
         const completed = await pendingGoalCompletion.commit();
@@ -2018,7 +1778,6 @@ export async function runAgentReactLoop(
       await workspaceChangeCapture?.dispose().catch((error: unknown) => {
         if (debugMode) host.writeDebugLine(`[DEBUG] Workspace change capture cleanup failed: ${error instanceof Error ? error.message : String(error)}`);
       });
-      const ownTurnCapture = turnChangeCapture as WorkspaceChangeCapture | null;
-      if (ownTurnCapture && ownTurnCapture !== workspaceChangeCapture) await ownTurnCapture.dispose().catch(() => {});
+      await reviewEvidence.dispose();
     }
   }

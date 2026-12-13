@@ -3,6 +3,7 @@
  * Copyright 2026 Autohand AI LLC
  * SPDX-License-Identifier: Apache-2.0
  */
+import { setBounded } from '../../utils/bounded.js';
 import { readDeepResearchRun } from '../../deepResearch/session.js';
 import { buildGoalContinuationInstruction, GoalManager } from '../../goals/GoalManager.js';
 import type { MobileComposerCommandExecutionOutcome } from '../../mobile/MobileHandoffClient.js';
@@ -178,7 +179,7 @@ export interface GoalQualityFailure {
 const GOAL_QUALITY_RETRY_LIMIT = 3;
 
 interface GoalQualityRetries {
-  progress?: { goalId: string; credits: Set<string> };
+  progress?: { goalId: string; credits: Map<string, true> };
   fingerprint?: string;
   attempts: number;
 }
@@ -220,13 +221,14 @@ export async function resolveActiveGoalContinuation(
         .map(effect => `effect:${effect.id}:${effect.observation?.status}`) ?? [];
       const evidence = [...observedEffects, ...resolvedTodos.map(title => `todo:${title.trim()}`)];
       const first = retries.progress?.goalId !== goal.goalId;
-      const progress = first || !retries.progress ? { goalId: goal.goalId, credits: new Set<string>() } : retries.progress;
-      const previous = progress.credits.size;
-      for (const key of evidence) {
-        if (progress.credits.size < 1024) progress.credits.add(key);
-      }
+      const progress = first || !retries.progress ? { goalId: goal.goalId, credits: new Map<string, true>() } : retries.progress;
+      // Compare a bounded window before refreshing it so replay of a large checkpoint
+      // cannot evict and immediately re-credit its own entries.
+      const recent = [...new Set(evidence)].slice(-1024);
+      const advanced = recent.some(key => !progress.credits.has(key));
+      for (const key of recent) setBounded(progress.credits, key, true, 1024);
       retries.progress = progress;
-      if (!first && progress.credits.size === previous) {
+      if (!first && !advanced) {
         host.notifyUser?.(`Goal remains open: ${goal.objective}. Automatic continuation stopped after one reminder without recorded progress.`);
         return null;
       }

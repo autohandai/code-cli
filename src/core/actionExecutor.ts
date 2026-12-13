@@ -3,6 +3,7 @@
  * Copyright 2025 Autohand AI LLC
  * SPDX-License-Identifier: Apache-2.0
  */
+import { shouldDisplayToolOutput } from './agent/ToolCallPresentation.js';
 import { formatShellCommand } from '../utils/shellExecution.js';
 import chalk from 'chalk';
 import { CommandModelOutput, resolveMaxCommandOutputChars } from '../utils/commandModelOutput.js';
@@ -86,7 +87,7 @@ import {
   parseYoloPattern,
   isToolAllowedByYolo,
 } from '../permissions/yoloMode.js';
-import type { ProjectManager } from '../session/ProjectManager.js';
+import { TurnTodos, TODO_ACTIVITY_STATE_PATH, type ActivityTodo } from './agent/TurnTodos.js';
 import type {
   AgentAction,
   AgentRuntime,
@@ -149,17 +150,6 @@ import {
 import { buildLocalWorkMap, parseWorkMapHarnesses } from '../integrations/ahtraces/workMap.js';
 import { zitFileResource } from '../utils/sessionZit.js';
 
-interface ActivityTodo {
-  id?: string;
-  title?: string;
-  content?: string;
-  status?: string;
-  activeForm?: string;
-  [key: string]: unknown;
-}
-
-const TODO_ACTIVITY_STATE_PATH = '.autohand/agents/tasks/todos.json';
-
 /** Response from permission-request hook */
 export interface PermissionHookResponse {
   /** Decision from hook */
@@ -179,7 +169,6 @@ export interface ActionExecutorOptions {
   files: FileActionManager;
   resolveWorkspacePath: (relativePath: string) => string;
   confirmDangerousAction: (message: string, context?: { tool?: string; path?: string; command?: string }) => Promise<boolean>;
-  projectManager?: ProjectManager;
   sessionId?: string;
   getCurrentSessionId?: () => string | undefined;
   getCommandOutputDirectory?: () => string | undefined;
@@ -356,7 +345,6 @@ export class ActionExecutor {
   private readonly files: AgentExecutorDeps['files'];
   private readonly resolveWorkspacePath: AgentExecutorDeps['resolveWorkspacePath'];
   private readonly confirmDangerousAction: AgentExecutorDeps['confirmDangerousAction'];
-  private readonly projectManager?: ProjectManager;
   private readonly sessionId?: string;
   private readonly logExploration?: (entry: ExplorationEvent) => void;
   private readonly toolsRegistry: ToolsRegistry;
@@ -381,7 +369,7 @@ export class ActionExecutor {
   private readonly onLiveCommandFinish?: AgentExecutorDeps['onLiveCommandFinish'];
   private readonly onLiveCommandRemove?: AgentExecutorDeps['onLiveCommandRemove'];
   private readonly onMetaToolCreated?: AgentExecutorDeps['onMetaToolCreated'];
-  private readonly onActivityTodosUpdated?: AgentExecutorDeps['onActivityTodosUpdated'];
+  private readonly turnTodos: TurnTodos;
   private readonly backgroundProcessRegistry?: AgentExecutorDeps['backgroundProcessRegistry'];
   private readonly peerAwareness?: AgentExecutorDeps['peerAwareness'];
   private readonly onPeerWarning?: AgentExecutorDeps['onPeerWarning'];
@@ -393,7 +381,6 @@ export class ActionExecutor {
   private cacheSearchResult(cacheKey: string, result: string): void {
     setBounded(this.searchCache, cacheKey, result, MAX_SEARCH_CACHE_ENTRIES);
   }
-  private todoActivityForCurrentTurn: ActivityTodo[] | null = null;
   private fffSearchProviderPromise: Promise<FFFSearchProvider> | null = null;
   private fffSearchWorkspaceRoot: string | null = null;
   private fffSearchIdleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -413,7 +400,6 @@ export class ActionExecutor {
     }
     this.resolveWorkspacePath = deps.resolveWorkspacePath;
     this.confirmDangerousAction = deps.confirmDangerousAction;
-    this.projectManager = deps.projectManager;
     this.sessionId = deps.sessionId;
     this.logExploration = deps.onExploration;
     this.toolsRegistry = deps.toolsRegistry ?? createToolsRegistry(deps.runtime.workspaceRoot, undefined, {
@@ -439,7 +425,10 @@ export class ActionExecutor {
     this.onLiveCommandFinish = deps.onLiveCommandFinish;
     this.onLiveCommandRemove = deps.onLiveCommandRemove;
     this.onMetaToolCreated = deps.onMetaToolCreated;
-    this.onActivityTodosUpdated = deps.onActivityTodosUpdated;
+    this.turnTodos = new TurnTodos(
+      contents => this.files.writeFile(TODO_ACTIVITY_STATE_PATH, contents),
+      deps.onActivityTodosUpdated,
+    );
     this.backgroundProcessRegistry = deps.backgroundProcessRegistry;
     this.peerAwareness = deps.peerAwareness;
     this.onPeerWarning = deps.onPeerWarning;
@@ -451,21 +440,16 @@ export class ActionExecutor {
     this.securityScanner = new SecurityScanner();
   }
 
-  private readonly resolvedTodoTitles = new Set<string>();
-
   getResolvedTodoTitles(): readonly string[] {
-    return [...this.resolvedTodoTitles];
+    return this.turnTodos.resolvedTitles();
   }
 
   beginTodoActivityTurn(): void {
-    this.resolvedTodoTitles.clear();
-    this.todoActivityForCurrentTurn = null;
+    this.turnTodos.beginTurn();
   }
 
   getPendingTodoTitles(): string[] {
-    return (this.todoActivityForCurrentTurn ?? [])
-      .filter(todo => todo.status === 'pending' || todo.status === 'in_progress')
-      .map(todo => todo.title ?? todo.content ?? '(untitled todo)');
+    return this.turnTodos.pendingTitles();
   }
 
   private createGoalManager(signal?: AbortSignal): GoalManager {
@@ -474,10 +458,6 @@ export class ActionExecutor {
       ...goalManagerContinuityOptions(this.runtime.goalContinuity),
       signal,
     });
-  }
-
-  private shouldDisplayToolOutput(): boolean {
-    return this.runtime.config.ui?.silentToolOutput !== true;
   }
 
   private async getFFFSearchProvider(): Promise<FFFSearchProvider> {
@@ -1123,7 +1103,7 @@ export class ActionExecutor {
       return action.file_path ? [action.file_path] : [];
     }
     if (action.type === 'todo_write') {
-      return ['.autohand/agents/tasks/todos.json'];
+      return [TODO_ACTIVITY_STATE_PATH];
     }
     return [];
   }
@@ -2031,7 +2011,7 @@ export class ActionExecutor {
         }
 
         let result: Awaited<ReturnType<typeof runCommand>>;
-        const liveCommandId = this.shouldDisplayToolOutput()
+        const liveCommandId = shouldDisplayToolOutput(this.runtime.config)
           && (!action.background || Boolean(this.onLiveCommandFinish && this.onLiveCommandRemove))
           ? this.onLiveCommandStart?.(cmdStr)
           : undefined;
@@ -2152,7 +2132,7 @@ export class ActionExecutor {
         const cmdStr = formatShellCommand(action.command, action.args, cwd);
         if (this.runtime.autoCommitPaths && /\bgit\b/i.test(cmdStr)) return 'Use the scoped Git tools during automatic commit; shell Git commands are disabled.';
         this.files.markShellCommand?.();
-        const commandId = this.shouldDisplayToolOutput()
+        const commandId = shouldDisplayToolOutput(this.runtime.config)
           && (!action.background || Boolean(this.onLiveCommandFinish && this.onLiveCommandRemove))
           ? this.onLiveCommandStart?.(cmdStr)
           : undefined;
@@ -2835,7 +2815,7 @@ export class ActionExecutor {
                 // Find the actual position by counting characters
                 console.log(chalk.yellow(`  ⚠ Edit ${i + 1}: Found match with normalized text (unicode chars differ)`));
                 // Extract the actual text from the original content
-                const actualOldString = this.extractMatchingText(newContent, normalizedContent, normalizedOld, normalizedIndex);
+                const actualOldString = this.extractMatchingText(newContent, normalizedOld, normalizedIndex);
                 if (actualOldString) {
                   firstIndex = newContent.indexOf(actualOldString);
                   if (firstIndex !== -1) {
@@ -2896,122 +2876,8 @@ export class ActionExecutor {
 
         return `No changes needed for ${action.file_path} (content identical)`;
       }
-      case 'todo_write': {
-        const todoPath = TODO_ACTIVITY_STATE_PATH;
-
-        // Validate tasks is an array
-        if (!Array.isArray(action.tasks)) {
-          console.log(chalk.yellow('⚠️ todo_write received invalid tasks (not an array), skipping'));
-          return 'todo_write skipped: tasks must be an array';
-        }
-
-        // Filter out null/undefined tasks and validate required fields
-        // LLM sends {content, status, activeForm} without id — auto-generate ids
-        const validTasks = action.tasks.filter((task: any) => {
-          if (!task) return false; // Skip null/undefined
-          const hasContent = !!(task.content || task.title);
-          return hasContent; // Only require content/title, not id
-        });
-
-        // Normalize tasks: LLM sends {content, status, activeForm} but we store {id, title, status, activeForm}
-        // Preserve any extra properties the task might have
-        const normalizedTasks = validTasks.map((task: any, index: number) => {
-          // Support both formats: {content, status, activeForm} and {id, title, status}
-          const content = task.content || task.title || '';
-          const title = content;
-
-          return {
-            ...task, // Preserve extra properties like priority, tags, etc.
-            id: task.id || `task-${Date.now()}-${index}`, // Auto-generate id if missing
-            title,
-            content, // Keep original content field
-            status: task.status || 'pending',
-            activeForm: task.activeForm || title,
-            description: task.description
-          };
-        });
-        // For todo_write, the LLM sends the COMPLETE updated list, not incremental updates
-        // So we replace the entire todo list instead of merging
-        const allTodos: ActivityTodo[] = normalizedTasks;
-
-        // Write back. Todos are agent state, not workspace edits: never surface
-        // todos.json as a modified file or the TUI renders a JSON diff.
-        await this.files.writeFile(todoPath, JSON.stringify(allTodos, null, 2));
-        const previousPending = new Set(this.getPendingTodoTitles());
-        for (const todo of allTodos) {
-          const title = todo.title ?? todo.content;
-          if (title && todo.status === 'completed' && previousPending.has(title)) this.resolvedTodoTitles.add(title);
-        }
-        this.todoActivityForCurrentTurn = allTodos;
-        const activitySurfaceHandled = this.onActivityTodosUpdated?.(allTodos) === true;
-        // Display summary with progress bar
-        const total = allTodos.length;
-
-        if (total === 0) {
-          if (!activitySurfaceHandled) {
-            console.log(chalk.dim('\n📋 Task list cleared'));
-            console.log();
-          }
-          return 'Task list cleared (0 tasks)';
-        }
-
-        const completedTasks = allTodos.filter((t: any) => t.status === 'completed');
-        const inProgress = allTodos.filter((t: any) => t.status === 'in_progress');
-        const pendingTasks = allTodos.filter((t: any) => t.status === 'pending');
-        const completed = completedTasks.length;
-        const pending = pendingTasks.length;
-
-        const percent = Math.round((completed / total) * 100);
-        const barWidth = 20;
-        const filled = Math.round((barWidth * percent) / 100);
-        const bar = '█'.repeat(filled) + '░'.repeat(barWidth - filled);
-
-        const titleOf = (task: Record<string, unknown>): string => {
-          const title = task.title ?? task.content;
-          return typeof title === 'string' && title.trim().length > 0 ? title : 'Untitled task';
-        };
-        const outputLines = [
-          chalk.cyan('\n📋 Task Progress:'),
-          `  ${chalk.green(bar)} ${percent}%`,
-          chalk.gray(`  ${completed} done · ${inProgress.length} in progress · ${pending} pending`)
-        ];
-
-        if (completedTasks.length > 0) {
-          outputLines.push('', chalk.green('  ✅ Completed Tasks:'));
-          for (const task of completedTasks) {
-            outputLines.push(chalk.green(`    ✓ ${titleOf(task)}`));
-          }
-        }
-
-        if (inProgress.length > 0) {
-          outputLines.push('', chalk.yellow('  🔄 Active Tasks:'));
-          for (const task of inProgress) {
-            outputLines.push(chalk.yellow(`    • ${titleOf(task)}`));
-          }
-        }
-
-        if (pendingTasks.length > 0) {
-          outputLines.push('', chalk.cyan('  ⏳ Pending Tasks:'));
-          for (const task of pendingTasks) {
-            outputLines.push(chalk.dim(`    ○ ${titleOf(task)}`));
-          }
-        }
-
-        if (!activitySurfaceHandled) {
-          console.log(`${outputLines.join('\n')}\n`);
-        }
-
-        // Structured payload lets the Ink TUI render a real task panel
-        // instead of treating this like plain tool output text.
-        const summary = `Updated task list: ${percent}% complete (${completed}/${total})`;
-        return JSON.stringify({
-          tasks: allTodos.map((task: Record<string, unknown>) => ({
-            title: titleOf(task),
-            status: typeof task.status === 'string' ? task.status : 'pending',
-          })),
-          summary,
-        });
-      }
+      case 'todo_write':
+        return this.turnTodos.replace(action.tasks);
       case 'save_memory': {
         if (!this.memoryManager) {
           return 'Memory manager not available';
@@ -4476,7 +4342,6 @@ export class ActionExecutor {
    */
   private extractMatchingText(
     originalContent: string,
-    normalizedContent: string,
     normalizedSearch: string,
     normalizedIndex: number
   ): string | null {

@@ -18,21 +18,17 @@ export type TurnOutcome =
   | {
       type: 'continue_with_tools';
       toolCalls: ToolCallRequest[];
-      thought?: string;
-      saveAssistantMessage: true;
     }
   | {
       type: 'repair';
       reason: TurnRepairReason;
       instruction: string;
-      saveAssistantMessage: false;
       partialResponse?: string;
     }
   | { type: 'refused'; response?: string }
   | {
       type: 'finish';
       response: string;
-      saveAssistantMessage: true;
     };
 
 export interface TurnOutcomeInput {
@@ -62,7 +58,6 @@ export function evaluateAssistantTurn(input: TurnOutcomeInput): TurnOutcome {
       reason: 'truncated_response',
       partialResponse: !toolCalls.length && !payload.malformedToolCall ? response || undefined : undefined,
       instruction: TRUNCATED_RESPONSE_INSTRUCTION,
-      saveAssistantMessage: false,
     };
   }
 
@@ -73,7 +68,7 @@ export function evaluateAssistantTurn(input: TurnOutcomeInput): TurnOutcome {
   if ((completion.finishReason === 'tool_calls' && !toolCalls.length)
     || payload.malformedToolCall) {
     return {
-      type: 'repair', reason: 'malformed_tool_call', saveAssistantMessage: false,
+      type: 'repair', reason: 'malformed_tool_call',
       instruction: 'The provider returned an incomplete tool call. Send a complete call with valid JSON object arguments.',
     };
   }
@@ -82,8 +77,6 @@ export function evaluateAssistantTurn(input: TurnOutcomeInput): TurnOutcome {
     return {
       type: 'continue_with_tools',
       toolCalls,
-      thought: payload.thought,
-      saveAssistantMessage: true,
     };
   }
 
@@ -92,13 +85,11 @@ export function evaluateAssistantTurn(input: TurnOutcomeInput): TurnOutcome {
       type: 'repair',
       reason: 'empty_no_tool_response',
       instruction: EMPTY_NO_TOOL_INSTRUCTION,
-      saveAssistantMessage: false,
     };
   }
 
   return {
     type: 'finish',
     response,
-    saveAssistantMessage: true,
   };
 }

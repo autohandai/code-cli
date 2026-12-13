@@ -294,7 +294,11 @@ export class AgentRegistry {
                 return;
             }
 
-            const files = await fs.readdir(dir);
+            // The packaged catalog is fixed; editor backups and sync-conflict copies
+            // in a distribution directory must never become advertised built-ins.
+            const files = source === 'builtin'
+                ? BUILTIN_AGENT_NAMES.map(name => name + '.md')
+                : await fs.readdir(dir);
 
             for (const file of files) {
                 const filePath = path.join(dir, file);

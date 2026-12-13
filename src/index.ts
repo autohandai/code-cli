@@ -463,7 +463,7 @@ program
   .option('--dry-run', 'Preview actions without applying mutations', false)
   .option('-d, --debug', 'Enable debug output (verbose logging)', false)
   .option('--model <model>', 'Override the configured LLM model')
-  .option('--config <path>', 'Path to config file (default ~/.autohand/config.json)')
+  .option('--config <path>', 'Path to Code configuration or an Assembly factory YAML manifest')
   .option('--temperature <value>', 'Sampling temperature', parseFloat)
   .option('--thinking [level]', 'Set thinking/reasoning depth (none, normal, extended)')
   .option('--unrestricted', 'Run without any approval prompts (use with caution)', false)
@@ -556,6 +556,12 @@ program
     '',
   ].join('\n'))
   .action(async (positionalPrompt: string | undefined, opts: RootCliOptions) => {
+    if (opts.config && /\.ya?ml$/i.test(opts.config)) {
+      const { launchFactoryConfig } = await import('./commands/factoryConfig.js');
+      const hasAgentArguments = positionalPrompt !== undefined || program.options.some(option =>
+        option.attributeName() !== 'config' && program.getOptionValueSource(option.attributeName()) === 'cli');
+      if (await launchFactoryConfig(opts.config, hasAgentArguments)) return;
+    }
     // Clear screen immediately for Cursor-like behavior (before any output)
     if (
       process.stdout.isTTY
