@@ -31,6 +31,9 @@ The turn starts in `InstructionRunner`. `ReactLoopRunner` requests a provider re
 - Filesystem conflict copies in a distribution directory appeared as additional built-in agents, pushing startup beyond the established 8,000-token estimate. Built-ins now load from the same canonical names reserved by the extension registry. User and external directories retain open discovery.
 - Two first-run writers could replace one another's persistent identity. `deviceId.concurrent.test.ts` checks the returned values, on-disk identity and cleanup across processes.
 - `response-completion.tuistory.test.ts` inspects provider request history, advertised tools and the workspace. It verifies that a rejected blind retry cannot write a file and that the next eligible request regains tools. `loopTransitions.test.ts` separately covers the text-protocol reminder and native protocol paths.
+- Interactive greetings enter the same ReAct loop as other instructions. The retired tool-free chat handler had no production caller. The adaptive greeting terminal scenarios inspect the requests from the shared path.
+- Direct tool execution and hook-updated input share one schema checker. Hook input requires plain records. The direct execution boundary also accepts class instances. Both paths validate required properties on array items.
+- Auto-research tool dispatch owns experiment hook ordering. The executor integration test initializes a Git workspace, checks the recorded metric, and replays the baseline through the public tool entry point.
 - Local tests use scripted providers. Live-provider behavior, remote CI and published binaries require their own observations.
 
 ## How the inventory was built

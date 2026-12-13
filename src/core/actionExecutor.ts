@@ -104,8 +104,8 @@ import {
   shouldPromptForToolPermission,
   searchToolDefinitions,
   type ToolDefinition,
-  type ToolParameter,
 } from './toolManager.js';
+import { matchesToolParameter } from './toolParameterValidation.js';
 import type { FFFSearchProvider } from '../search/fffSearchProvider.js';
 import { NO_DAEMON_MESSAGE } from '../runtime/noDaemon.js';
 import { ToolsRegistry, createToolsRegistry, type MetaToolDefinition } from './toolsRegistry.js';
@@ -127,16 +127,14 @@ import { GoalManager } from '../goals/GoalManager.js';
 import { goalManagerContinuityOptions } from '../goals/GoalContinuity.js';
 import { parseGoalStatus, type GoalMutationResult, type GoalState } from '../goals/types.js';
 import { GOAL_FEATURE_DISABLED_MESSAGE, isGoalFeatureEnabled } from '../goals/feature.js';
-import { initExperiment, runExperiment, logExperiment } from '../autoresearch/tools.js';
-import { replayExperiment } from '../autoresearch/replay.js';
 import {
-  compareExperiments,
-  getAutoresearchHistory,
-  getParetoExperiments,
-  pinExperiment,
-  pruneArtifacts,
-  rescoreExperiments,
-} from '../autoresearch/analysis.js';
+  executeInitExperiment,
+  executeRunExperiment,
+  executeLogExperiment,
+  executeReplayExperiment,
+  executeAnalyzeExperiments,
+  type AutoresearchToolHook,
+} from '../autoresearch/agentTools.js';
 import { AgentRegistry } from './agents/AgentRegistry.js';
 import {
   isGitMutationCommand,
@@ -203,15 +201,7 @@ export interface ActionExecutorOptions {
     reviewError?: string;
   }) => Promise<void>;
   /** Callback to fire auto-research lifecycle hook events. */
-  onAutoresearchHook?: (event: string, context: {
-    tool?: string;
-    args?: Record<string, unknown>;
-    output?: string;
-    success?: boolean;
-    error?: string;
-    attemptId?: string;
-    decision?: string;
-  }) => Promise<void>;
+  onAutoresearchHook?: AutoresearchToolHook;
   onPrepareGoalActivation?: () => (() => void);
   onGoalActivated?: (goal: GoalState) => void | Promise<void>;
   /** Callback to fire after a goal objective has been created. */
@@ -359,7 +349,6 @@ export class ActionExecutor {
   private readonly plansCreatedThisSession = new Set<string>();
   private readonly onPermissionRequest?: AgentExecutorDeps['onPermissionRequest'];
   private readonly onReviewHook?: AgentExecutorDeps['onReviewHook'];
-  private readonly onAutoresearchHook?: AgentExecutorDeps['onAutoresearchHook'];
   private readonly onGoalWrittenCompleted?: AgentExecutorDeps['onGoalWrittenCompleted'];
   private readonly onGoalActivated?: AgentExecutorDeps['onGoalActivated'];
   private readonly onModalPause?: AgentExecutorDeps['onModalPause'];
@@ -415,7 +404,6 @@ export class ActionExecutor {
     this.onPlanCreated = deps.onPlanCreated;
     this.onPermissionRequest = deps.onPermissionRequest;
     this.onReviewHook = deps.onReviewHook;
-    this.onAutoresearchHook = deps.onAutoresearchHook;
     this.onGoalWrittenCompleted = deps.onGoalWrittenCompleted;
     this.onGoalActivated = deps.onGoalActivated;
     this.onModalPause = deps.onModalPause;
@@ -719,7 +707,7 @@ export class ActionExecutor {
     }
 
     for (const [name, schema] of Object.entries(parameters.properties)) {
-      if (values[name] !== undefined && !this.matchesToolParameter(values[name], schema)) {
+      if (values[name] !== undefined && !matchesToolParameter(values[name], schema)) {
         const error = `${action.type} requires "${name}" to be ${schema.type}.`;
         return {
           success: false,
@@ -730,59 +718,6 @@ export class ActionExecutor {
       }
     }
     return undefined;
-  }
-
-  private matchesToolParameter(value: unknown, schema: ToolParameter): boolean {
-    if (schema.enum && (typeof value !== 'string' || !schema.enum.includes(value))) {
-      return false;
-    }
-    switch (schema.type) {
-      case 'string':
-        return typeof value === 'string';
-      case 'number':
-        return typeof value === 'number' && Number.isFinite(value);
-      case 'integer':
-        return typeof value === 'number' && Number.isInteger(value);
-      case 'boolean':
-        return typeof value === 'boolean';
-      case 'array':
-        return Array.isArray(value) && (schema.items === undefined
-          || value.every(item => this.matchesToolArrayItem(item, schema.items!)));
-      case 'object':
-        return value !== null && typeof value === 'object' && !Array.isArray(value);
-      default:
-        return false;
-    }
-  }
-
-  private matchesToolArrayItem(
-    value: unknown,
-    schema: NonNullable<ToolParameter['items']>,
-  ): boolean {
-    if (schema.enum && (typeof value !== 'string' || !schema.enum.includes(value))) {
-      return false;
-    }
-    if (schema.type === 'object') {
-      if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-        return false;
-      }
-      const record = value as Record<string, unknown>;
-      const objectSchema = schema as {
-        properties?: Record<string, ToolParameter>;
-        required?: string[];
-      };
-      if ((objectSchema.required ?? []).some(name => record[name] === undefined || record[name] === null)) {
-        return false;
-      }
-      return Object.entries(objectSchema.properties ?? {}).every(([name, property]) =>
-        record[name] === undefined || this.matchesToolParameter(record[name], property)
-      );
-    }
-    return this.matchesToolParameter(value, {
-      type: schema.type,
-      description: schema.description ?? '',
-      enum: schema.enum,
-    });
   }
 
   private recordToolFailure(
@@ -3271,19 +3206,19 @@ export class ActionExecutor {
         return this.executeBrowserTool(action);
       }
       case 'init_experiment': {
-        return this.executeInitExperiment(action, context?.signal);
+        return executeInitExperiment(this.runtime.workspaceRoot, action, this.deps.onAutoresearchHook, context?.signal);
       }
       case 'run_experiment': {
-        return this.executeRunExperiment(action, context?.signal);
+        return executeRunExperiment(this.runtime.workspaceRoot, action, this.deps.onAutoresearchHook, context?.signal);
       }
       case 'log_experiment': {
-        return this.executeLogExperiment(action);
+        return executeLogExperiment(this.runtime.workspaceRoot, action, this.deps.onAutoresearchHook);
       }
       case 'replay_experiment': {
-        return this.executeReplayExperiment(action, context?.signal);
+        return executeReplayExperiment(this.runtime.workspaceRoot, action, this.deps.onAutoresearchHook, context?.signal);
       }
       case 'analyze_experiments': {
-        return this.executeAnalyzeExperiments(action);
+        return executeAnalyzeExperiments(this.runtime.workspaceRoot, action, this.deps.onAutoresearchHook);
       }
       default: {
         // Check if this is a dynamic meta-tool
@@ -3486,152 +3421,6 @@ export class ActionExecutor {
       const output = `Review failed: ${message}`;
       return this.recordToolFailure(capture, 'operational', message, output);
     }
-  }
-
-  private async executeInitExperiment(
-    action: Extract<AgentAction, { type: 'init_experiment' }>,
-    signal?: AbortSignal
-  ): Promise<string> {
-    const result = await initExperiment(this.runtime.workspaceRoot, {
-      name: action.name,
-      metricName: action.metricName,
-      metricUnit: action.metricUnit,
-      direction: action.direction,
-      measureScript: action.measureScript,
-      maxIterations: action.maxIterations,
-      timeoutMs: action.timeoutMs,
-      filesInScope: action.filesInScope,
-      checksScript: action.checksScript,
-      subagents: action.subagents,
-      secondaryObjectives: action.secondaryObjectives,
-      constraints: action.constraints,
-      sampling: action.sampling,
-      retention: action.retention,
-      environmentAllowlist: action.environmentAllowlist,
-    }, signal);
-    await this.onAutoresearchHook?.('autoresearch:init', {
-      tool: 'init_experiment',
-      args: action as unknown as Record<string, unknown>,
-      output: result.message,
-      success: result.success,
-    });
-    if (!result.success) throw new Error(result.message);
-    return result.message;
-  }
-
-  private async executeRunExperiment(
-    action: Extract<AgentAction, { type: 'run_experiment' }>,
-    signal?: AbortSignal
-  ): Promise<string> {
-    const args = action as unknown as Record<string, unknown>;
-    await this.onAutoresearchHook?.('autoresearch:before', { tool: 'run_experiment', args });
-    const result = await runExperiment(this.runtime.workspaceRoot, action.description, signal);
-    await this.onAutoresearchHook?.('autoresearch:run', {
-      tool: 'run_experiment', args, output: result.output,
-      success: result.success && !result.checksFailed, error: result.error,
-    });
-    await this.onAutoresearchHook?.('autoresearch:after', {
-      tool: 'run_experiment', args, output: result.output,
-      success: result.success && !result.checksFailed, error: result.error,
-    });
-    if (!result.success) throw new Error(result.error ?? 'run_experiment failed');
-    if (result.decision) {
-      await this.onAutoresearchHook?.('autoresearch:decision', {
-        tool: 'run_experiment',
-        args,
-        output: result.output,
-        success: result.decision.outcome === 'accepted',
-        attemptId: result.attemptId,
-        decision: result.decision.outcome,
-      });
-      const nextStep = result.decision.outcome === 'accepted'
-        ? `Commit the retained candidate, then call log_experiment with attemptId '${result.attemptId}' and the commit hash.`
-        : `The candidate was reverted. Call log_experiment with attemptId '${result.attemptId}'; its persisted decision cannot be overridden.`;
-      return `${result.output}\n\n${nextStep}`;
-    }
-    return `Metric: ${result.metric}\n\n${result.output}`;
-  }
-
-  private async executeLogExperiment(action: Extract<AgentAction, { type: 'log_experiment' }>): Promise<string> {
-    const result = await logExperiment(this.runtime.workspaceRoot, action);
-    await this.onAutoresearchHook?.('autoresearch:log', {
-      tool: 'log_experiment', args: action as unknown as Record<string, unknown>,
-      output: result.summary, success: result.success, error: result.error,
-    });
-    if (!result.success) throw new Error(result.error ?? 'log_experiment failed');
-    return result.summary ?? 'Experiment logged.';
-  }
-
-  private async executeReplayExperiment(
-    action: Extract<AgentAction, { type: 'replay_experiment' }>,
-    signal?: AbortSignal
-  ): Promise<string> {
-    const args = action as unknown as Record<string, unknown>;
-    await this.onAutoresearchHook?.('autoresearch:before', { tool: 'replay_experiment', args });
-    const result = await replayExperiment(this.runtime.workspaceRoot, action.attemptId, {
-      evaluator: action.evaluator,
-      signal,
-    });
-    await this.onAutoresearchHook?.('autoresearch:replay', {
-      tool: 'replay_experiment',
-      args,
-      output: JSON.stringify(result),
-      success: result.success,
-      error: result.error,
-      attemptId: action.attemptId,
-      decision: result.decision?.outcome,
-    });
-    await this.onAutoresearchHook?.('autoresearch:after', {
-      tool: 'replay_experiment', args, output: JSON.stringify(result), success: result.success, error: result.error,
-    });
-    if (!result.success) throw new Error(result.error ?? 'replay_experiment failed');
-    return JSON.stringify(result, null, 2);
-  }
-
-  private async executeAnalyzeExperiments(
-    action: Extract<AgentAction, { type: 'analyze_experiments' }>
-  ): Promise<string> {
-    let result: unknown;
-    switch (action.operation) {
-      case 'history':
-        result = await getAutoresearchHistory(this.runtime.workspaceRoot);
-        break;
-      case 'rescore':
-        result = await rescoreExperiments(this.runtime.workspaceRoot, {
-          attemptId: action.attemptId,
-          all: action.all,
-        });
-        await this.onAutoresearchHook?.('autoresearch:rescore', {
-          tool: 'analyze_experiments', args: action as unknown as Record<string, unknown>, output: JSON.stringify(result), success: true,
-        });
-        break;
-      case 'compare':
-        if (!action.attemptId || !action.otherAttemptId) {
-          throw new Error('compare requires attemptId and otherAttemptId.');
-        }
-        result = await compareExperiments(this.runtime.workspaceRoot, action.attemptId, action.otherAttemptId);
-        break;
-      case 'pareto':
-        result = await getParetoExperiments(this.runtime.workspaceRoot);
-        break;
-      case 'pin':
-      case 'unpin':
-        if (!action.attemptId) throw new Error(`${action.operation} requires attemptId.`);
-        result = await pinExperiment(this.runtime.workspaceRoot, action.attemptId, action.operation === 'pin');
-        break;
-      case 'prune': {
-        const confirmed = action.yes === true;
-        result = await pruneArtifacts(this.runtime.workspaceRoot, {
-          dryRun: confirmed ? action.dryRun === true : true,
-          includeProtected: true,
-        });
-        await this.onAutoresearchHook?.('autoresearch:prune', {
-          tool: 'analyze_experiments', args: action as unknown as Record<string, unknown>, output: JSON.stringify(result), success: true,
-        });
-        break;
-      }
-    }
-    return JSON.stringify(result, null, 2);
   }
 
   private pickText(...values: Array<unknown>): string | undefined {

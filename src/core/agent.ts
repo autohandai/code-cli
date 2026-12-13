@@ -52,7 +52,7 @@ const ACCOUNT_PLAN_REFRESH_MS = 30_000;
 import { safePrompt } from '../utils/prompt.js';
 import { t } from '../i18n/index.js';
 import { maybeOfferAutohandAISwitch } from '../commands/login.js';
-import { getFeatureState, isAwsBedrockProviderEnabled } from '../features/featureRegistry.js';
+import { getFeatureState } from '../features/featureRegistry.js';
 import type { RemoteFeatureFlagManager } from '../features/RemoteFeatureFlagManager.js';
 import type { LLMProvider } from '../providers/LLMProvider.js';
 import { ApiError, readStorageCapacityError, waitForProviderRetry } from '../providers/errors.js';
@@ -154,7 +154,6 @@ import { BackgroundProcessRegistry } from './agent/BackgroundProcessRegistry.js'
 import { ProviderConfigManager } from './agent/ProviderConfigManager.js';
 import { ReactionParser } from './agent/ReactionParser.js';
 import { ShellSuggestionProvider } from './agent/ShellSuggestionProvider.js';
-import { SimpleChatHandler, type SimpleChatAgent } from './agent/SimpleChatHandler.js';
 import { ModalDepth, TurnActivity } from './agent/TurnActivity.js';
 import {
   isPromptCachingEnabled as resolvePromptCachingEnabled,
@@ -446,7 +445,6 @@ export class AutohandAgent {
   private mentionResolver!: MentionResolver;
   private providerConfigManager!: ProviderConfigManager;
   private reactionParser!: ReactionParser;
-  private simpleChatHandler!: SimpleChatHandler;
   private readonly promptCacheToolSet = new PromptCacheToolSet();
   private turnActivityState?: TurnActivity;
   private get turnActivity(): TurnActivity {
@@ -1091,30 +1089,8 @@ export class AutohandAgent {
     return createAgentInstructionsFile(this.createProjectOperationsHost());
   }
 
-  /**
-   * Detect if instruction is simple chat that doesn't need tools
-   * Fast path for conversational responses
-   */
-  private isSimpleChat(instruction: string): boolean {
-    return this.getSimpleChatHandler().isSimpleChat(instruction);
-  }
-
-  private getSimpleChatHandler(): SimpleChatHandler {
-    if (!this.simpleChatHandler) {
-      this.simpleChatHandler = new SimpleChatHandler(this as unknown as SimpleChatAgent);
-    }
-    return this.simpleChatHandler;
-  }
-
   private isPromptCachingEnabled(): boolean {
     return resolvePromptCachingEnabled(this.runtime.config, this.featureFlagManager, this.activeProvider);
-  }
-
-  /**
-   * Handle simple chat without spinner/tools (fast path)
-   */
-  private async handleSimpleChat(instruction: string): Promise<boolean> {
-    return this.getSimpleChatHandler().handle(instruction);
   }
 
   async runInstruction(instruction: string, options?: RunInstructionOptions): Promise<boolean> {
@@ -2923,22 +2899,6 @@ export class AutohandAgent {
   private async injectSessionBootstrap(): Promise<void> {
     return injectAgentSessionBootstrap(this as unknown as AgentContextRuntimeHost);
   }
-
-  private availableProviders(): ProviderName[] {
-    const providers: ProviderName[] = [];
-    if (this.runtime.config.openrouter) providers.push('openrouter');
-    if (this.runtime.config.anthropic) providers.push('anthropic');
-    if (this.runtime.config.ollama) providers.push('ollama');
-    if (this.runtime.config.llamacpp) providers.push('llamacpp');
-    if (this.runtime.config.openai) providers.push('openai');
-    if (this.runtime.config.mlx) providers.push('mlx');
-    if (this.runtime.config.llmgateway) providers.push('llmgateway');
-    if (this.runtime.config.zai) providers.push('zai');
-    if (this.runtime.config.sakana) providers.push('sakana');
-    if (this.runtime.config.bedrock && isAwsBedrockProviderEnabled(this.runtime.config)) providers.push('bedrock');
-    return providers.length ? providers : ['openrouter'];
-  }
-
 
   private getNotificationGuards() {
     return getAgentNotificationGuards(this as unknown as AgentSessionAccountingHost);

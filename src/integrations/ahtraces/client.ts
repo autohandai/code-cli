@@ -3,6 +3,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { existsSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import type { LoadedConfig } from '../../types.js';
+import { selectedAccountId } from '../../auth/accountSelection.js';
 import { AUTOHAND_HOME } from '../../constants.js';
 import { getOrCreateCodingAgentDeviceId } from '../../sync/CodingAgentControlPlane.js';
 import { killAfter } from '../../utils/processTimeout.js';
@@ -122,6 +123,7 @@ export interface AhTracesSettings {
   discoveryMap: boolean;
   pollIntervalMs?: number;
   apiBaseUrl: string;
+  accountId?: string;
   authToken?: string;
   deviceId: string;
 }
@@ -291,6 +293,7 @@ export function createAhTracesSettings(
     || environment.AUTOHAND_API_URL?.trim()
     || DEFAULT_API_BASE_URL;
   const apiBaseUrl = normalizeTraceApiBaseUrl(configuredApi);
+  const accountId = cloudSync ? selectedAccountId(config, environment) : undefined;
   const authToken = cloudSync
     ? config.auth?.token?.trim() || environment.AUTOHAND_API_KEY?.trim()
     : undefined;
@@ -305,6 +308,7 @@ export function createAhTracesSettings(
       ? {}
       : { pollIntervalMs: config.traces.pollIntervalMs }),
     apiBaseUrl,
+    ...(accountId ? { accountId } : {}),
     ...(authToken ? { authToken } : {}),
     deviceId,
   };

@@ -11,8 +11,11 @@
  */
 type AccountChoiceSource = { api?: { accountId?: string } };
 
-export function selectedAccountId(config?: AccountChoiceSource): string | undefined {
-  const fromEnv = process.env.AUTOHAND_ACCOUNT_ID?.trim();
+export function selectedAccountId(
+  config?: AccountChoiceSource,
+  environment: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+  const fromEnv = environment.AUTOHAND_ACCOUNT_ID?.trim();
   if (fromEnv) return fromEnv;
   const saved = config?.api?.accountId?.trim();
   return saved || undefined;

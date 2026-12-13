@@ -422,18 +422,6 @@ describe('agent startup and active input UI', () => {
     expect(agent.permissionManager.setMode).toHaveBeenCalledWith('restricted');
   });
 
-  it('availableProviders includes configured Sakana provider', () => {
-    const agent = Object.create(AutohandAgent.prototype) as any;
-    agent.runtime = {
-      config: {
-        openrouter: { apiKey: 'openrouter-key', model: 'openrouter/auto' },
-        sakana: { apiKey: 'sakana-key', model: 'fugu' },
-      },
-    };
-
-    expect((agent as any).availableProviders()).toEqual(['openrouter', 'sakana']);
-  });
-
   it('resolveWorkspacePath allows absolute paths inside additional directories', () => {
     const agent = Object.create(AutohandAgent.prototype) as any;
     const workspaceRoot = mkdtempSync(join(tmpdir(), 'autohand-agent-workspace-'));
@@ -2006,39 +1994,6 @@ describe('agent startup and active input UI', () => {
     }
   });
 
-  it('classifies whole-message pleasantries as simple chat', () => {
-    const agent = Object.create(AutohandAgent.prototype) as any;
-    expect((agent as any).isSimpleChat('hello')).toBe(true);
-    expect((agent as any).isSimpleChat('hey!')).toBe(true);
-    expect((agent as any).isSimpleChat('good morning')).toBe(true);
-    expect((agent as any).isSimpleChat('thanks')).toBe(true);
-    expect((agent as any).isSimpleChat('bye')).toBe(true);
-    expect((agent as any).isSimpleChat('how are you?')).toBe(true);
-  });
-
-  it('does not fast-path requests that merely open with a pleasantry', () => {
-    const agent = Object.create(AutohandAgent.prototype) as any;
-    // The fast path is anchored: the whole message must be the pleasantry, so
-    // a greeting followed by an actual request still goes through the full
-    // ReAct loop rather than being answered without tools.
-    expect((agent as any).isSimpleChat('hello there')).toBe(false);
-    expect((agent as any).isSimpleChat('tell me a joke')).toBe(false);
-    expect((agent as any).isSimpleChat('say something funny')).toBe(false);
-    expect((agent as any).isSimpleChat('hi, can you read config.ts')).toBe(false);
-  });
-
-  it('does not classify time-sensitive requests as simple chat', () => {
-    const agent = Object.create(AutohandAgent.prototype) as any;
-    expect((agent as any).isSimpleChat("what's the weather today in lisbon")).toBe(false);
-    expect((agent as any).isSimpleChat('latest ai news')).toBe(false);
-  });
-
-  it('does not classify coding requests as simple chat', () => {
-    const agent = Object.create(AutohandAgent.prototype) as any;
-    expect((agent as any).isSimpleChat('fix the failing test in parser.ts')).toBe(false);
-    expect((agent as any).isSimpleChat('search for TODO comments')).toBe(false);
-  });
-
   it('routes casual prompts through runInstruction in interactive loop', async () => {
     const agent = Object.create(AutohandAgent.prototype) as any;
     const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -2067,7 +2022,6 @@ describe('agent startup and active input UI', () => {
     agent.flushMcpStartupSummaryIfPending = vi.fn();
     agent.printUserInstructionToChatLog = vi.fn();
     agent.runInstruction = vi.fn(async () => true);
-    agent.handleSimpleChat = vi.fn(async () => true);
     agent.ensureStdinReady = vi.fn();
     agent.runtime = {
       config: {
@@ -2121,7 +2075,6 @@ describe('agent startup and active input UI', () => {
     try {
       await (agent as any).runInteractiveLoop();
       expect(agent.runInstruction).toHaveBeenCalledWith('cool work on the ui');
-      expect(agent.handleSimpleChat).not.toHaveBeenCalled();
     } finally {
       logSpy.mockRestore();
     }

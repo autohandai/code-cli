@@ -1,3 +1,4 @@
+import { isPlainToolObject, matchesToolParameter } from './toolParameterValidation.js';
 import { formatShellCommand } from '../utils/shellExecution.js';
 import { describeUnattendedApproval, summarizeUnattendedApprovals, UnattendedApprovalTracker } from '../permissions/unattended.js';
 /**
@@ -3256,7 +3257,7 @@ export class ToolManager {
   }
 
   private assertValidPermissionContext(context: unknown): asserts context is PermissionContext {
-    if (!this.isPlainObject(context) || typeof context.tool !== 'string' || context.tool.length === 0) {
+    if (!isPlainToolObject(context) || typeof context.tool !== 'string' || context.tool.length === 0) {
       throw new Error('Permission context is malformed.');
     }
     if (context.command !== undefined && typeof context.command !== 'string') {
@@ -3282,13 +3283,13 @@ export class ToolManager {
     event: 'pre-tool' | 'permission-request',
   ): asserts result is HookExecutionResult {
     const label = event === 'pre-tool' ? 'Pre-tool' : 'Permission-request';
-    if (!this.isPlainObject(result) || typeof result.success !== 'boolean') {
+    if (!isPlainToolObject(result) || typeof result.success !== 'boolean') {
       throw new Error(`${label} hook returned a malformed execution result.`);
     }
     if (result.blockingError === true || result.exitCode === 2) {
       throw new Error(typeof result.error === 'string' ? result.error : `${label} hook blocked execution.`);
     }
-    if (!this.isPlainObject(result.hook)
+    if (!isPlainToolObject(result.hook)
       || result.hook.event !== event
       || typeof result.hook.command !== 'string') {
       throw new Error(`${label} hook returned a malformed hook definition.`);
@@ -3321,7 +3322,7 @@ export class ToolManager {
     response: unknown,
     label = 'Pre-tool',
   ): asserts response is NonNullable<HookExecutionResult['response']> {
-    if (!this.isPlainObject(response)) {
+    if (!isPlainToolObject(response)) {
       throw new Error(`${label} hook returned a malformed response.`);
     }
     if (response.decision !== undefined
@@ -3336,7 +3337,7 @@ export class ToolManager {
         throw new Error(`${label} hook returned a malformed ${field}.`);
       }
     }
-    if (response.updatedInput !== undefined && !this.isPlainObject(response.updatedInput)) {
+    if (response.updatedInput !== undefined && !isPlainToolObject(response.updatedInput)) {
       throw new Error(`${label} hook returned malformed updated input.`);
     }
   }
@@ -3371,66 +3372,11 @@ export class ToolManager {
     }
     if (changed && unexpected.length) throw new Error(`${subject} contains unsupported fields.${unexpectedDetail}`);
     for (const [name, schema] of Object.entries(parameters.properties)) {
-      if (args[name] !== undefined && !this.matchesParameterSchema(args[name], schema)) {
+      if (args[name] !== undefined && !matchesToolParameter(args[name], schema, isPlainToolObject)) {
         const detail = schema.properties && schema.description ? ` ${schema.description}` : '';
         throw new Error(`${subject} has an invalid value for '${name}'.${detail}${unexpectedDetail}`);
       }
     }
-  }
-
-  private matchesParameterSchema(value: unknown, schema: ToolParameter): boolean {
-    if (schema.enum && (!schema.enum.includes(String(value)) || typeof value !== 'string')) {
-      return false;
-    }
-    switch (schema.type) {
-      case 'string':
-        return typeof value === 'string';
-      case 'number':
-      case 'integer':
-        return typeof value === 'number'
-          && Number.isFinite(value)
-          && (schema.type !== 'integer' || Number.isInteger(value));
-      case 'boolean':
-        return typeof value === 'boolean';
-      case 'array':
-        return Array.isArray(value) && (schema.items === undefined
-          || value.every(item => this.matchesItemSchema(item, schema.items!)));
-      case 'object':
-        return this.isPlainObject(value);
-      default:
-        return false;
-    }
-  }
-
-  private matchesItemSchema(
-    value: unknown,
-    schema: NonNullable<ToolParameter['items']>
-  ): boolean {
-    if (schema.enum && (!schema.enum.includes(String(value)) || typeof value !== 'string')) {
-      return false;
-    }
-    if (schema.type === 'object') {
-      if (!this.isPlainObject(value)) {
-        return false;
-      }
-      const objectSchema = schema as {
-        properties?: Record<string, ToolParameter>;
-        required?: string[];
-      };
-      for (const required of objectSchema.required ?? []) {
-        if (value[required] === undefined || value[required] === null) {
-          return false;
-        }
-      }
-      return Object.entries(objectSchema.properties ?? {}).every(([name, property]) =>
-        value[name] === undefined || this.matchesParameterSchema(value[name], property)
-      );
-    }
-    return this.matchesParameterSchema(value, {
-      type: schema.type,
-      description: schema.description ?? '',
-      enum: schema.enum,
-    });
   }
 
   private resolveLegacyToolName(call: ToolCallRequest): ToolCallRequest {
@@ -3492,14 +3438,6 @@ export class ToolManager {
       path: context.path,
       command: context.command ? formatShellCommand(context.command, context.args) : undefined,
     };
-  }
-
-  private isPlainObject(value: unknown): value is Record<string, unknown> {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) {
-      return false;
-    }
-    const prototype = Object.getPrototypeOf(value);
-    return prototype === Object.prototype || prototype === null;
   }
 
   private assertNotAborted(signal?: AbortSignal): void {
@@ -3651,7 +3589,7 @@ export class ToolManager {
   }
 
   private normalizeToolOutcome(outcome: ToolActionOutcome): ToolActionOutcome {
-    if (!this.isPlainObject(outcome) || typeof outcome.success !== 'boolean') {
+    if (!isPlainToolObject(outcome) || typeof outcome.success !== 'boolean') {
       throw new Error('Tool executor returned a malformed outcome.');
     }
     if (outcome.imagePaths !== undefined && (!Array.isArray(outcome.imagePaths)

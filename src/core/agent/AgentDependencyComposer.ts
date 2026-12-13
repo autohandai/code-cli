@@ -124,7 +124,6 @@ import { BackgroundProcessRegistry } from './BackgroundProcessRegistry.js';
 import { ProviderConfigManager } from './ProviderConfigManager.js';
 import { ReactionParser } from './ReactionParser.js';
 import { ShellSuggestionProvider } from './ShellSuggestionProvider.js';
-import { SimpleChatHandler, type SimpleChatAgent } from './SimpleChatHandler.js';
 import { McpStartupCoordinator } from './McpStartupCoordinator.js';
 import { MentionResolver } from './MentionResolver.js';
 import { AutoReportManager } from '../../reporting/AutoReportManager.js';
@@ -543,7 +542,6 @@ export function initializeAgentDependencies(
       getLlm: () => host.llm,
       getParallelismLimit: () => host.getParallelismLimit(),
     });
-    host.simpleChatHandler = new SimpleChatHandler(host as unknown as SimpleChatAgent);
     const enabledToolDefinitions = DEFAULT_TOOL_DEFINITIONS.filter(definition => !PEER_TOOL_NAMES.has(definition.name)
       || isPeerCommunicationAvailable(runtime.config.sessions?.communication));
     const featureGatedToolDefinitions = isGoalFeatureEnabled(runtime.config)
