@@ -204,6 +204,19 @@ function parseMarkdownAgent(content: string): {
     };
 }
 
+async function isDuplicateBuiltin(filePath: string): Promise<boolean> {
+    // Folder sync can restore a previous build as e.g. "planner 2.md".
+    const original = filePath.replace(/ (?:[2-9]|[1-9]\d+)(\.(?:md|markdown|json))$/u, '$1');
+    if (original === filePath) return false;
+
+    try {
+        const [canonical, candidate] = await Promise.all([fs.readFile(original), fs.readFile(filePath)]);
+        return canonical.equals(candidate);
+    } catch {
+        return false;
+    }
+}
+
 export class AgentRegistry {
     private static instance: AgentRegistry;
     private agents: Map<string, AgentDefinition> = new Map();
@@ -302,6 +315,9 @@ export class AgentRegistry {
                 // Check if it's a file, not a directory
                 const stat = await fs.stat(filePath).catch(() => null);
                 if (!stat?.isFile()) {
+                    continue;
+                }
+                if (source === 'builtin' && await isDuplicateBuiltin(filePath)) {
                     continue;
                 }
 

@@ -6,7 +6,7 @@
 import React, { memo, useMemo } from 'react';
 import { Box, Text } from 'ink';
 import { useTheme } from '../theme/ThemeContext.js';
-import { getRankedSlashCommandMatches } from '../inputPrompt.js';
+import { getRankedSlashCommandMatches, getRankedSubcommandMatches } from '../inputPrompt.js';
 import { useFooterRowWidth } from './FullScreenFrame.js';
 import type { SlashCommand } from '../../core/slashCommandTypes.js';
 import { truncateVisible } from './dropdownText.js';
@@ -130,6 +130,7 @@ export function buildSubcommandSuggestions(
 
   const cmdPart = trimmed.slice(0, spaceIdx).toLowerCase();
   const subSeed = trimmed.slice(spaceIdx + 1).toLowerCase().trim();
+  if (subSeed && /\s$/u.test(trimmed)) return [];
 
   const parent = slashCommands.find(
     (cmd) => cmd.command.toLowerCase() === cmdPart
@@ -152,10 +153,7 @@ export function buildSubcommandSuggestions(
     return parent ? [] : null;
   }
 
-  const matches = parent.subcommands
-    .filter((sub) =>
-      subSeed === '' ? true : sub.name.toLowerCase().startsWith(subSeed)
-    )
+  const matches = getRankedSubcommandMatches(subSeed, parent.subcommands)
     .slice(0, limit);
 
   return matches.map((m) => ({

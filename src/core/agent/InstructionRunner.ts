@@ -23,6 +23,7 @@ import {
 import type { PermissionManager } from '../../permissions/PermissionManager.js';
 import type { AgentOutputEvent, AgentRuntime, TurnOutcome, TurnUsage, McpServerConfigEntry } from '../../types.js';
 import type { Intent, IntentResult } from '../IntentDetector.js';
+import { isSimpleChatInstruction } from './SimpleChatHandler.js';
 import { writeAutohandDebugLine } from '../../utils/debugLog.js';
 import { GoalManager } from '../../goals/GoalManager.js';
 import type { SessionMessage, SessionTurnUsageInput } from '../../session/types.js';
@@ -105,6 +106,7 @@ function readCompletedTurnUsage(host: AgentInstructionHost): TurnUsage {
 }
 
 export interface AgentInstructionHost {
+  getImageManager?(): { getAll(): readonly unknown[] };
   beginComputerUseAutoMode?(): () => void;
   toolManager?: { resetUnattendedDenials?(): void; getUnattendedDenials?(): string[] };
   extensionReloadController?: Pick<import('../../extensions/ExtensionReloadController.js').ExtensionReloadController, 'withStableExtensions'>;
@@ -250,6 +252,7 @@ interface AdmittedTurnContext {
   deepResearch: DeepResearchInstructionState;
   finalizeResearch: FinalizeResearch;
   turnStart: TurnStartIndicator;
+  simpleChat: boolean;
 }
 
 export class InstructionRunner {
@@ -290,6 +293,11 @@ export class InstructionRunner {
     }
 
     const host = this.host;
+    const simpleChat = !host.runtime.isCommandMode && !host.runtime.isRpcMode
+      && !host.runtime.options?.prompt && !host.runtime.options?.sysPrompt && !host.runtime.options?.appendSysPrompt
+      && !options.intent && !options.mobileTurn && options.echoInTranscript !== false
+      && !options.mentionedFiles?.length && !options.peerReferences?.length
+      && isSimpleChatInstruction(instruction) && !host.getImageManager?.()?.getAll().length;
     const deepResearch: DeepResearchInstructionState = {
       runId: extractDeepResearchRunId(instruction),
       finalized: false,
@@ -339,7 +347,7 @@ export class InstructionRunner {
     const turnStart: TurnStartIndicator = { release: () => {} };
     try {
       try {
-        await host.beginSkillLearningTurn?.(instruction, abortController.signal);
+        if (!simpleChat) await host.beginSkillLearningTurn?.(instruction, abortController.signal);
       } catch {
         host.writeDebugLine?.('[Skill learning] Baseline capture unavailable; independent verification remains required.');
       }
@@ -350,6 +358,7 @@ export class InstructionRunner {
         deepResearch,
         finalizeResearch,
         turnStart,
+        simpleChat,
       );
       turnSucceeded = result === true;
       return result;
@@ -365,7 +374,7 @@ export class InstructionRunner {
       if (deepResearch.runId && !deepResearch.finalized && !deepResearch.deferFinalization) {
         await finalizeResearch(false);
       }
-      if (host.finishSkillLearningTurn) {
+      if (!simpleChat && host.finishSkillLearningTurn) {
         const outcome = { instruction, success: turnSucceeded, aborted: abortController.signal.aborted };
         void Promise.resolve().then(() => host.finishSkillLearningTurn!(outcome, abortController.signal))
           .catch(() => host.writeDebugLine?.('[Skill learning] Background outcome recording unavailable.'));
@@ -380,6 +389,7 @@ export class InstructionRunner {
     deepResearch: DeepResearchInstructionState,
     finalizeResearch: FinalizeResearch,
     turnStart: TurnStartIndicator,
+    simpleChat: boolean,
   ): Promise<boolean | 'retry-provider'> {
     const host = this.host;
 
@@ -391,7 +401,7 @@ export class InstructionRunner {
     turn.admit();
     host.taskStartedAt = Date.now();
     try {
-      return await this.runAdmitted(instruction, turn, { abortController, options, deepResearch, finalizeResearch, turnStart });
+      return await this.runAdmitted(instruction, turn, { abortController, options, deepResearch, finalizeResearch, turnStart, simpleChat });
     } finally {
       host.taskStartedAt = null;
       turn.settle();
@@ -402,7 +412,7 @@ export class InstructionRunner {
   private async runAdmitted(
     instruction: string,
     turn: TurnActivity,
-    { abortController, options, deepResearch, finalizeResearch, turnStart }: AdmittedTurnContext,
+    { abortController, options, deepResearch, finalizeResearch, turnStart, simpleChat }: AdmittedTurnContext,
   ): Promise<boolean | 'retry-provider'> {
     const host = this.host;
     host.activeAbortController = abortController;
@@ -532,13 +542,20 @@ export class InstructionRunner {
     host.currentTurnHadUnavailableUsage = false;
 
     // Detect user intent (diagnostic vs implementation)
-    const intentResult: IntentResult = options.intent
+    const intentResult: IntentResult = simpleChat
+      ? { intent: 'diagnostic', confidence: 1, keywords: [], reason: 'Standalone conversation' }
+      : options.intent
       ? { intent: options.intent, confidence: 1, keywords: [], reason: 'Trusted command execution policy' }
       : host.intentDetector.detect(instruction);
     host.lastIntent = intentResult.intent;
 
     // Display mode indicator
-    host.displayIntentMode(intentResult);
+    if (!simpleChat) host.displayIntentMode(intentResult);
+    const loopControl: ReactLoopControl = {
+      onStepFinish: options.onStepFinish,
+      intent: intentResult.intent,
+      simpleChat: simpleChat ? instruction : undefined,
+    };
 
     // Run environment bootstrap for implementation mode
     if (intentResult.intent === 'implementation' && options.environmentBootstrap !== 'skip') {
@@ -676,7 +693,7 @@ export class InstructionRunner {
     let stopPreparation: () => void = () => {};
     turn.start();
     try {
-      const specialistResults = options.specialistPreparation === 'skip'
+      const specialistResults = simpleChat || options.specialistPreparation === 'skip'
         ? undefined : await host.prepareSpecialists?.(instruction);
       if (specialistResults) {
         host.conversation.addSystemNote(specialistResults, '[Specialist Results]');
@@ -695,7 +712,7 @@ export class InstructionRunner {
       }
 
       stopPreparation = host.startPreparationStatus(instruction);
-      const turnContext = await host.buildTurnContext(instruction);
+      const turnContext = simpleChat ? '' : await host.buildTurnContext(instruction);
       stopPreparation();
       host.setUIStatus('Reasoning with the AI (ReAct loop)...');
       host.conversation.addMessage({ role: 'user', content: instruction });
@@ -706,9 +723,7 @@ export class InstructionRunner {
       if (options.peerReferences?.length) await host.recordPeerReferences?.(instruction, options.peerReferences);
 
       host.updateContextUsage(host.conversation.history());
-      const loopResult = await host.runReactLoop(abortController, {
-        onStepFinish: options.onStepFinish,
-      });
+      const loopResult = await host.runReactLoop(abortController, loopControl);
 
       if (abortController.signal.aborted) {
         success = false;
@@ -833,9 +848,7 @@ export class InstructionRunner {
           // Retry the ReAct loop
           try {
             host.setUIStatus('Recovering session...');
-            const retryResult = await host.runReactLoop(abortController, {
-              onStepFinish: options.onStepFinish,
-            });
+            const retryResult = await host.runReactLoop(abortController, loopControl);
             if (abortController.signal.aborted) {
               return false;
             }
@@ -1021,7 +1034,7 @@ export class InstructionRunner {
         // Local usage capture is best-effort and must never mask the turn result.
       }
 
-      if (!reflectionSuperseded && !host.runtime.isCommandMode && !host.runtime.options?.prompt) {
+      if (!simpleChat && !reflectionSuperseded && !host.runtime.isCommandMode && !host.runtime.options?.prompt) {
         const outcome: TurnMemoryReflectionOutcome = canceledByUser || abortController.signal.aborted
           ? {
               status: 'canceled',
@@ -1042,7 +1055,7 @@ export class InstructionRunner {
       turn.settle();
       host.activeAbortController = null;
       host.clearExplorationLog();
-      if (success && !canceledByUser && !abortController.signal.aborted && !reflectionSuperseded
+      if (!simpleChat && success && !canceledByUser && !abortController.signal.aborted && !reflectionSuperseded
         && !host.runtime.isCommandMode && !host.runtime.options?.prompt && options.echoInTranscript !== false) {
         host.repositoryReadiness?.markTurnCompleted();
       }

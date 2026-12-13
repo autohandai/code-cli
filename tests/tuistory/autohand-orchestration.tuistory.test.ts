@@ -89,7 +89,9 @@ describe('default Autohand AI orchestration', () => {
       expect(audit.tools).toBeUndefined();
       expect(audit.extra_body?.chat_template_kwargs?.reasoning_effort).toBe('high');
       expect(JSON.stringify(audit.messages)).toContain('fixture.txt');
-      expect(JSON.stringify(audit.messages)).toContain('Workspace diff against HEAD');
+      const { evidence } = JSON.parse(audit.messages[1].content) as { evidence: string };
+      expect(evidence).toContain('No workspace changes since this turn began');
+      expect(evidence).not.toContain('Workspace diff against HEAD');
       for (const mode of ['off', 'on']) {
         await session.type(`/agents orchestration ${mode}`);
         await session.press('enter');

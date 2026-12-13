@@ -1,11 +1,57 @@
 import { describe, expect, it, vi } from 'vitest';
 import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
+import { submitPromptAndWait } from '../../src/testing/scenarios/markdownRenderingScenario.js';
 import { startReviewedReply, configureExaSearch, changeSearchInSettings, configureRouterPolicy } from '../../src/testing/scenarios/finalReplyScenario.js';
 import { createMockAutohandAINativeSequenceServer, createTempAutohandHome, exitInteractive, launchBuiltAutohand } from './helpers/autohandTuistory.js';
 
 const ui = { promptSuggestions: false, showCompletionNotification: false, terminalBell: false };
 describe('final reply visibility and search setup', () => {
+  it('keeps greetings, compliments and jokes separate from project work in the same session', async () => {
+    const prompts = ['hey', 'cool stuff oyu build here', 'tell me a good joke'];
+    const server = await createMockAutohandAINativeSequenceServer([
+      { content: 'EARLIER_PROJECT_DETAIL' },
+      ...prompts.map((_, index) => ({
+        content: '<think>PRIVATE_THOUGHT</think>\n\nCHAT_REPLY_' + index
+          + (index ? '\n\n**Recap**\n- Request: conversation.\n- ' : '\n\nRecap: ') + 'No memory write was confirmed.',
+      })),
+      { content: 'BACK_TO_WORK' },
+    ]);
+    const state = await createTempAutohandHome({ config: {
+      provider: 'autohandai', autohandai: { plan: 'cloud', authMode: 'api-key', apiKey: 'fixture', model: 'moa', orchestration: true, baseUrl: server.baseUrl },
+      features: { autohand_inference: true, automaticSpecialists: false },
+      agent: { autoMemory: false, maxIterations: 4, sessionRetryLimit: 0 }, network: { maxRetries: 0, retryDelay: 0 },
+      ui: { ...ui, showThinking: true }, search: { provider: 'exa', exaApiKey: 'fixture' },
+    } });
+    let session: Awaited<ReturnType<typeof launchBuiltAutohand>> | undefined;
+    try {
+      session = await launchBuiltAutohand(['--path', state.workspaceRoot, '--config', state.configPath, '--yes'], {
+        autohandHome: state.autohandHome, cwd: state.workspaceRoot, cols: 120, rows: 50,
+      });
+      await session.waitForText('❯', { timeout: 20_000 });
+      await submitPromptAndWait(session, 'Explain this repository', 'EARLIER_PROJECT_DETAIL');
+      for (const [index, prompt] of prompts.entries()) {
+        await submitPromptAndWait(session, prompt, 'CHAT_REPLY_' + index);
+        const request = server.requests[index + 1];
+        expect(request.tools ?? []).toEqual([]);
+        expect(JSON.stringify(request.messages)).not.toMatch(/EARLIER_PROJECT_DETAIL|End every final answer|working tree/i);
+        expect(session.getRawOutput()).not.toMatch(/PRIVATE_THOUGHT|Recap:|No memory write was confirmed/);
+      }
+      expect(await readdir(state.workspaceRoot)).not.toContain('package-lock.json');
+      await submitPromptAndWait(session, 'hey, read package.json', 'BACK_TO_WORK');
+      expect(server.requests).toHaveLength(5);
+      expect(server.requests[4].tools).toBeTruthy();
+      expect(JSON.stringify(server.requests[4].messages)).toContain('EARLIER_PROJECT_DETAIL');
+      expect(JSON.stringify(server.requests[4].messages)).not.toContain('No memory write was confirmed');
+      await exitInteractive(session);
+      expect(session.exitInfo?.exitCode).toBe(0);
+    } finally {
+      session?.close();
+      await session?.waitForExit(5000);
+      await server.close(); await state.cleanup();
+    }
+  }, 90_000);
+
   it.each([false, true])('holds the candidate until review and preserves rejected or interrupted drafts; cancel=%s', async cancel => {
     const changesReview = Promise.withResolvers<void>();
     const approvalReview = Promise.withResolvers<void>();

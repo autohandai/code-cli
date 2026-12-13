@@ -44,6 +44,8 @@ import type { AutoReportManager } from '../../reporting/AutoReportManager.js';
 import type { ProjectManager } from '../../session/ProjectManager.js';
 import type { SessionManager } from '../../session/SessionManager.js';
 import type { ConversationManager } from '../conversationManager.js';
+import type { Intent } from '../IntentDetector.js';
+import { cleanSimpleChatReply, simpleChatMessages } from './SimpleChatHandler.js';
 import type { SteeringQueue } from './SteeringQueue.js';
 import type { ContextOrchestrator } from '../context/orchestrator.js';
 import type { ToolManager } from '../toolManager.js';
@@ -210,7 +212,7 @@ export interface AgentReactLoopHost {
   contextPercentLeft: number;
   conversation: Pick<ConversationManager, 'addMessage' | 'addSystemNote' | 'history'>;
   /** Messages the user steered into this turn; drained before each model request. */
-  steering?: Pick<SteeringQueue, 'drain'>;
+  steering?: Pick<SteeringQueue, 'drain'> & { readonly size?: number };
   /** Narrows advertised tool schemas to what the effective permissions can authorize. */
   permissionManager?: Pick<PermissionManager, 'filterAdvertisedTools' | 'setExtensionPolicies'>;
   /** Set once the per-turn git snapshot exceeded its budget on this repository. */
@@ -282,6 +284,8 @@ export interface AgentLoopStep {
 }
 
 export interface ReactLoopControl {
+  simpleChat?: string;
+  intent?: Intent;
   onStepFinish?: (step: AgentLoopStep) => boolean | Promise<boolean>;
 }
 
@@ -539,12 +543,165 @@ function wasInterrupted(result: ToolExecutionResult): boolean {
   return !result.success && result.kind === 'aborted';
 }
 
+function recordCompletionUsage(host: AgentReactLoopHost, usage: LLMUsage | undefined): void {
+  // Track token usage from response and immediately update UI
+  host.runBudget?.recordUsage(usage);
+  if (usage) {
+    host.currentTurnActualUsage = addUsageToTurn(
+      host.currentTurnActualUsage,
+      host.activeProvider,
+      usage,
+    );
+    host.totalTokensUsed += usage.totalTokens;
+    // Track input/output split and current context occupancy for the
+    // real-time token_usage_status display.
+    host.sessionPromptTokens += usage.promptTokens;
+    host.sessionCompletionTokens += usage.completionTokens;
+    host.lastContextTokens = usage.promptTokens;
+    host.inkRenderer?.setContextTokens?.(
+      host.contextWindow > 0
+        ? { used: usage.promptTokens, total: host.contextWindow }
+        : undefined
+    );
+    // Immediately render updated token count
+    host.forceRenderSpinner();
+  } else {
+    host.currentTurnHadUnavailableUsage = true;
+    host.currentTurnActualUsage = {
+      kind: 'unavailable',
+      provider: host.activeProvider,
+      reason: 'not_reported',
+    };
+  }
+}
+
+function deliverFinalResponse(
+  host: AgentReactLoopHost,
+  response: string,
+  thought?: string,
+  streamedOutput?: StreamedOutputRelay,
+): void {
+  const showThinking = host.runtime.config.ui?.showThinking === true;
+  host.stopStatusUpdates();
+  host.lastAssistantResponseForNotification = response;
+
+  if (thought) {
+    host.emitOutput({
+      type: 'thinking',
+      thought,
+      ...(streamedOutput?.hasStreamedThought(thought) ? { streamed: true } : {}),
+    });
+  }
+  host.emitOutput({
+    type: 'message',
+    content: response,
+    ...(streamedOutput?.hasStreamedContent(response) ? { streamed: true } : {}),
+  });
+
+  if (host.inkRenderer) {
+    if (showThinking && thought) {
+      host.inkRenderer.setThinking(thought);
+    }
+    host.inkRenderer.setElapsed(formatElapsedTime(host.taskStartedAt ?? host.sessionStartedAt));
+    host.inkRenderer.setTokens(
+      buildHostTokenUsageStatus(host, host.currentTurnActualUsage?.kind !== 'actual')
+        ?? formatTurnUsage(host.currentTurnActualUsage)
+    );
+    host.inkRenderer.setWorking(false);
+    host.inkRenderer.setFinalResponse(response);
+  } else {
+    host.runtime.spinner?.stop();
+    if (!host.runtime.commandOutputCaptured) {
+      if (showThinking && thought) {
+        console.log(chalk.gray(`Thinking: ${thought}`));
+        console.log();
+      }
+      console.log(response);
+    }
+  }
+}
+
+async function resolveTurnModel(host: AgentReactLoopHost, signal: AbortSignal): Promise<string> {
+  let model = host.runtime.options.model ?? getProviderConfig(host.runtime.config, host.activeProvider)?.model ?? 'unconfigured';
+  let contextProvider = host.llm;
+  if (!host.runtime.options.bare && host.runtime.options.daemon !== false && contextProvider.getContextWindow) {
+    const contextSignal = AbortSignal.any([signal, AbortSignal.timeout(2000)]);
+    while (!contextSignal.aborted && contextProvider.getContextWindow) {
+      const providerName = host.activeProvider;
+      const reported = await resolveRuntimeContextWindow(
+        async signal => contextProvider.getContextWindow?.(signal),
+        contextSignal,
+      );
+      if (signal.aborted) break;
+      const settings = getProviderConfig(host.runtime.config, host.activeProvider);
+      const currentModel = host.runtime.options.model ?? settings?.model ?? 'unconfigured';
+      if (host.llm !== contextProvider || host.activeProvider !== providerName || currentModel !== model) {
+        contextProvider = host.llm;
+        model = currentModel;
+        continue;
+      }
+      if (reported) host.contextWindow = Math.min(reported, getContextWindow(model, settings?.contextWindow ?? reported));
+      break;
+    }
+  }
+  return model;
+}
+
+function responseTokenLimit(contextWindow: number): number {
+  return contextWindow > 0 ? Math.min(16000, Math.max(1, Math.floor(contextWindow * 0.25))) : 16000;
+}
+
+async function answerSimpleChat(host: AgentReactLoopHost, instruction: string, signal: AbortSignal): Promise<ReactLoopResult> {
+  const messages = simpleChatMessages(instruction);
+  const retryWait = createRetryWaitStatus(host);
+  host.startStatusUpdates();
+  try {
+    await resolveTurnModel(host, signal);
+    for (let attempt = 0; attempt < 2 && !signal.aborted; attempt++) {
+      host.runBudget?.assertRequestAllowed();
+      host.runBudget?.recordRequest();
+      // Buffer the short reply so private reasoning and unsolicited tool calls never reach the terminal.
+      const completion = await host.llm.complete({
+        messages,
+        signal,
+        model: host.runtime.options.model,
+        temperature: host.runtime.options.temperature ?? 0.7,
+        maxTokens: responseTokenLimit(host.contextWindow),
+        thinkingLevel: 'none',
+        sessionId: host.sessionManager.getCurrentSession()?.metadata.sessionId,
+        promptCache: getSessionPromptCacheDirective(host),
+        onRetry: retryWait.handle,
+      });
+      recordCompletionUsage(host, completion.usage);
+      if (signal.aborted) break;
+      const payload = host.getReactionParser().parseAssistantResponse(completion);
+      if (payload.toolCalls?.length || completion.toolCalls?.length) continue;
+      const reply = cleanSimpleChatReply(host.cleanupModelResponse(payload.finalResponse ?? payload.response ?? completion.content));
+      if (!reply.trim()) continue;
+      host.conversation.addMessage({ role: 'assistant', content: reply });
+      await host.saveAssistantMessage(reply, undefined);
+      host.updateContextUsage(host.conversation.history());
+      deliverFinalResponse(host, reply);
+      return { status: 'completed' };
+    }
+    if (signal.aborted) return { status: 'aborted' };
+    throw new Error('The model did not provide a conversational reply.');
+  } finally {
+    retryWait.dispose();
+    host.stopStatusUpdates();
+  }
+}
+
 export async function runAgentReactLoop(
   host: AgentReactLoopHost,
   abortController: AbortController,
   control: ReactLoopControl = {},
 ): Promise<ReactLoopResult> {
     host.consecutiveCancellations = 0;
+    if (control.simpleChat && !host.steering?.size) {
+      const result = await answerSimpleChat(host, control.simpleChat, abortController.signal);
+      if (result.status === 'aborted' || !host.steering?.size) return result;
+    }
 
     const debugMode = host.runtime.config.agent?.debug === true || isAutohandDebugEnabled();
     if (debugMode) host.writeDebugLine('[AGENT DEBUG] runReactLoop started');
@@ -608,7 +765,6 @@ export async function runAgentReactLoop(
     // Start status updates for the main loop
     host.startStatusUpdates();
 
-    // Check if thinking should be shown
     const showThinking = host.runtime.config.ui?.showThinking === true;
     const displayToolOutput = shouldDisplayToolOutput(host.runtime.config);
     // Once capture blows its budget on this repository, later turns skip it
@@ -633,10 +789,6 @@ export async function runAgentReactLoop(
         abortController.signal.throwIfAborted();
         if (debugMode) host.writeDebugLine(`[DEBUG] Turn baseline unavailable: ${error instanceof Error ? error.message : String(error)}`);
       }
-    };
-    const turnLeftWorkspaceUnchanged = async (): Promise<boolean> => {
-      if (!turnChangeCapture || !turnBaseline) return false;
-      return turnChangeCapture.isUnchangedSince(turnBaseline).catch(() => false);
     };
 
     try {
@@ -674,6 +826,8 @@ export async function runAgentReactLoop(
     let hadToolWork = false;
     let pendingGoalCompletion: { goalId?: string; commit: () => Promise<GoalMutationResult> } | undefined;
     let advisorRejections = 0;
+    let revisingAnswerOnly = false;
+    let rejectedRevisionCalls = 0;
     const consultAdvisor = async (checkpoint: AdvisorCheckpoint, evidence: string): Promise<AdvisorReview> => {
       host.setSpinnerStatus(`Moa reviewing ${checkpoint.replaceAll('_', ' ')}... (esc to interrupt)`);
       let context = evidence;
@@ -686,14 +840,16 @@ export async function runAgentReactLoop(
           try {
             if (host.captureAdvisorDiff) context += `\n${await host.captureAdvisorDiff()}`;
             else {
-              const changes = await WorkspaceChangeCapture.pending(host.runtime.workspaceRoot);
+              const changes = checkpoint === 'commit'
+                ? await WorkspaceChangeCapture.pending(host.runtime.workspaceRoot)
+                : turnChangeCapture && turnBaseline ? await turnChangeCapture.changesSince(turnBaseline) : null;
               if (changes?.omittedFiles || changes?.files.some(file => file.patch.includes('[diff truncated]'))) {
-                // Uncommitted work that predates the turn is not this turn's to answer for.
-                if (checkpoint !== 'completion' || !await turnLeftWorkspaceUnchanged()) {
-                  return { verdict: 'unavailable', feedback: 'The workspace diff exceeds the review limit. Review a smaller change before completing.' };
-                }
-                unavailableDiffReason = 'The uncommitted workspace diff exceeds the review limit, and all of it predates this turn: the workspace is exactly as it was before this turn ran its first tool';
-              } else context += `\nWorkspace diff against HEAD (includes staged and untracked files): ${JSON.stringify(changes ?? { unavailable: 'This workspace is not a Git repository; use the session evidence and disclose this limit.' })}`;
+                return { verdict: 'unavailable', feedback: 'The workspace diff exceeds the review limit. Review a smaller change before completing.' };
+              }
+              if (!changes) unavailableDiffReason = checkpoint === 'commit' ? 'This workspace is not a Git repository' : 'No reliable turn baseline';
+              else if (checkpoint === 'commit') context += `\nWorkspace diff against HEAD (includes staged and untracked files): ${JSON.stringify(changes)}`;
+              else if (changes.files.length) context += `\nWorkspace changes since this turn began: ${JSON.stringify(changes)}`;
+              else context += '\nNo workspace changes since this turn began. Pre-existing work is outside this turn unless explicitly requested.';
             }
           } catch (error) {
             abortController.signal.throwIfAborted();
@@ -716,7 +872,9 @@ export async function runAgentReactLoop(
         host.setSpinnerStatus('Moa review unavailable; retrying review... (esc to interrupt)');
         review = await advisor!.review(checkpoint, reviewContext);
       }
-      host.conversation.addSystemNote(`[Moa ${checkpoint} review: ${review.verdict}] ${review.feedback}`);
+      const scope = checkpoint === 'completion' && review.verdict === 'changes_requested'
+        ? ' Feedback cannot expand the user request or authorize new work.' : '';
+      host.conversation.addSystemNote(`[Moa ${checkpoint} review: ${review.verdict}] ${review.feedback}${scope}`);
       return review;
     };
     const executeNestedToolCalls: NonNullable<ToolExecutionContext['executeNestedToolCalls']> = async (calls, execute) => {
@@ -781,44 +939,8 @@ export async function runAgentReactLoop(
       response: string,
       options: { thought?: string } = {},
     ): void => {
-      host.stopStatusUpdates();
       consecutiveEmptyResponseCount = 0;
-      host.lastAssistantResponseForNotification = response;
-
-      if (options.thought) {
-        host.emitOutput({
-          type: 'thinking',
-          thought: options.thought,
-          ...(streamedOutput?.hasStreamedThought(options.thought) ? { streamed: true } : {}),
-        });
-      }
-      host.emitOutput({
-        type: 'message',
-        content: response,
-        ...(streamedOutput?.hasStreamedContent(response) ? { streamed: true } : {}),
-      });
-
-      if (host.inkRenderer) {
-        if (showThinking && options.thought) {
-          host.inkRenderer.setThinking(options.thought);
-        }
-        host.inkRenderer.setElapsed(formatElapsedTime(host.taskStartedAt ?? host.sessionStartedAt));
-        host.inkRenderer.setTokens(
-          buildHostTokenUsageStatus(host, host.currentTurnActualUsage?.kind !== 'actual')
-            ?? formatTurnUsage(host.currentTurnActualUsage)
-        );
-        host.inkRenderer.setWorking(false);
-        host.inkRenderer.setFinalResponse(response);
-      } else {
-        host.runtime.spinner?.stop();
-        if (!host.runtime.commandOutputCaptured) {
-          if (showThinking && options.thought) {
-            console.log(chalk.gray(`Thinking: ${options.thought}`));
-            console.log();
-          }
-          console.log(response);
-        }
-      }
+      deliverFinalResponse(host, response, options.thought, streamedOutput);
     };
 
     const recordRejectedNativeToolCalls = async (
@@ -902,34 +1024,13 @@ export async function runAgentReactLoop(
       let toolsWithheldForRecovery = pendingToolFreeRecovery;
       pendingToolFreeRecovery = false;
       const toolsWithheldByLoopGuard = loopGuard.isForcingFinalResponse();
-      if (toolsWithheldByLoopGuard || toolsWithheldForRecovery) {
+      if (toolsWithheldByLoopGuard || toolsWithheldForRecovery || revisingAnswerOnly) {
         tools = [];
       }
 
       // Use ContextOrchestrator for smart auto-compaction
-      let model = host.runtime.options.model ?? getProviderConfig(host.runtime.config, host.activeProvider)?.model ?? 'unconfigured';
-      let contextProvider = host.llm;
-      if (!host.runtime.options.bare && host.runtime.options.daemon !== false && contextProvider.getContextWindow) {
-        const contextSignal = AbortSignal.any([abortController.signal, AbortSignal.timeout(2000)]);
-        while (!contextSignal.aborted && contextProvider.getContextWindow) {
-          const providerName = host.activeProvider;
-          const reported = await resolveRuntimeContextWindow(
-            async signal => contextProvider.getContextWindow?.(signal),
-            contextSignal,
-          );
-          if (abortController.signal.aborted) break;
-          const settings = getProviderConfig(host.runtime.config, host.activeProvider);
-          const currentModel = host.runtime.options.model ?? settings?.model ?? 'unconfigured';
-          if (host.llm !== contextProvider || host.activeProvider !== providerName || currentModel !== model) {
-            contextProvider = host.llm;
-            model = currentModel;
-            continue;
-          }
-          if (reported) host.contextWindow = Math.min(reported, getContextWindow(model, settings?.contextWindow ?? reported));
-          break;
-        }
-        if (abortController.signal.aborted) break;
-      }
+      const model = await resolveTurnModel(host, abortController.signal);
+      if (abortController.signal.aborted) break;
       host.contextOrchestrator.setModel(model);
       host.contextOrchestrator.setContextWindow?.(host.contextWindow);
 
@@ -1022,9 +1123,7 @@ export async function runAgentReactLoop(
 
         const requestTools = supportsNativeToolCalling && tools.length > 0 ? tools : undefined;
         let requestMessages = normalizePromptRoles(messagesWithImages);
-        const maxTokens = host.contextWindow > 0
-          ? Math.min(16000, Math.max(1, Math.floor(host.contextWindow * 0.25)))
-          : 16000;
+        const maxTokens = responseTokenLimit(host.contextWindow);
         const baseUsage = calculateContextUsage(
           requestMessages.map(message => ({ ...message, content: toTextOnlyContent(message.content) })),
           requestTools ?? [], model, maxTokens, host.contextWindow,
@@ -1133,37 +1232,17 @@ export async function runAgentReactLoop(
         throw llmError;
       }
 
-      // Track token usage from response and immediately update UI
-      host.runBudget?.recordUsage(completion.usage);
-      if (completion.usage) {
-        host.currentTurnActualUsage = addUsageToTurn(
-          host.currentTurnActualUsage,
-          host.activeProvider,
-          completion.usage,
-        );
-        host.totalTokensUsed += completion.usage.totalTokens;
-        // Track input/output split and current context occupancy for the
-        // real-time token_usage_status display.
-        host.sessionPromptTokens += completion.usage.promptTokens;
-        host.sessionCompletionTokens += completion.usage.completionTokens;
-        host.lastContextTokens = completion.usage.promptTokens;
-        host.inkRenderer?.setContextTokens?.(
-          host.contextWindow > 0
-            ? { used: completion.usage.promptTokens, total: host.contextWindow }
-            : undefined
-        );
-        // Immediately render updated token count
-        host.forceRenderSpinner();
-      } else {
-        host.currentTurnHadUnavailableUsage = true;
-        host.currentTurnActualUsage = {
-          kind: 'unavailable',
-          provider: host.activeProvider,
-          reason: 'not_reported',
-        };
-      }
+      recordCompletionUsage(host, completion.usage);
 
       const payload = host.getReactionParser().parseAssistantResponse(completion);
+      if (revisingAnswerOnly && (payload.toolCalls?.length || completion.toolCalls?.length)) {
+        if (++rejectedRevisionCalls >= 2) {
+          renderFinalResponse('The review requested an answer revision, but the model kept proposing extra actions. No additional tools ran.');
+          return { status: 'incomplete', reason: 'advisor_review' };
+        }
+        host.conversation.addSystemNote('Revise only the answer using the available evidence. Do not call tools.');
+        continue;
+      }
       if (debugMode) host.writeDebugLine(`[AGENT DEBUG] Parsed payload: finalResponse=${!!payload.finalResponse}, thought=${!!payload.thought}, toolCalls=${payload.toolCalls?.length ?? 0}`);
       const turnOutcome = evaluateAssistantTurn({
         completion,
@@ -1398,8 +1477,7 @@ export async function runAgentReactLoop(
       }
 
       if (payload.toolCalls && payload.toolCalls.length > 0) {
-        if (advisor && !hadToolWork) await recordTurnBaseline();
-        hadToolWork = true;
+        if (advisor && !turnChangeCapture) await recordTurnBaseline();
         const checkpoint = checkpointForCalls(payload.toolCalls);
         if (advisor && checkpoint) {
           const review = await consultAdvisor(checkpoint, JSON.stringify(payload));
@@ -1738,13 +1816,7 @@ export async function runAgentReactLoop(
             flushToolGroup(group);
           }
 
-          if (abortController.signal.aborted) {
-            host.stopStatusUpdates();
-            host.runtime.spinner?.stop();
-            return { status: 'aborted' };
-          }
-
-          if (host.inkRenderer && displayToolOutput) {
+          if (!abortController.signal.aborted && host.inkRenderer && displayToolOutput) {
             const visibleWorkspaceChanges = workspaceChanges
               ? excludeInternalTaskStateChanges(workspaceChanges)
               : null;
@@ -1762,7 +1834,7 @@ export async function runAgentReactLoop(
             }
           }
 
-          if (!host.inkRenderer && displayToolOutput) {
+          if (!abortController.signal.aborted && !host.inkRenderer && displayToolOutput) {
             // Ora mode: batch output
             host.runtime.spinner?.stop();
             outputLines.push(formatToolResultsBatch(results, charLimit, otherCalls, thought));
@@ -1779,12 +1851,12 @@ export async function runAgentReactLoop(
               tool_call_id: otherCalls[i]?.id
             };
             const imageErrors: string[] = [];
-            if (result.imagePaths?.length) {
+            if (!abortController.signal.aborted && result.imagePaths?.length) {
               const attachment = await host.attachToolImages?.(toolMessage, result.imagePaths, abortController.signal);
               if (!attachment) imageErrors.push('Screenshot attachment is unavailable in this runtime.');
               else if (attachment.error) imageErrors.push(attachment.error);
             }
-            if (result.imageRefs?.length) {
+            if (!abortController.signal.aborted && result.imageRefs?.length) {
               const attachment = await host.attachRegisteredToolImages?.(toolMessage, result.imageRefs, abortController.signal);
               if (!attachment) imageErrors.push('Tool image attachment is unavailable in this runtime.');
               else if (attachment.error) imageErrors.push(attachment.error);
@@ -1794,6 +1866,11 @@ export async function runAgentReactLoop(
             }
             host.conversation.addMessage(toolMessage);
             await host.saveToolMessage(result.tool, toolMessage.content, otherCalls[i]?.id);
+          }
+          if (abortController.signal.aborted) {
+            host.stopStatusUpdates();
+            host.runtime.spinner?.stop();
+            return { status: 'aborted' };
           }
           if (results.some((result) => result.success && result.tool === 'create_meta_tool')) {
             allTools = await refreshRuntimeTools();
@@ -1917,6 +1994,8 @@ export async function runAgentReactLoop(
           }
         }
 
+        // Only explicit denials prove that the batch did no work. Missing results still need review.
+        hadToolWork ||= stepResults.length === 0 || stepResults.some(result => result.success || result.kind !== 'authorization');
         if (stepResults.length > 0 && stepResults.every((result) => result.success)) {
           consecutiveSuccessfulToolBatches += 1;
           toolFreeRecoveryCount = 0;
@@ -2031,6 +2110,10 @@ export async function runAgentReactLoop(
             const label = review.verdict === 'unavailable' ? 'Unreviewed draft' : 'Unapproved draft';
             renderFinalResponse(`${label}\n\n${turnOutcome.response}\n\nWork remains pending Moa review: ${review.feedback}\nResolve the review feedback and ask to continue before treating this work as complete.`);
             return { status: 'incomplete', reason: 'advisor_review' };
+          }
+          if (control.intent === 'diagnostic' && !pendingGoalCompletion && !isExecutingPlan) {
+            revisingAnswerOnly = true;
+            host.conversation.addSystemNote('This review is for the answer only. Use existing evidence, state any gaps, and do not call tools.');
           }
           await renderProvisionalResponse(turnOutcome.response, `completion review requested changes. ${review.feedback}`);
           continue;

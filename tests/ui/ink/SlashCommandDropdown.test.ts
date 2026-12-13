@@ -18,6 +18,9 @@ import {
   buildSubcommandSuggestions,
 } from '../../../src/ui/ink/SlashCommandDropdown.js';
 import type { SlashCommand } from '../../../src/core/slashCommandTypes.js';
+import { SLASH_COMMANDS } from '../../../src/core/slashCommands.js';
+import { SlashCommandHandler } from '../../../src/core/slashCommandHandler.js';
+import { parseAgentSlashCommand } from '../../../src/core/agent/AgentCommandRuntime.js';
 import { ThemeProvider } from '../../../src/ui/theme/ThemeContext.js';
 import { initTheme } from '../../../src/ui/theme/index.js';
 
@@ -38,6 +41,29 @@ const mockSlashCommands: SlashCommand[] = [
 ];
 
 describe('SlashCommandDropdown utilities', () => {
+  it('offers only executable command names and ranks every exact menu choice first', () => {
+    const handler = new SlashCommandHandler({} as never, SLASH_COMMANDS);
+    const roots = buildSlashSuggestions('', SLASH_COMMANDS);
+    const names = roots.map(item => item.command);
+    expect(new Set(names)).toEqual(new Set(SLASH_COMMANDS.filter(item => item.implemented && item.command !== '/?').map(item => item.command)));
+    expect(names).toHaveLength(new Set(names).size);
+    const problems: string[] = [];
+    for (const root of roots) {
+      const children = buildSubcommandSuggestions(root.command + ' ', SLASH_COMMANDS) ?? [];
+      const known = handler.getKnownSubcommands(root.command);
+      if (known.length) expect(children.map(item => item.command)).toEqual(known.map(name => root.command + ' ' + name));
+      for (const { command, description } of [root, ...children]) {
+        const matches = command.includes(' ') ? buildSubcommandSuggestions(command, SLASH_COMMANDS)
+          : buildSlashSuggestions(command.slice(1), SLASH_COMMANDS);
+        const parsed = parseAgentSlashCommand({} as never, command);
+        if (!description.trim() || /[\[\]<>|]/u.test(command) || matches?.[0]?.command !== command
+          || !handler.isCommandSupported(parsed.command)) problems.push(command);
+      }
+    }
+    expect(handler.isCommandSupported('/?')).toBe(true);
+    expect(problems).toEqual([]);
+  });
+
   it('keeps the selected command visible while scrolling beyond the first five options', () => {
     const suggestions = Array.from({ length: 12 }, (_, index) => ({ command: `/command-${index}`, description: `Command ${index}` }));
     const view = render(React.createElement(ThemeProvider, null,
@@ -276,6 +302,10 @@ describe('SlashCommandDropdown utilities', () => {
       const result = buildSubcommandSuggestions('/skills ', mockSlashCommands);
       expect(result).toHaveLength(3);
       expect(result![0]).toEqual({ command: '/skills install', description: 'Install a skill' });
+    });
+
+    it('does not reopen the menu when a subcommand was accepted with Tab', () => {
+      expect(buildSubcommandSuggestions('/skills install ', mockSlashCommands)).toEqual([]);
     });
 
     it('filters subcommands by seed', () => {

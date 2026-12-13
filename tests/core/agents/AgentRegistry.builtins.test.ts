@@ -81,6 +81,37 @@ describe('AgentRegistry built-in agents', () => {
     expect(builtins.length).toBeGreaterThanOrEqual(12);
   });
 
+  it('ignores only byte-identical numbered copies in the packaged agent directory', async () => {
+    const { root, userDir, externalDir } = await createTempAgentDirs();
+    const builtin = path.join(root, 'builtin');
+    await fs.mkdir(builtin);
+    const agent = '---\ndescription: Reviews code\n---\nInspect the supplied files.';
+    const json = JSON.stringify({ description: 'Run tests', systemPrompt: 'Verify changes.', tools: ['read_file'] });
+    await Promise.all([
+      fs.writeFile(path.join(builtin, 'reviewer.md'), agent),
+      fs.writeFile(path.join(builtin, 'reviewer 2.md'), agent),
+      fs.writeFile(path.join(builtin, 'reviewer 3.md'), agent + ' Include tests.'),
+      fs.writeFile(path.join(builtin, 'inspector 2.md'), agent),
+      fs.writeFile(path.join(builtin, 'tester.json'), json),
+      fs.writeFile(path.join(builtin, 'tester 12.json'), json),
+      fs.writeFile(path.join(userDir, 'local.md'), agent),
+      fs.writeFile(path.join(userDir, 'local 2.md'), agent),
+      fs.writeFile(path.join(externalDir, 'custom.md'), agent),
+      fs.writeFile(path.join(externalDir, 'custom 2.md'), agent),
+    ]);
+    const registry = AgentRegistry.getInstance();
+    Object.assign(registry, { agentsDir: userDir });
+    registry.setBuiltinAgentDirectories([builtin]);
+    registry.configureExternalAgents({ enabled: true, paths: [externalDir] });
+    await registry.loadAgents();
+    expect(registry.getAgentsBySource('builtin').map(agent => agent.name).sort()).toEqual([
+      'inspector 2', 'reviewer', 'reviewer 3', 'tester',
+    ]);
+    expect(registry.getAgent('local 2')?.source).toBe('user');
+    expect(registry.getAgent('custom 2')?.source).toBe('external');
+    expect(await fs.readFile(path.join(builtin, 'reviewer 2.md'), 'utf8')).toBe(agent);
+  });
+
   it('should include the original six and six specialist built-ins', async () => {
     const registry = await loadIsolatedRegistry();
     const builtins = registry.getAgentsBySource('builtin');

@@ -11,6 +11,7 @@ import * as computerUse from '../../../src/computer/autohandComputerUse.js';
 import { SpecialistOrchestrator } from '../../../src/core/agents/SpecialistOrchestrator.js';
 import type { AgentDelegator } from '../../../src/core/agents/AgentDelegator.js';
 import { GoalManager } from '../../../src/goals/GoalManager.js';
+import { IntentDetector } from '../../../src/core/IntentDetector.js';
 import { InstructionRunner, type AgentInstructionHost } from '../../../src/core/agent/InstructionRunner.js';
 import { startDeepResearchRun } from '../../../src/deepResearch/session.js';
 import {
@@ -126,6 +127,34 @@ function createHost(): AgentInstructionHost {
 }
 
 describe('InstructionRunner turn outcome', () => {
+  it.each(['hey', 'cool stuff oyu build here', 'tell me a good joke'])('answers "%s" without preparing a coding task', async instruction => {
+    const host = createHost();
+    host.runtime.isCommandMode = false;
+    host.runtime.options = {};
+    host.intentDetector = new IntentDetector();
+    host.prepareSpecialists = vi.fn();
+    expect(await new InstructionRunner(host).run(instruction)).toBe(true);
+    expect(host.runEnvironmentBootstrap).not.toHaveBeenCalled();
+    expect(host.prepareSpecialists).not.toHaveBeenCalled();
+    expect(host.buildTurnContext).not.toHaveBeenCalled();
+    expect(host.runQualityPipeline).not.toHaveBeenCalled();
+    expect(host.scheduleTurnMemoryReflection).not.toHaveBeenCalled();
+    expect(host.runReactLoop).toHaveBeenCalledWith(expect.any(AbortController), expect.objectContaining({ simpleChat: instruction }));
+    expect(host.saveUserMessage).toHaveBeenCalledWith(instruction);
+    expect(host.lastTurnOutcome).toBe('completed');
+  });
+
+  it('keeps mixed greetings and attached images in the regular agent flow', async () => {
+    const host = createHost();
+    host.runtime.isCommandMode = false;
+    host.runtime.options = {};
+    const runner = new InstructionRunner(host);
+    await runner.run('hey, read package.json');
+    host.getImageManager = () => ({ getAll: () => [{}] });
+    await runner.run('hey');
+    expect(host.buildTurnContext).toHaveBeenCalledTimes(2);
+  });
+
   it('records a finished turn as completed', async () => {
     const host = createHost();
     expect(await new InstructionRunner(host).run('explain this function')).toBe(true);

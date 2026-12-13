@@ -25,6 +25,7 @@ import {
   getShellCommandSuggestions
 } from './shellCommand.js';
 import type { SlashCommand } from '../core/slashCommands.js';
+import type { SlashCommandSubcommand } from '../core/slashCommandTypes.js';
 import { MentionPreview } from './mentionPreview.js';
 import { formatPlanModeToggleMessage, getPlanModeManager } from '../commands/plan.js';
 import type { InteractionMode } from '../core/agent/InteractionModeController.js';
@@ -184,6 +185,13 @@ export function getHelpOrderedSlashCommands(slashCommands: SlashCommand[]): Slas
   return slashCommands
     .filter((cmd) => cmd.implemented && cmd.command !== '/?')
     .sort((a, b) => a.command.localeCompare(b.command));
+}
+
+export function getRankedSubcommandMatches(seed: string, subcommands: SlashCommandSubcommand[]): SlashCommandSubcommand[] {
+  const matches = subcommands.filter(sub => sub.name.toLowerCase().startsWith(seed));
+  const exact = matches.findIndex(sub => sub.name.toLowerCase() === seed);
+  if (exact > 0) matches.unshift(...matches.splice(exact, 1));
+  return matches;
 }
 
 export function getRankedSlashCommandMatches(
@@ -349,10 +357,7 @@ export function buildPromptHotTips(
       const parent = slashCommands.find((cmd) => cmd.command.toLowerCase() === cmdPart);
 
       if (parent?.subcommands && parent.subcommands.length > 0) {
-        const subMatches = parent.subcommands
-          .filter((sub) =>
-            subSeed === '' ? true : sub.name.toLowerCase().startsWith(subSeed)
-          )
+        const subMatches = getRankedSubcommandMatches(subSeed, parent.subcommands)
           .slice(0, HOT_TIP_LIMIT)
           .map((sub) => ({
             label: `Tab -> ${parent.command} ${sub.name} (${sub.description})`
@@ -463,9 +468,7 @@ export function getPrimaryHotTipSuggestion(
       const parent = slashCommands.find((cmd) => cmd.command.toLowerCase() === cmdPart);
 
       if (parent?.subcommands && parent.subcommands.length > 0) {
-        const subMatch = parent.subcommands.find(
-          (sub) => subSeed === '' ? true : sub.name.toLowerCase().startsWith(subSeed)
-        );
+        const subMatch = getRankedSubcommandMatches(subSeed, parent.subcommands)[0];
         if (subMatch) {
           const line = `${parent.command} ${subMatch.name} `;
           return { line, cursor: line.length };
@@ -683,10 +686,7 @@ function buildSubcommandSuggestions(
     return [];
   }
 
-  const matches = parent.subcommands
-    .filter((sub) =>
-      subSeed === '' ? true : sub.name.toLowerCase().startsWith(subSeed)
-    )
+  const matches = getRankedSubcommandMatches(subSeed, parent.subcommands)
     .slice(0, HOT_TIP_LIMIT);
 
   if (matches.length === 0) {

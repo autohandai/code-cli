@@ -4,13 +4,27 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { SimpleChatHandler, type SimpleChatAgent } from '../../../src/core/agent/SimpleChatHandler.js';
+import { cleanSimpleChatReply, SimpleChatHandler, type SimpleChatAgent } from '../../../src/core/agent/SimpleChatHandler.js';
 import type { LLMMessage, LLMRequest } from '../../../src/types.js';
 import type { LLMProvider } from '../../../src/providers/LLMProvider.js';
 import { ReactionParser } from '../../../src/core/agent/ReactionParser.js';
 import { AnthropicProvider } from '../../../src/providers/AnthropicProvider.js';
 
 const sessionId = 'session-123';
+
+describe('standalone reply formatting', () => {
+  it.each(['**Recap**\n- Request: greeting.', '**Recap:** No action.', 'Recap: No action.', '## Recap\nNo action.'])(
+    'removes a trailing report headed %s', footer => {
+      expect(cleanSimpleChatReply('Hey!\n\n' + footer)).toBe('Hey!');
+    },
+  );
+
+  it.each(['Recap: a story', 'Can you recap that?', 'Hi!\nRecap the story for me.', 'Hello!\n\nEnjoy.'])(
+    'preserves reply content in %s', reply => {
+      expect(cleanSimpleChatReply(reply)).toBe(reply);
+    },
+  );
+});
 
 describe('SimpleChatHandler prompt cache affinity', () => {
   it('previews streamed greetings before completion and clears the transient frame', async () => {

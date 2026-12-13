@@ -1201,6 +1201,8 @@ export function AgentUI({
     slashVisibleRef.current = false;
     slashSuggestionsRef.current = [];
     slashNavigatedRef.current = false;
+    slashActiveIndexRef.current = 0;
+    setSlashActiveIndex(0);
     slashStartIndexRef.current = null;
     slashFullMatchRef.current = null;
     setSlashVisible(false);
@@ -1576,7 +1578,7 @@ export function AgentUI({
         slashFullMatchRef.current = trimmed;
         setSlashSuggestions(subcommandResult);
         setSlashVisible(true);
-        setSlashActiveIndex(prev => Math.min(prev, subcommandResult.length - 1));
+        setSlashActiveIndex(0);
       } else {
         setSlashVisible(false);
         setSlashSuggestions([]);
@@ -1607,7 +1609,7 @@ export function AgentUI({
     slashFullMatchRef.current = input.slice(match.startIndex);
     setSlashSuggestions(suggestions);
     setSlashVisible(true);
-    setSlashActiveIndex(prev => Math.min(prev, suggestions.length - 1));
+    setSlashActiveIndex(0);
   }, [input, cursorOffset]);
 
   // A `$` typed before the skills registry has loaded finds nothing; re-check
@@ -2604,6 +2606,7 @@ export function AgentUI({
       // Immediate slash command detection (same pattern as file mentions)
       const cmds = slashCommandsRef.current;
       slashNavigatedRef.current = false;
+      slashActiveIndexRef.current = 0;
       if (cmds && cmds.length > 0) {
         const trimmed = currentText.replace(/^\s+/, '');
         if (trimmed.startsWith('/')) {
@@ -2617,7 +2620,7 @@ export function AgentUI({
               slashVisibleRef.current = true;
               setSlashSuggestions(subcmdResult);
               setSlashVisible(true);
-              setSlashActiveIndex(prev => Math.min(prev, subcmdResult.length - 1));
+              setSlashActiveIndex(0);
             } else {
               slashVisibleRef.current = false;
               slashSuggestionsRef.current = [];
@@ -2635,7 +2638,7 @@ export function AgentUI({
                 slashVisibleRef.current = true;
                 setSlashSuggestions(slashSuggs);
                 setSlashVisible(true);
-                setSlashActiveIndex(prev => Math.min(prev, slashSuggs.length - 1));
+                setSlashActiveIndex(0);
               } else if (slashVisibleRef.current) {
                 slashVisibleRef.current = false;
                 slashSuggestionsRef.current = [];

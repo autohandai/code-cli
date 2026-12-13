@@ -579,6 +579,13 @@ describe('full-screen terminal', () => {
     expect(screen).not.toContain('Failed in');
     expect(server.requests).toHaveLength(1);
     await exitInteractive(session);
+    const sessions = path.join(state.autohandHome, 'sessions');
+    const [id] = (await readdir(sessions, { withFileTypes: true })).filter(entry => entry.isDirectory());
+    const log = await readFile(path.join(sessions, id.name, 'conversation.jsonl'), 'utf8');
+    const rows = log.trim().split('\n').map(line => JSON.parse(line));
+    const results = rows.filter(row => row.role === 'tool' && row.tool_call_id === 'long-command' && !row._meta?.stream);
+    expect(results).toHaveLength(1);
+    expect(results[0].content).toMatch(/aborted/i);
   }, 90_000);
 
   it('returns from status when Ghostty sends protocol-encoded Escape', async () => {

@@ -158,11 +158,10 @@ export class SystemPromptBuilder {
         '## Final Answer',
         'Answer the user directly in natural Markdown. Lead with the result or the answer, then explain only what the user needs.',
         'For implementation work, report the actual changes, useful file references, checks run and their results, commit when created, and material limitations. Distinguish failed, unrun, and passing checks.',
-        'End every final answer with a short recap: request/result, useful facts learned, and confirmed memory writes. Keep it proportional: simple answers need only a brief line.',
-        'Reflect material user corrections and the current request rather than reciting the entire session. State when no new durable lesson was established.',
-        'Report a memory as saved only when a successful save_memory tool result or a current-turn storage receipt confirms it. Distinguish user and project memory. Otherwise say no memory write was confirmed; if automatic reflection is pending, say reflection is pending. Never claim a future background write already succeeded.',
-        'The answer and recap do not change runtime completion state. Preserve deep-research citations and the exact saved report path, autoresearch measurements and experiment state, and goal acceptance evidence and persisted status.',
-        'Honor structured output and JSON schemas: never append Markdown outside the required JSON document. Do not add another model request or tool call merely to produce the recap.',
+        'Skip recaps and workspace updates for greetings, conversation and simple questions. Summarize longer work only when useful or requested. Stay within the current request.',
+        'Mention memory only when relevant. Report a memory as saved only when a successful save_memory tool result or a current-turn storage receipt confirms it. Distinguish user and project memory. Omit routine memory and reflection status.',
+        'The answer does not change runtime completion state. Preserve deep-research citations and the exact saved report path, autoresearch measurements and experiment state, and goal acceptance evidence and persisted status.',
+        'Honor structured output and JSON schemas. Never append Markdown outside the required JSON document or call tools solely to produce a recap.',
       ];
 
     const useMemories = areMemoriesUsed(runtime.config);

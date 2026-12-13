@@ -115,10 +115,15 @@ describe('interactive built CLI Tuistory tests: steering, caret, slash commands,
     expect(session.getRawOutput()).toContain('\x1b]0;Autohand Code\x1b\\');
 
     await session.type('fix the caret after startup');
+    await session.waitForText('❯ fix the caret after startup');
     await session.press('enter');
-    await session.text({ timeout: 10_000, waitFor: (text) => text.includes('esc to cancel') });
-    // Derived name and the working marker appear as soon as the turn starts.
-    expect(session.getRawOutput()).toMatch(/\x1b\]0;[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Fix the caret after startup · Autohand\x1b\\/u);
+    // Startup also shows "esc to cancel" before the first instruction owns the title.
+    const workingTitle = /\x1b\]0;[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Fix the caret after startup · Autohand\x1b\\/u;
+    await session.text({
+      timeout: 10_000,
+      waitFor: text => text.includes('esc to cancel') && workingTitle.test(session.getRawOutput()),
+    });
+    expect(session.getRawOutput()).toMatch(workingTitle);
 
     await session.text({ timeout: 15_000, waitFor: (text) => text.includes('TITLE_TURN_COMPLETE') });
     await waitForComposer(session);

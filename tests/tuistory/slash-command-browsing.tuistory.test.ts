@@ -2,6 +2,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Session } from 'tuistory';
 import { waitForTerminalScreen } from '../../src/testing/drivers/tuistory-driver.js';
+import { acceptSlashOption, browseSlashOptions } from '../../src/testing/scenarios/lifecycleCommandsScenario.js';
+import { SLASH_COMMANDS } from '../../src/core/slashCommands.js';
+import { getHelpOrderedSlashCommands } from '../../src/ui/inputPrompt.js';
 import { createTempAutohandHome, exitInteractive, launchBuiltAutohand, type TuistoryTempState } from './helpers/autohandTuistory.js';
 
 let session: Session | undefined;
@@ -12,6 +15,32 @@ const selected = (screen: string): string | undefined => /▸ (.+?)(?: {2,}|$)/m
 const draftRow = (screen: string): string | undefined => screen.split('\n').find(line => line.startsWith('❯ '));
 
 describe('slash command browsing', () => {
+  it('accepts executable subcommands without placeholders or longer prefix matches', async () => {
+    state = await createTempAutohandHome({ config: { features: { fullScreenMode: true }, ui: { promptSuggestions: false } } });
+    session = await launchBuiltAutohand(['--config', state.configPath, '--offline'], {
+      autohandHome: state.autohandHome, cwd: state.workspaceRoot, cols: 120, rows: 40,
+    });
+    await session.waitForText('Plan, search, build anything');
+    expect(await acceptSlashOption(session, '/agents pro')).toBe('/agents provider');
+    expect(await acceptSlashOption(session, '/agents orch')).toBe('/agents orchestration');
+    expect(await acceptSlashOption(session, '/skills learn')).toBe('/skills learn');
+    await exitInteractive(session);
+  });
+
+  it('reaches every registered submenu item with the keyboard without executing it', async () => {
+    state = await createTempAutohandHome({ config: { features: { fullScreenMode: true }, ui: { promptSuggestions: false } } });
+    session = await launchBuiltAutohand(['--config', state.configPath, '--offline'], {
+      autohandHome: state.autohandHome, cwd: state.workspaceRoot, cols: 120, rows: 40,
+    });
+    await session.waitForText('Plan, search, build anything');
+    for (const { command, subcommands } of getHelpOrderedSlashCommands(SLASH_COMMANDS)) {
+      if (!subcommands?.length) continue;
+      const names = subcommands.map(sub => command + ' ' + sub.name);
+      expect(await browseSlashOptions(session, command + ' ', names.length), command).toEqual(names);
+    }
+    await exitInteractive(session);
+  }, 180_000);
+
   it.each(['/', '/skills '])('browses every option for %j and wraps without changing the typed filter', async query => {
     state = await createTempAutohandHome({ config: { features: { fullScreenMode: true }, ui: { promptSuggestions: false } } });
     session = await launchBuiltAutohand(['--config', state.configPath, '--offline'], {

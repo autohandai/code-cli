@@ -34,13 +34,13 @@ function expectBoundedStartupRequest(request: Record<string, unknown>): void {
 }
 
 describe('adaptive skills in the built CLI', () => {
-  it.each([14, 1_000])('captures compact and adaptive greetings with %i local skills and zero prepared packets', async localSkills => {
+  it.each([14, 1_000])('captures compact and adaptive project questions with %i local skills and zero prepared packets', async localSkills => {
     const policies: string[] = [];
     for (const adaptiveSkills of [false, true]) {
       const fixture = await launch({ adaptiveSkills, localSkills, turns: [{ content: 'ADAPTIVE_GREETING_DONE' }, { content: 'ADAPTIVE_SECOND_GREETING_DONE' }] });
       try {
-        await runAdaptiveSkillsTurn(fixture.session, 'hello', 'ADAPTIVE_GREETING_DONE');
-        await runAdaptiveSkillsTurn(fixture.session, 'thanks', 'ADAPTIVE_SECOND_GREETING_DONE');
+        await runAdaptiveSkillsTurn(fixture.session, 'What kind of project is this?', 'ADAPTIVE_GREETING_DONE');
+        await runAdaptiveSkillsTurn(fixture.session, 'Which runtime does it use?', 'ADAPTIVE_SECOND_GREETING_DONE');
         expect(fixture.server.requests).toHaveLength(2);
         expectStableNativeBridge(fixture);
         const first = requestText(fixture.server.requests[0]);

@@ -466,7 +466,7 @@ export class WorkspaceChangeCapture {
     private readonly backend: CaptureBackend<GitSnapshot> | CaptureBackend<FileSnapshot>
   ) {}
 
-  private budgetExceeded = false;
+  private budgetError?: WorkspaceChangeCaptureBudgetError;
 
   static async pending(workspaceRoot: string): Promise<WorkspaceChangeSet | null> {
     const backend = await GitCaptureBackend.create(path.resolve(workspaceRoot));
@@ -492,68 +492,61 @@ export class WorkspaceChangeCapture {
 
   /** True once a git step blew the budget; later checkpoints are no-ops. */
   hasExceededBudget(): boolean {
-    return this.budgetExceeded;
+    return this.budgetError !== undefined;
   }
 
   async begin(): Promise<WorkspaceChangeCheckpoint> {
     const token = randomUUID();
-    if (this.budgetExceeded) return { token };
+    if (this.budgetError) return { token };
     try {
       const snapshot = await this.backend.snapshot() as BackendSnapshot;
       this.checkpoints.set(token, snapshot);
     } catch (error) {
       if (!(error instanceof WorkspaceChangeCaptureBudgetError)) throw error;
-      this.budgetExceeded = true;
+      this.budgetError = error;
     }
     return { token };
   }
 
   async finish(checkpoint: WorkspaceChangeCheckpoint): Promise<WorkspaceChangeSet> {
-    const before = this.checkpoints.get(checkpoint.token);
-    if (!before) {
-      return emptyChangeSet();
-    }
-    this.checkpoints.delete(checkpoint.token);
-    let after: BackendSnapshot;
     try {
-      after = await this.backend.snapshot() as BackendSnapshot;
+      return await this.changesSince(checkpoint) ?? emptyChangeSet();
     } catch (error) {
       if (!(error instanceof WorkspaceChangeCaptureBudgetError)) throw error;
-      this.budgetExceeded = true;
       return emptyChangeSet();
+    } finally {
+      this.checkpoints.delete(checkpoint.token);
     }
-
-    if (before.kind === 'git' && after.kind === 'git') {
-      return (this.backend as CaptureBackend<GitSnapshot>).diff(before, after);
-    }
-    if (before.kind === 'filesystem' && after.kind === 'filesystem') {
-      return (this.backend as CaptureBackend<FileSnapshot>).diff(before, after);
-    }
-    return emptyChangeSet();
   }
 
-  /**
-   * True only when the workspace is known to be exactly as it was at the checkpoint. A missing
-   * baseline or a snapshot that blew its budget answers false: unknown is never "unchanged".
-   * The checkpoint stays valid, so the question can be asked again later in the same turn.
-   */
-  async isUnchangedSince(checkpoint: WorkspaceChangeCheckpoint): Promise<boolean> {
+  /** Completion review may run again, so comparing a turn must leave its baseline intact. */
+  async changesSince(checkpoint: WorkspaceChangeCheckpoint): Promise<WorkspaceChangeSet | null> {
+    if (this.budgetError) throw this.budgetError;
     const before = this.checkpoints.get(checkpoint.token);
-    if (!before || this.budgetExceeded) return false;
-    let after: BackendSnapshot;
+    if (!before) return null;
     try {
-      after = await this.backend.snapshot() as BackendSnapshot;
+      const after = await this.backend.snapshot();
+      if (before.kind === 'git' && after.kind === 'git') {
+        return await (this.backend as CaptureBackend<GitSnapshot>).diff(before, after);
+      }
+      if (before.kind === 'filesystem' && after.kind === 'filesystem') {
+        return await (this.backend as CaptureBackend<FileSnapshot>).diff(before, after);
+      }
+      return null;
+    } catch (error) {
+      if (error instanceof WorkspaceChangeCaptureBudgetError) this.budgetError = error;
+      throw error;
+    }
+  }
+
+  async isUnchangedSince(checkpoint: WorkspaceChangeCheckpoint): Promise<boolean> {
+    try {
+      const changes = await this.changesSince(checkpoint);
+      return changes !== null && changes.files.length === 0 && changes.omittedFiles === 0;
     } catch (error) {
       if (!(error instanceof WorkspaceChangeCaptureBudgetError)) throw error;
-      this.budgetExceeded = true;
       return false;
     }
-    if (before.kind === 'git' && after.kind === 'git') return before.tree === after.tree;
-    if (before.kind === 'filesystem' && after.kind === 'filesystem') {
-      const changes = await (this.backend as CaptureBackend<FileSnapshot>).diff(before, after);
-      return changes.files.length === 0 && changes.omittedFiles === 0;
-    }
-    return false;
   }
 
   async dispose(): Promise<void> {

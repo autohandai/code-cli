@@ -1018,7 +1018,7 @@ describe('interactive built CLI Tuistory tests: composer, tips, announcements, a
     );
 
     await waitForComposer(session);
-    await session.type('tell me a joke');
+    await session.type('Explain why the example attracts bugs');
     await session.press('enter');
     const screen = await session.text({
       timeout: 15_000,

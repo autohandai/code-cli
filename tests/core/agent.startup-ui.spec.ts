@@ -2014,6 +2014,11 @@ describe('agent startup and active input UI', () => {
     expect((agent as any).isSimpleChat('thanks')).toBe(true);
     expect((agent as any).isSimpleChat('bye')).toBe(true);
     expect((agent as any).isSimpleChat('how are you?')).toBe(true);
+    expect(agent.isSimpleChat('hello there')).toBe(true);
+    expect(agent.isSimpleChat('tell me a joke')).toBe(true);
+    expect(agent.isSimpleChat('tell me a good joke')).toBe(true);
+    expect(agent.isSimpleChat('cool stuff oyu build here')).toBe(true);
+    expect(agent.isSimpleChat('Cool stuff you built here!')).toBe(true);
   });
 
   it('does not fast-path requests that merely open with a pleasantry', () => {
@@ -2021,8 +2026,10 @@ describe('agent startup and active input UI', () => {
     // The fast path is anchored: the whole message must be the pleasantry, so
     // a greeting followed by an actual request still goes through the full
     // ReAct loop rather than being answered without tools.
-    expect((agent as any).isSimpleChat('hello there')).toBe(false);
-    expect((agent as any).isSimpleChat('tell me a joke')).toBe(false);
+    expect(agent.isSimpleChat('hello there, fix the tests')).toBe(false);
+    expect(agent.isSimpleChat('tell me a joke and save it')).toBe(false);
+    expect(agent.isSimpleChat('cool stuff, build here')).toBe(false);
+    expect(agent.isSimpleChat('cool stuff you built here. Run tests')).toBe(false);
     expect((agent as any).isSimpleChat('say something funny')).toBe(false);
     expect((agent as any).isSimpleChat('hi, can you read config.ts')).toBe(false);
   });

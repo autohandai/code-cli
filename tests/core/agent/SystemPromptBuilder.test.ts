@@ -329,9 +329,10 @@ describe('SystemPromptBuilder', () => {
     const prompt = await createBuilder().build();
 
     expect(prompt).toContain('## Final Answer');
-    expect(prompt).toContain('short recap');
-    expect(prompt).toContain('confirmed memory writes');
-    expect(prompt).toContain('reflection is pending');
+    expect(prompt).toContain('For implementation work');
+    expect(prompt).toContain('successful save_memory tool result');
+    expect(prompt).toContain('Skip recaps');
+    expect(prompt).not.toMatch(/End every final answer|say no memory write|say reflection is pending/i);
     expect(prompt).not.toContain('SITREP:');
     expect(prompt).not.toContain('After ANY tool failure');
     expect(prompt).not.toContain('Next: Run `npm test`');
@@ -349,7 +350,7 @@ describe('SystemPromptBuilder', () => {
       },
     }).build();
 
-    expect(prompt).not.toContain('## Completion Report');
+    expect(prompt).not.toContain('## Final Answer');
     expect(prompt).not.toContain('SITREP:');
   });
 

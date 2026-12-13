@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import chalk from 'chalk';
+import { getCurrentLocale, injectLocaleIntoPrompt } from '../../i18n/index.js';
 import type { LLMMessage, LLMUsage, TurnUsage } from '../../types.js';
 import type { LLMProvider } from '../../providers/LLMProvider.js';
 import { getSessionPromptCacheDirective } from './PromptCache.js';
@@ -43,14 +44,29 @@ export function isSimpleChatInstruction(instruction: string): boolean {
   if (normalized.length === 0) return false;
 
   const casualPatterns = [
-    /^(hello|hi|hey|yo|howdy|sup|what'?s up)[!?. ]*$/,
+    /^(?:(?:hello|hi|hey)(?: there)?|yo|howdy|sup|what'?s up)[!?. ]*$/,
     /^(good\s+(morning|afternoon|evening|night))[!?. ]*$/,
     /^(thanks|thank you|thx|ty)[!?. ]*$/,
     /^(bye|goodbye|see you|later)[!?. ]*$/,
     /^(how are you|how'?s it going)[!?. ]*$/,
+    /^(?:please )?tell me a (?:good |funny )?joke[!?. ]*$/,
+    /^(?:cool|great|nice|awesome) (?:stuff|work)(?: (?:you|oyu|you've) (?:built|build|made)(?: here)?)?[!?. ]*$/,
   ];
 
   return casualPatterns.some((pattern) => pattern.test(normalized));
+}
+
+export function simpleChatMessages(instruction: string): LLMMessage[] {
+  const prompt = 'Reply briefly and naturally to this standalone message. Give just the conversational reply. Omit reasoning, project status, summaries and memory reports. No tools are available.';
+  return [
+    { role: 'system', content: injectLocaleIntoPrompt(prompt, getCurrentLocale()) },
+    { role: 'user', content: instruction },
+  ];
+}
+
+export function cleanSimpleChatReply(reply: string): string {
+  const footer = reply.search(/\n[ \t]*(?:#{1,6}[ \t]+)?(?:\*\*)?recap(?:\*\*)?(?::(?:\*\*)?\s|[ \t]*\r?\n)/i);
+  return footer > 0 ? reply.slice(0, footer).trimEnd() : reply;
 }
 
 export class SimpleChatHandler {
@@ -78,7 +94,7 @@ export class SimpleChatHandler {
       this.agent.runBudget?.assertRequestAllowed();
       this.agent.runBudget?.recordRequest();
       const completion = await this.agent.llm.complete({
-        messages: this.agent.conversation.history(),
+        messages: simpleChatMessages(instruction),
         tools: [],
         maxTokens: 1000,
         temperature: 0.7,
@@ -90,12 +106,12 @@ export class SimpleChatHandler {
       this.agent.runBudget?.recordUsage(completion.usage);
       const payload = this.agent.getReactionParser().parseAssistantResponse(completion);
       const rawContent = (payload.finalResponse ?? payload.response ?? completion.content).trim();
-      const content = this.agent.cleanupModelResponse(rawContent);
+      const content = cleanSimpleChatReply(this.agent.cleanupModelResponse(rawContent));
       this.agent.lastAssistantResponseForNotification = content;
       console.log(content);
 
-      this.agent.conversation.addMessage({ role: 'assistant', content: completion.content });
-      await this.agent.saveAssistantMessage(completion.content);
+      this.agent.conversation.addMessage({ role: 'assistant', content });
+      await this.agent.saveAssistantMessage(content);
 
       if (completion.usage) {
         this.agent.totalTokensUsed = completion.usage.totalTokens;

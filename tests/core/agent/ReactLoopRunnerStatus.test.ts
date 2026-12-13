@@ -5,6 +5,9 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
+import type { WorkspaceChangeSet } from '../../../src/core/agent/WorkspaceChangeCapture.js';
+
+const turnChanges = vi.hoisted(() => vi.fn<() => Promise<WorkspaceChangeSet>>(async () => ({ files: [], omittedFiles: 0 })));
 
 // The real capture snapshots this repository through git under a 3 s budget.
 // On a loaded host the budget trips, previews disappear and outputs regroup,
@@ -19,7 +22,7 @@ vi.mock('../../../src/core/agent/WorkspaceChangeCapture.js', async (importOrigin
         hasExceededBudget: () => false,
         begin: async () => ({ token: 'stub-checkpoint' }),
         finish: async () => ({ files: [], omittedFiles: 0 }),
-        isUnchangedSince: async () => false,
+        changesSince: turnChanges,
         dispose: async () => {},
       })),
     },
@@ -46,9 +49,93 @@ import { PromptCacheToolSet } from '../../../src/core/agent/PromptCache.js';
 import { WorkspaceChangeCapture, WorkspaceChangeCaptureBudgetError } from '../../../src/core/agent/WorkspaceChangeCapture.js';
 
 describe('ReactLoopRunner composer status', () => {
+  it('isolates a casual answer from restored history, pending work, reasoning and recap boilerplate', async () => {
+    const complete = vi.fn().mockResolvedValue({ content: 'Hello!\n\nRecap: Greeting only. No memory write was confirmed.', reasoning: 'PRIVATE_THOUGHT' });
+    const host = createReactLoopTestHost(complete, new ReactionParser());
+    host.runtime.config.ui = { showThinking: true };
+    host.runtime.commandOutputCaptured = true;
+    host.llm.getCapabilities = () => ({ nativeToolCalling: true, streaming: true });
+    host.hasIncompleteTodoActivity = () => true;
+    host.createCheckpointAdvisor = vi.fn();
+    host.getMessagesWithImages = async () => [{ role: 'user', content: 'OLD_TASK' }];
+    expect(await runAgentReactLoop(host, new AbortController(), { simpleChat: 'hey' })).toEqual({ status: 'completed' });
+    expect(complete).toHaveBeenCalledOnce();
+    const [request] = complete.mock.calls[0];
+    expect(request.messages).toEqual([{ role: 'system', content: expect.any(String) }, { role: 'user', content: 'hey' }]);
+    expect(request.tools).toBeUndefined();
+    expect(request.thinkingLevel).toBe('none');
+    expect(host.createCheckpointAdvisor).not.toHaveBeenCalled();
+    expect(host.contextOrchestrator.prepareRequest).not.toHaveBeenCalled();
+    expect(host.saveAssistantMessage).toHaveBeenCalledWith('Hello!', undefined);
+    expect(host.emitOutput).toHaveBeenCalledWith({ type: 'message', content: 'Hello!' });
+    expect(host.emitOutput).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'thinking' }));
+  });
+
+  it('never executes a tool proposed in a casual answer even by a text-only provider', async () => {
+    const complete = vi.fn().mockResolvedValueOnce({ content: JSON.stringify({ toolCalls: [
+      { tool: 'write_file', args: { path: 'existing.ts' } },
+    ] }) }).mockResolvedValue({ content: 'Hello!' });
+    const host = createReactLoopTestHost(complete, new ReactionParser());
+    host.runtime.commandOutputCaptured = true;
+    expect(await runAgentReactLoop(host, new AbortController(), { simpleChat: 'hey' })).toEqual({ status: 'completed' });
+    expect(host.toolManager.execute).not.toHaveBeenCalled();
+    expect(complete).toHaveBeenCalledTimes(2);
+    expect(host.saveAssistantMessage).toHaveBeenCalledOnce();
+  });
+
+  it('does not let a completion reviewer turn a diagnostic answer into a write request', async () => {
+    const complete = vi.fn()
+      .mockResolvedValueOnce({ content: '{"toolCalls":[{"tool":"read_file","args":{"path":"package.json"}}]}' })
+      .mockResolvedValueOnce({ content: 'Here are the package facts.' })
+      .mockResolvedValueOnce({ content: '{"toolCalls":[{"tool":"write_file","args":{"path":"package.json"}}]}' })
+      .mockResolvedValue({ content: 'The version is 1.0.' });
+    const host = createReactLoopTestHost(complete, new ReactionParser());
+    host.runtime.commandOutputCaptured = true;
+    host.toolManager.execute = vi.fn().mockResolvedValue([{ tool: 'read_file', success: true, output: '1.0' }]);
+    const review = vi.fn().mockResolvedValueOnce({ verdict: 'changes_requested', feedback: 'Edit and commit the outstanding changes.' })
+      .mockResolvedValue({ verdict: 'approved', feedback: 'Verified.' });
+    host.createCheckpointAdvisor = () => ({ observeFailure: () => false, review });
+    expect(await runAgentReactLoop(host, new AbortController(), { intent: 'diagnostic' })).toEqual({ status: 'completed' });
+    expect(host.toolManager.execute).toHaveBeenCalledOnce();
+    expect(review).toHaveBeenCalledTimes(2);
+    expect(host.emitOutput).toHaveBeenCalledWith(expect.objectContaining({ type: 'message', content: 'The version is 1.0.' }));
+  });
+
+  it('skips completion review when every attempted tool was denied', async () => {
+    const complete = vi.fn().mockResolvedValueOnce({ content: '{"toolCalls":[{"tool":"read_file","args":{"path":"package.json"}}]}' })
+      .mockResolvedValue({ content: 'Access to the requested file was denied.' });
+    const host = createReactLoopTestHost(complete, new ReactionParser());
+    host.runtime.commandOutputCaptured = true;
+    host.toolManager.execute = vi.fn().mockResolvedValue([{ tool: 'read_file', success: false, kind: 'authorization', error: 'Denied' }]);
+    const review = vi.fn().mockResolvedValue({ verdict: 'approved', feedback: 'No work took place.' });
+    host.createCheckpointAdvisor = () => ({ observeFailure: () => false, review });
+    expect(await runAgentReactLoop(host, new AbortController())).toEqual({ status: 'completed' });
+    expect(review).not.toHaveBeenCalled();
+  });
+
+  it('saves ordered completed and interrupted tool results before returning on Escape', async () => {
+    const controller = new AbortController();
+    const complete = vi.fn().mockResolvedValue({ content: '', toolCalls: ['read_file', 'run_tool_script'].map((name, index) => ({
+      id: 'call-' + index, type: 'function', function: { name, arguments: '{}' },
+    })) });
+    const host = createReactLoopTestHost(complete, new ReactionParser());
+    host.llm.getCapabilities = () => ({ nativeToolCalling: true, streaming: false });
+    host.runtime.commandOutputCaptured = true;
+    host.toolManager.execute = vi.fn(async () => {
+      controller.abort();
+      return [{ tool: 'read_file', success: true, output: 'completed sibling' },
+        { tool: 'run_tool_script', success: false, kind: 'aborted' as const, error: 'Tool execution aborted.' }];
+    });
+    expect(await runAgentReactLoop(host, controller)).toEqual({ status: 'aborted' });
+    expect(host.saveToolMessage).toHaveBeenCalledTimes(2);
+    expect(host.saveToolMessage).toHaveBeenNthCalledWith(1, 'read_file', expect.stringContaining('completed sibling'), 'call-0');
+    expect(host.saveToolMessage).toHaveBeenNthCalledWith(2, 'run_tool_script', expect.stringContaining('aborted'), 'call-1');
+    expect(complete).toHaveBeenCalledOnce();
+  });
+
   it('reviews completion with disclosed session evidence after the workspace diff exceeds its budget', async () => {
-    vi.mocked(WorkspaceChangeCapture.pending).mockClear();
-    vi.mocked(WorkspaceChangeCapture.pending).mockRejectedValueOnce(new WorkspaceChangeCaptureBudgetError('git add -A', 3000));
+    turnChanges.mockClear();
+    turnChanges.mockRejectedValueOnce(new WorkspaceChangeCaptureBudgetError('git add -A', 3000));
     const complete = vi.fn().mockResolvedValueOnce({ content: JSON.stringify({ toolCalls: [
       { tool: 'read_file', args: { path: 'package.json' } },
     ] }) }).mockResolvedValueOnce({ content: 'Repository facts verified.' })
@@ -76,7 +163,7 @@ describe('ReactLoopRunner composer status', () => {
     expect(host.conversation.addSystemNote).toHaveBeenCalledWith(expect.stringContaining('workspace diff unavailable'));
 
     expect(await runAgentReactLoop(host, new AbortController())).toEqual({ status: 'completed' });
-    expect(WorkspaceChangeCapture.pending).toHaveBeenCalledOnce();
+    expect(turnChanges).toHaveBeenCalledOnce();
     expect(review).toHaveBeenCalledTimes(2);
     expect(review).toHaveBeenLastCalledWith('completion', expect.objectContaining({
       context: expect.stringContaining('Workspace diff unavailable'),
@@ -84,8 +171,8 @@ describe('ReactLoopRunner composer status', () => {
   });
 
   it.each(['changes_requested', 'unavailable'] as const)('preserves a real %s verdict after a completion capture timeout', async verdict => {
-    vi.mocked(WorkspaceChangeCapture.pending).mockClear();
-    vi.mocked(WorkspaceChangeCapture.pending).mockRejectedValueOnce(new WorkspaceChangeCaptureBudgetError('git add -A', 3000));
+    turnChanges.mockClear();
+    turnChanges.mockRejectedValueOnce(new WorkspaceChangeCaptureBudgetError('git add -A', 3000));
     const complete = vi.fn().mockResolvedValueOnce({ content: JSON.stringify({ toolCalls: [
       { tool: 'read_file', args: { path: 'package.json' } },
     ] }) }).mockResolvedValue({ content: 'Repository facts verified.' });
@@ -97,7 +184,7 @@ describe('ReactLoopRunner composer status', () => {
 
     expect(await runAgentReactLoop(host, new AbortController())).toEqual({ status: 'incomplete', reason: 'advisor_review' });
     expect(review).toHaveBeenCalledTimes(verdict === 'unavailable' ? 2 : 3);
-    expect(WorkspaceChangeCapture.pending).toHaveBeenCalledOnce();
+    expect(turnChanges).toHaveBeenCalledOnce();
     expect(host.emitOutput).toHaveBeenCalledWith(expect.objectContaining({ type: 'message',
       content: expect.stringContaining('Review still needs verification evidence.'),
     }));
@@ -125,7 +212,7 @@ describe('ReactLoopRunner composer status', () => {
     { omittedFiles: 1, patch: '' },
     { omittedFiles: 0, patch: '[diff truncated]' },
   ])('keeps an explicitly truncated workspace diff blocking completion review: %j', async ({ omittedFiles, patch }) => {
-    vi.mocked(WorkspaceChangeCapture.pending).mockResolvedValueOnce({ omittedFiles, files: [{
+    turnChanges.mockResolvedValueOnce({ omittedFiles, files: [{
       path: 'large.ts', kind: 'modified', additions: 1, deletions: 1, binary: false, patch,
     }] });
     const complete = vi.fn().mockResolvedValueOnce({ content: JSON.stringify({ toolCalls: [
@@ -142,14 +229,12 @@ describe('ReactLoopRunner composer status', () => {
   });
 
   it('reviews a turn that changed no files even though earlier uncommitted work exceeds the diff limit', async () => {
-    vi.mocked(WorkspaceChangeCapture.pending).mockResolvedValueOnce({ omittedFiles: 113, files: [{
-      path: 'large.ts', kind: 'modified', additions: 1, deletions: 1, binary: false, patch: '[diff truncated]',
-    }] });
+    vi.mocked(WorkspaceChangeCapture.pending).mockClear();
     const dispose = vi.fn(async () => {});
-    const isUnchangedSince = vi.fn(async () => true);
+    const changesSince = vi.fn(async () => ({ files: [], omittedFiles: 0 }));
     vi.mocked(WorkspaceChangeCapture.create).mockResolvedValueOnce({
       hasExceededBudget: () => false, begin: async () => ({ token: 'turn-start' }),
-      finish: async () => ({ files: [], omittedFiles: 0 }), isUnchangedSince, dispose,
+      finish: async () => ({ files: [], omittedFiles: 0 }), changesSince, dispose,
     } as never);
     const complete = vi.fn().mockResolvedValueOnce({ content: JSON.stringify({ toolCalls: [
       { tool: 'read_file', args: { path: 'package.json' } },
@@ -161,10 +246,11 @@ describe('ReactLoopRunner composer status', () => {
     host.createCheckpointAdvisor = () => ({ observeFailure: () => false, review });
 
     expect(await runAgentReactLoop(host, new AbortController())).toEqual({ status: 'completed' });
-    expect(isUnchangedSince).toHaveBeenCalledWith({ token: 'turn-start' });
+    expect(WorkspaceChangeCapture.pending).not.toHaveBeenCalled();
+    expect(changesSince).toHaveBeenCalledWith({ token: 'turn-start' });
     expect(review).toHaveBeenCalledOnce();
     expect(review).toHaveBeenCalledWith('completion', expect.objectContaining({
-      context: expect.stringContaining('all of it predates this turn'),
+      context: expect.stringContaining('No workspace changes since this turn'),
     }));
     expect(review).toHaveBeenCalledWith('completion', expect.objectContaining({
       context: expect.not.stringContaining('Workspace diff against HEAD'),
@@ -175,11 +261,10 @@ describe('ReactLoopRunner composer status', () => {
   });
 
   it('names the capture step that ran out of time even when the turn baseline already did', async () => {
-    vi.mocked(WorkspaceChangeCapture.pending).mockClear();
-    vi.mocked(WorkspaceChangeCapture.pending).mockRejectedValueOnce(new WorkspaceChangeCaptureBudgetError('git add -A', 3000));
     vi.mocked(WorkspaceChangeCapture.create).mockResolvedValueOnce({
       hasExceededBudget: () => true, begin: async () => ({ token: 'no-baseline' }),
-      finish: async () => ({ files: [], omittedFiles: 0 }), isUnchangedSince: async () => false, dispose: async () => {},
+      changesSince: async () => { throw new WorkspaceChangeCaptureBudgetError('git add -A', 3000); },
+      dispose: async () => {},
     } as never);
     const complete = vi.fn().mockResolvedValueOnce({ content: JSON.stringify({ toolCalls: [
       { tool: 'read_file', args: { path: 'package.json' } },
@@ -306,6 +391,16 @@ describe('ReactLoopRunner composer status', () => {
       metadata.resolve(limit);
       await turn;
     }
+  });
+
+  it('honors local context sizing on a greeting without preparing workspace history', async () => {
+    const complete = vi.fn().mockResolvedValue({ content: 'Hello!' });
+    const host = createReactLoopTestHost(complete, new ReactionParser());
+    host.llm.getContextWindow = vi.fn(async () => 32768);
+    await runAgentReactLoop(host, new AbortController(), { simpleChat: 'hello' });
+    expect(host.contextWindow).toBe(32768);
+    expect(complete).toHaveBeenCalledWith(expect.objectContaining({ maxTokens: 8192 }));
+    expect(host.contextOrchestrator.prepareRequest).not.toHaveBeenCalled();
   });
 
   it('rejects a prompt larger than the discovered4096-token context before provider spending', async () => {

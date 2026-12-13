@@ -2757,6 +2757,25 @@ describe('AgentUI slash command Enter with subcommand suggestions open', () => {
     expect(onInstruction).toHaveBeenCalledWith('/experiments');
   });
 
+  it('starts a new filter at the first match and closes the menu after accepting a subcommand', async () => {
+    const { stdin, lastFrame, unmount } = renderComposer(vi.fn());
+    const screen = () => stripAnsi(lastFrame() ?? '');
+    try {
+      await vi.waitFor(() => expect(screen()).toContain('▸ /experiments list'));
+      stdin.write('\x1b[B');
+      await vi.waitFor(() => expect(screen()).toContain('▸ /experiments status'));
+      stdin.write('s');
+      await vi.waitFor(() => expect(screen()).toContain('▸ /experiments status'));
+      stdin.write('\x7f');
+      await vi.waitFor(() => expect(screen()).toContain('▸ /experiments list'));
+      stdin.write('\t');
+      await vi.waitFor(() => {
+        expect(screen()).toContain('/experiments list');
+        expect(screen()).not.toContain('Tab to accept');
+      });
+    } finally { unmount(); }
+  });
+
   it('still accepts a subcommand the user highlighted with the arrow keys', async () => {
     const onInstruction = vi.fn();
     const { stdin, lastFrame } = renderComposer(onInstruction);

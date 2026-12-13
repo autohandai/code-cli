@@ -200,10 +200,14 @@ describe('whether a turn changed the workspace', () => {
     try {
       const checkpoint = await capture.begin();
       expect(await capture.isUnchangedSince(checkpoint)).toBe(true);
+      expect((await capture.changesSince(checkpoint))?.files).toEqual([]);
       // Asking does not consume the checkpoint: a completion review can run more than once per turn.
       expect(await capture.isUnchangedSince(checkpoint)).toBe(true);
 
       await fs.outputFile(path.join(workspaceRoot, 'src/existing.ts'), 'const value = "tool-change";\n');
+      const changes = await capture.changesSince(checkpoint);
+      expect(changes?.files.map(file => file.path)).toEqual(['src/existing.ts']);
+      expect(changes?.files[0].patch).toContain('-const value = "preexisting";');
       expect(await capture.isUnchangedSince(checkpoint)).toBe(false);
       await fs.outputFile(path.join(workspaceRoot, 'src/existing.ts'), 'const value = "preexisting";\n');
       expect(await capture.isUnchangedSince(checkpoint)).toBe(true);
