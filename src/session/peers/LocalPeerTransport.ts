@@ -3,6 +3,7 @@ import { chmod, lstat, realpath, rmdir, unlink } from 'node:fs/promises';
 import { createServer, createConnection, type Server, type Socket } from 'node:net';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
+import { setBounded } from '../../utils/bounded.js';
 import { createHandshakeTranscript, isHandshakeNonce, signHandshake, verifyHandshake, type HandshakeFields, type PeerTransportIdentity } from './PeerIdentity.js';
 import { isPeerObject, PeerError, RpcConnection, validatePeerAdvertisement, type PeerAdvertisement, type PeerCapability } from './PeerProtocol.js';
 import { ensurePrivatePeerDirectory, peerFilesystemErrorCode } from './PeerStorage.js';
@@ -257,8 +258,7 @@ export class LocalPeerTransport {
       this.usedNonces.delete(used);
     }
     if (this.usedNonces.has(nonce)) return false;
-    if (this.usedNonces.size >= 8_192) this.usedNonces.delete(this.usedNonces.keys().next().value!);
-    this.usedNonces.set(nonce, Date.now());
+    setBounded(this.usedNonces, nonce, Date.now(), 8_192);
     return true;
   }
 

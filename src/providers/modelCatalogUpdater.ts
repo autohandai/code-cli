@@ -5,9 +5,9 @@
  */
 
 import { REASONING_EFFORTS } from "../types.js";
-import { createHash, randomUUID } from "node:crypto";
-import { access, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { createHash } from "node:crypto";
+import { access, readFile } from "node:fs/promises";
+import { atomicWriteFile } from "../utils/atomicFile.js";
 import {
   getModelCatalogMetadataPath,
   getRemoteModelCatalogPath,
@@ -205,16 +205,8 @@ async function hasCachedCatalog(): Promise<boolean> {
   }
 }
 
-async function writeAtomically(path: string, content: string): Promise<void> {
-  const directory = dirname(path);
-  await mkdir(directory, { recursive: true, mode: 0o700 });
-  const temporaryPath = `${path}.${process.pid}.${randomUUID()}.tmp`;
-  try {
-    await writeFile(temporaryPath, content, { encoding: "utf8", mode: 0o600, flag: "wx" });
-    await rename(temporaryPath, path);
-  } finally {
-    await rm(temporaryPath, { force: true });
-  }
+async function writeAtomically(filePath: string, content: string): Promise<void> {
+  await atomicWriteFile(filePath, content);
 }
 
 function toResult(status: ModelCatalogRefreshStatus, metadata?: ModelCatalogMetadata): ModelCatalogRefreshResult {

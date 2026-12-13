@@ -8,6 +8,7 @@ import { isSimplePermissionCommand } from '../permissions/commandParts.js';
 import { AUTOHAND_PATHS } from '../constants.js';
 import { detectConfigPath } from '../config.js';
 import { atomicWriteFile, atomicWriteJson, withFileLock } from '../utils/atomicFile.js';
+import { isContainedPath } from '../utils/pathSafety.js';
 import { isRecord, type HookImportOptions } from './HookImportService.js';
 import type { ImportCategoryResult, ImportError, PermissionImportMapping, PermissionImportReport } from './types.js';
 
@@ -38,9 +39,8 @@ function translateRule(rule: string, workspaceRoot?: string): string[] | null {
   if (argument !== undefined && (!argument || /[?\[\]{}~\\]/.test(argument) || argument.startsWith('/') || !argument.startsWith('./') || (argument.includes('*') && (!argument.endsWith('/**') || argument.slice(0, -3).includes('*'))))) return null;
   let target = argument ?? '*';
   if (path.isAbsolute(target)) {
-    if (!workspaceRoot) return null;
+    if (!workspaceRoot || !isContainedPath(workspaceRoot, target)) return null;
     target = path.relative(workspaceRoot, target);
-    if (target.startsWith('..') || path.isAbsolute(target)) return null;
   }
   target = target.replace(/^\.\//, '');
   if (!target || target.split('/').includes('..')) return null;

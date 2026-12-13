@@ -4,6 +4,7 @@
  * Spec: https://www.jsonrpc.org/specification
  */
 import type { PermissionPromptDecision, PermissionPromptResult } from '../../permissions/types.js';
+import { IMAGE_MIME_TYPES, type ImageMimeType } from '../../utils/imageHeader.js';
 import type { AuthUser, McpServerConfigEntry, ToolRegistryEntry, TurnOutcome } from '../../types.js';
 import type { AgentDefinition } from '../../core/agents/AgentRegistry.js';
 import type { AgentRunTerminalStatus } from '../../core/agents/AgentRunStore.js';
@@ -397,7 +398,7 @@ export type RpcNotification = (typeof RPC_NOTIFICATIONS)[keyof typeof RPC_NOTIFI
 /**
  * Supported image MIME types for multimodal prompts
  */
-export type RpcImageMimeType = 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';
+export type RpcImageMimeType = ImageMimeType;
 
 /**
  * Image attachment for multimodal RPC prompts
@@ -420,12 +421,7 @@ export const MAX_IMAGE_SIZE = 10 * 1024 * 1024;
 /**
  * Valid image MIME types
  */
-export const VALID_IMAGE_MIME_TYPES: RpcImageMimeType[] = [
-  'image/png',
-  'image/jpeg',
-  'image/gif',
-  'image/webp',
-];
+export const VALID_IMAGE_MIME_TYPES: RpcImageMimeType[] = [...IMAGE_MIME_TYPES];
 
 /**
  * Type guard to check if a MIME type is valid

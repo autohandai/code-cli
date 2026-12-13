@@ -3,7 +3,8 @@ import { constants } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import { link, lstat, mkdir, mkdtemp, open, realpath, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { atomicWriteJson, withFileLock } from '../utils/atomicFile.js';
+import { atomicWriteJson, syncDirectory, withFileLock } from '../utils/atomicFile.js';
+import { getErrorCode as errorCode } from '../utils/errors.js';
 import type { SkillReference, SkillResourceDigest } from './SkillRuntime.js';
 
 export type ExactSkillReference = SkillReference & { revision: string };
@@ -46,10 +47,6 @@ function digest(content: string | Uint8Array): string {
 
 function compare(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
-}
-
-function errorCode(error: unknown): string | undefined {
-  return typeof error === 'object' && error !== null && 'code' in error ? String(error.code) : undefined;
 }
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -217,13 +214,6 @@ function decodeArchive(content: string, requested: ExactSkillReference): SkillRe
     files.set(value.path, new Uint8Array(bytes));
   }
   return publicationSnapshot({ reference: requested, manifest, files });
-}
-
-async function syncDirectory(location: string): Promise<void> {
-  const handle = await open(location, 'r');
-  try { await handle.sync(); } catch (error) {
-    if (!['EINVAL', 'ENOTSUP', 'EISDIR', 'EPERM', 'EBADF'].includes(errorCode(error) ?? '')) throw error;
-  } finally { await handle.close(); }
 }
 
 async function removeOwnedStage(staged: string, original: { dev: number; ino: number }): Promise<void> {

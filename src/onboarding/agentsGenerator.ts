@@ -4,18 +4,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-/**
- * Information about the project used to generate AGENTS.md
- */
-export interface ProjectInfo {
-  language?: string;
-  framework?: string;
-  packageManager?: string;
-  testFramework?: string;
-  linter?: string;
-  formatter?: string;
-  buildTool?: string;
-}
+import type { ProjectInfo } from './projectAnalyzer.js';
+
+export type { ProjectInfo };
 
 /**
  * Custom section to add to AGENTS.md

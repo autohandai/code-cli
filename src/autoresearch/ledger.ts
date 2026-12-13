@@ -9,6 +9,7 @@ import type { Stats } from 'node:fs';
 import path from 'node:path';
 import fs from 'fs-extra';
 import { z } from 'zod';
+import { atomicWriteFile } from '../utils/atomicFile.js';
 
 export const LEDGER_SCHEMA_VERSION = 1 as const;
 export const LEDGER_POLICY_VERSION = '1' as const;
@@ -187,13 +188,10 @@ export class LedgerStore {
       return objectId;
     }
 
-    const temporary = path.join(this.objectsDir, `.${objectId}.${randomUUID()}.tmp`);
-    await fs.writeFile(temporary, buffer, { flag: 'wx', mode: 0o600 });
     try {
-      await fs.rename(temporary, destination);
+      await atomicWriteFile(destination, buffer);
     } catch (error) {
       if (!(await fs.pathExists(destination))) throw error;
-      await fs.remove(temporary);
       await this.readObject(objectId);
     }
     return objectId;

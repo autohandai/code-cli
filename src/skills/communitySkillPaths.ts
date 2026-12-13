@@ -11,11 +11,11 @@ import type {
   GitHubCommunitySkill,
 } from '../types.js';
 import { isValidSkillName } from './types.js';
+import { isContainedPath, WINDOWS_RESERVED_SEGMENT } from '../utils/pathSafety.js';
 
 const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/;
 const URL_COMPONENT = /^[A-Za-z0-9._-]+$/;
 const WINDOWS_AMBIGUOUS_CHARACTERS = /[<>:"|?*]/;
-const WINDOWS_RESERVED_SEGMENT = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9]|conin\$|conout\$)(?:\..*)?$/i;
 
 export interface GitHubSkillSourceLocation {
   owner: string;
@@ -207,9 +207,8 @@ export function resolveContainedCommunityPath(
 ): string {
   const resolvedRoot = path.resolve(root);
   const destination = path.resolve(resolvedRoot, relativePath);
-  const relative = path.relative(resolvedRoot, destination);
 
-  if (!relative || relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+  if (!isContainedPath(resolvedRoot, destination, { allowEqual: false })) {
     throw new Error(`Invalid ${label}: destination is outside its trusted root`);
   }
 
@@ -223,10 +222,10 @@ export async function assertCommunityPathSymlinkSafe(
 ): Promise<void> {
   const resolvedRoot = path.resolve(root);
   const resolvedDestination = path.resolve(destination);
-  const relative = path.relative(resolvedRoot, resolvedDestination);
-  if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+  if (!isContainedPath(resolvedRoot, resolvedDestination)) {
     throw new Error(`Invalid ${label}: destination is outside its trusted root`);
   }
+  const relative = path.relative(resolvedRoot, resolvedDestination);
 
   const rootStat = await lstatIfPresent(resolvedRoot);
   if (rootStat?.isSymbolicLink()) {
@@ -252,7 +251,7 @@ export async function assertCommunityPathSymlinkSafe(
     }
 
     const canonicalCurrent = await fs.realpath(current);
-    if (!isPathWithin(canonicalRoot, canonicalCurrent)) {
+    if (!isContainedPath(canonicalRoot, canonicalCurrent)) {
       throw new Error(`Invalid ${label}: symlink escapes its trusted root`);
     }
   }
@@ -400,12 +399,6 @@ async function projectCanonicalPath(targetPath: string): Promise<string> {
     missingSegments.push(path.basename(current));
     current = parent;
   }
-}
-
-function isPathWithin(root: string, candidate: string): boolean {
-  const relative = path.relative(root, candidate);
-  return relative === ''
-    || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
 }
 
 function isMissingPathError(error: unknown): boolean {

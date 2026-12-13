@@ -6,6 +6,8 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'fs-extra';
 import path from 'node:path';
+import { atomicWriteJson } from '../utils/atomicFile.js';
+import { isContainedPath } from '../utils/pathSafety.js';
 import type { SessionMessage } from '../session/types.js';
 import { defineStateMachine, StateMachine } from '../utils/stateMachine.js';
 
@@ -440,18 +442,14 @@ function isFailedToolResult(message: SessionMessage): boolean {
 function safeReportPath(workspaceRoot: string, reportPath: string): string | null {
   const researchRoot = path.resolve(workspaceRoot, '.autohand', 'research');
   const absolutePath = path.resolve(workspaceRoot, reportPath);
-  const relative = path.relative(researchRoot, absolutePath);
-  return relative && !relative.startsWith('..') && !path.isAbsolute(relative)
+  return isContainedPath(researchRoot, absolutePath, { allowEqual: false })
     ? absolutePath
     : null;
 }
 
 async function writeDeepResearchRun(workspaceRoot: string, run: DeepResearchRun): Promise<void> {
   const statusPath = path.join(workspaceRoot, DEEP_RESEARCH_STATUS_PATH);
-  await fs.ensureDir(path.dirname(statusPath));
-  const tempPath = `${statusPath}.${randomUUID()}.tmp`;
-  await fs.writeJson(tempPath, run, { spaces: 2 });
-  await fs.move(tempPath, statusPath, { overwrite: true });
+  await atomicWriteJson(statusPath, run);
 }
 
 function isDeepResearchRun(value: unknown): value is DeepResearchRun {

@@ -108,3 +108,41 @@ export async function waitForTerminalScreen(
   }
   throw new Error(`Terminal did not retain the expected screen within ${options.timeout}ms:\n${screen}`);
 }
+
+export async function waitForComposer(
+  session: Pick<Session, 'text'>,
+  timeout = 20_000,
+): Promise<void> {
+  await session.text({
+    timeout,
+    waitFor: (text) => text.includes('❯'),
+  });
+}
+
+export interface RunSlashCommandOptions {
+  timeout?: number;
+  waitForEcho?: boolean;
+  echoTimeout?: number;
+}
+
+export async function runSlashCommand(
+  session: Pick<Session, 'text' | 'type' | 'press'>,
+  command: string,
+  expectedOutput: string,
+  options: RunSlashCommandOptions = {},
+): Promise<string> {
+  const timeout = options.timeout ?? 20_000;
+  await waitForComposer(session, timeout);
+  await session.type(command);
+  if (options.waitForEcho) {
+    await session.text({
+      timeout: options.echoTimeout ?? 10_000,
+      waitFor: (text) => text.includes(command),
+    });
+  }
+  await session.press('enter');
+  return session.text({
+    timeout,
+    waitFor: (text) => text.includes(expectedOutput),
+  });
+}

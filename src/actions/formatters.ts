@@ -92,15 +92,19 @@ export const EXTERNAL_FORMATTERS: Record<string, FormatterInfo> = {
 /**
  * Check if a command is available in PATH
  */
-async function isCommandAvailable(command: string): Promise<boolean> {
-  const proc = await spawnCoordinatedProcess({ file: command, args: ['--version'], cwd: process.cwd() }, {
+export async function isCommandAvailable(
+  command: string,
+  args: string[] = ['--version'],
+  timeoutMs = 2000,
+): Promise<boolean> {
+  const proc = await spawnCoordinatedProcess({ file: command, args, cwd: process.cwd() }, {
     stdio: 'ignore', shell: process.platform === 'win32',
   });
   return new Promise<boolean>((resolve) => {
     proc.on('error', () => { resolve(false); });
     proc.on('close', (code) => { resolve(code === 0); });
 
-    killAfter(proc, 2000, () => {
+    killAfter(proc, timeoutMs, () => {
       signalCoordinatedProcess(proc);
       resolve(false);
     });

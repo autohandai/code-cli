@@ -6,7 +6,10 @@
 import fs from 'fs-extra';
 import type { Stats } from 'node:fs';
 import path from 'node:path';
+import { isContainedPath, WINDOWS_RESERVED_SEGMENT } from '../utils/pathSafety.js';
 import type { SyncManifest } from './types.js';
+
+export { isContainedPath, WINDOWS_RESERVED_SEGMENT };
 
 interface EnabledSyncRoot {
   path: string;
@@ -14,8 +17,6 @@ interface EnabledSyncRoot {
 }
 
 type UnknownRecord = Record<string, unknown>;
-
-const WINDOWS_RESERVED_SEGMENT = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9]|conin\$|conout\$)(?:\..*)?$/i;
 
 function isRecord(value: unknown): value is UnknownRecord {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -27,15 +28,6 @@ function invalidManifest(reason: string): Error {
 
 function unsafePath(reason: string): Error {
   return new Error(`Unsafe sync path: ${reason}`);
-}
-
-function isContained(parentPath: string, candidatePath: string): boolean {
-  const relative = path.relative(parentPath, candidatePath);
-  return relative === '' || (
-    relative !== '..' &&
-    !relative.startsWith(`..${path.sep}`) &&
-    !path.isAbsolute(relative)
-  );
 }
 
 function parseEnabledRoots(enabledRoots: readonly string[]): EnabledSyncRoot[] {
@@ -178,7 +170,7 @@ export async function resolveSafeSyncPath(
 
   const resolvedBase = path.resolve(basePath);
   const destination = path.resolve(resolvedBase, ...syncPath.split('/'));
-  if (!isContained(resolvedBase, destination)) {
+  if (!isContainedPath(resolvedBase, destination)) {
     throw unsafePath('path resolves outside the sync base');
   }
 
@@ -213,7 +205,7 @@ export async function resolveSafeSyncPath(
 
     const reachedEnabledRoot = index >= enabledRoot.path.split('/').length - 1;
     const boundary = reachedEnabledRoot ? realRootBoundary : realBase;
-    if (!isContained(boundary, realTarget)) {
+    if (!isContainedPath(boundary, realTarget)) {
       throw unsafePath('symlink ancestor points outside its enabled sync root');
     }
   }

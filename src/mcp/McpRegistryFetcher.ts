@@ -9,6 +9,7 @@ import type {
   CommunityMcpRegistry,
   GitHubCommunityMcp,
 } from '../types.js';
+import { discardResponseBody } from '../utils/responseBody.js';
 
 const DEFAULT_REPO = 'autohandai/community-mcp';
 const DEFAULT_BRANCH = 'main';
@@ -132,26 +133,20 @@ export class McpRegistryFetcher {
   }
 
   private async fetchJson(url: string): Promise<unknown> {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), this.timeout);
+    const response = await fetch(url, {
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'autohand-cli',
+      },
+      signal: AbortSignal.timeout(this.timeout),
+    });
 
-    try {
-      const response = await fetch(url, {
-        headers: {
-          Accept: 'application/json',
-          'User-Agent': 'autohand-cli',
-        },
-        signal: controller.signal,
-      });
-
-      if (!response.ok) {
-        throw new Error(`Failed to fetch MCP registry: HTTP ${response.status}`);
-      }
-
-      return response.json();
-    } finally {
-      clearTimeout(timeoutId);
+    if (!response.ok) {
+      discardResponseBody(response);
+      throw new Error(`Failed to fetch MCP registry: HTTP ${response.status}`);
     }
+
+    return response.json();
   }
 
   /**
@@ -160,25 +155,19 @@ export class McpRegistryFetcher {
   async fetchServerReadme(serverDirectory: string): Promise<string> {
     const url = `${this.baseUrl}/${serverDirectory}/README.md`;
 
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), this.timeout);
+    const response = await fetch(url, {
+      headers: {
+        'User-Agent': 'autohand-cli',
+      },
+      signal: AbortSignal.timeout(this.timeout),
+    });
 
-    try {
-      const response = await fetch(url, {
-        headers: {
-          'User-Agent': 'autohand-cli',
-        },
-        signal: controller.signal,
-      });
-
-      if (!response.ok) {
-        throw new Error(`Failed to fetch README: HTTP ${response.status}`);
-      }
-
-      return response.text();
-    } finally {
-      clearTimeout(timeoutId);
+    if (!response.ok) {
+      discardResponseBody(response);
+      throw new Error(`Failed to fetch README: HTTP ${response.status}`);
     }
+
+    return response.text();
   }
 
   /**

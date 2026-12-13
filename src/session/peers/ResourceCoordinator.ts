@@ -4,12 +4,11 @@ import { readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { atomicWriteFile, withFileLock } from '../../utils/atomicFile.js';
-import { PeerError } from './PeerProtocol.js';
+import { PeerError, peerIdentifierSchema as identifier } from './PeerProtocol.js';
 import { ensurePrivatePeerDirectory, readPrivatePeerFile } from './PeerStorage.js';
 import { probePeerProcess, type PeerProcessProof, type PeerProcessState } from './PeerProcessIdentity.js';
 import { defineStateMachine, StateMachine, terminalStates } from '../../utils/stateMachine.js';
 
-const identifier = z.string().min(1).max(256).refine(value => !/[\x00-\x1f\x7f]/.test(value));
 const resourceKey = z.string().max(256).regex(/^(?:machine\/[A-Za-z0-9][A-Za-z0-9_.-]{0,63}|repository\/[A-Za-z0-9_-]{1,128}\/[A-Za-z0-9][A-Za-z0-9_.-]{0,63})$/);
 const epochSchema = z.number().int().nonnegative().optional();
 export const resourceOperationSchema = z.discriminatedUnion('operation', [

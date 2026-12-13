@@ -4,6 +4,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { estimateTokens } from '../core/context/tokenizer.js';
 import { pushBounded } from '../utils/bounded.js';
+import { isContainedPath } from '../utils/pathSafety.js';
 import { createSkillRevisionManifest, computeSkillRevision, type SkillRevisionStore } from './SkillRevisionStore.js';
 import type { SkillResourceMaterializer } from './SkillResourceMaterializer.js';
 
@@ -141,11 +142,6 @@ function identity(reference: SkillReference): string {
   return formatSkillReference({ authority: reference.authority, packageId: reference.packageId });
 }
 
-function contained(root: string, target: string): boolean {
-  const relative = path.relative(root, target);
-  return relative === '' || (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith(`..${path.sep}`));
-}
-
 const resourcePath = z.string().min(1).max(512).refine(value => !value.includes('\\') && !value.startsWith('/')
   && !/[\u0000-\u001f\u007f]/u.test(value) && value.split('/').every(part => part && part !== '.' && part !== '..'));
 const declaration = z.object({ version: z.literal(1), requiredResources: z.array(resourcePath).max(32).optional(),
@@ -169,7 +165,7 @@ export async function readSkillPackage(root: string, options: Pick<SkillRuntimeO
   const walk = async (directory: string, prefix: string, ancestors: ReadonlySet<string>): Promise<void> => {
     signal?.throwIfAborted();
     const canonical = await realpath(directory);
-    if (!contained(canonicalRoot, canonical)) throw new Error('Skill resource escapes its authorized package root.');
+    if (!isContainedPath(canonicalRoot, canonical)) throw new Error('Skill resource escapes its authorized package root.');
     if (ancestors.has(canonical)) throw new Error('Skill resource directory cycle.');
     const next = new Set([...ancestors, canonical]);
     for (const entry of (await readdir(directory, { withFileTypes: true })).sort((a, b) => compare(a.name, b.name))) {
@@ -178,7 +174,7 @@ export async function readSkillPackage(root: string, options: Pick<SkillRuntimeO
       const filename = path.join(directory, entry.name);
       const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
       const actual = await realpath(filename);
-      if (!contained(canonicalRoot, actual)) throw new Error(`Skill resource escapes its authorized package root: ${relative}`);
+      if (!isContainedPath(canonicalRoot, actual)) throw new Error(`Skill resource escapes its authorized package root: ${relative}`);
       const info = await lstat(actual);
       if (info.isDirectory()) { await walk(filename, relative, next); continue; }
       if (!info.isFile()) throw new Error(`Unsupported skill resource: ${relative}`);

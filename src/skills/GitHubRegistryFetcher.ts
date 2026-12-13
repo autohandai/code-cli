@@ -9,6 +9,7 @@ import type {
   CommunitySkillsRegistry,
   GitHubCommunitySkill,
 } from '../types.js';
+import { discardResponseBody } from '../utils/responseBody.js';
 import {
   encodeCommunityUrlPath,
   parseGitHubSkillSourceUrl,
@@ -80,25 +81,19 @@ export class GitHubRegistryFetcher {
   }
 
   private async fetchText(url: string, errorLabel: string): Promise<string> {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), this.timeout);
+    const response = await fetch(url, {
+      headers: {
+        'User-Agent': 'autohand-cli',
+      },
+      signal: AbortSignal.timeout(this.timeout),
+    });
 
-    try {
-      const response = await fetch(url, {
-        headers: {
-          'User-Agent': 'autohand-cli',
-        },
-        signal: controller.signal,
-      });
-
-      if (!response.ok) {
-        throw new Error(`Failed to fetch ${errorLabel}: HTTP ${response.status} at ${url}`);
-      }
-
-      return response.text();
-    } finally {
-      clearTimeout(timeoutId);
+    if (!response.ok) {
+      discardResponseBody(response);
+      throw new Error(`Failed to fetch ${errorLabel}: HTTP ${response.status} at ${url}`);
     }
+
+    return response.text();
   }
 
   private async fetchJson(
@@ -106,23 +101,17 @@ export class GitHubRegistryFetcher {
     errorLabel: string,
     headers: Record<string, string>
   ): Promise<unknown> {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), this.timeout);
+    const response = await fetch(url, {
+      headers,
+      signal: AbortSignal.timeout(this.timeout),
+    });
 
-    try {
-      const response = await fetch(url, {
-        headers,
-        signal: controller.signal,
-      });
-
-      if (!response.ok) {
-        throw new Error(`Failed to fetch ${errorLabel}: HTTP ${response.status} at ${url}`);
-      }
-
-      return response.json();
-    } finally {
-      clearTimeout(timeoutId);
+    if (!response.ok) {
+      discardResponseBody(response);
+      throw new Error(`Failed to fetch ${errorLabel}: HTTP ${response.status} at ${url}`);
     }
+
+    return response.json();
   }
 
   private async fetchSkillFileForSkill(

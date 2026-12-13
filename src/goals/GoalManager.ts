@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { PROJECT_DIR_NAME } from '../constants.js';
 import { withFileLock } from '../utils/atomicFile.js';
+import { formatDurationSeconds as formatDuration } from '../utils/format.js';
 import { GoalSnapshotStore, GoalStorageError } from './GoalSnapshotStore.js';
 import { buildCompletionReceipt, parseAcceptanceCriteria } from './GoalCompletion.js';
 import { captureSubmittedGoalSkills, parsePinnedSkill, preflightGoalContinuity, preserveUnknownEffects, retainCheckpointHistory } from './GoalContinuity.js';
@@ -1066,11 +1067,4 @@ function formatCompletedSummary(completedRun: CompletedGoal[]): string {
     `Completed goals this session (${completedRun.length}):`,
     ...completedRun.map((item, index) => `${index + 1}. ${truncate(item.objective, 120)}`),
   ].join('\n');
-}
-
-function formatDuration(seconds: number): string {
-  const whole = Math.max(0, Math.floor(seconds));
-  const minutes = Math.floor(whole / 60);
-  const secs = whole % 60;
-  return minutes > 0 ? `${minutes}m ${secs}s` : `${secs}s`;
 }

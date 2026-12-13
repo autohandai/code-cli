@@ -11,11 +11,13 @@ import type { XAIOAuthAuth } from '../types.js';
 import { getAutohandHomePath } from './modelCatalogPaths.js';
 import {
   buildTokenBody,
+  decodeJwtExpiry,
   fetchWithTimeout,
   openBrowser,
   parseJsonResponse,
   parseResponseBody,
   sleep,
+  type OAuthTokenResponse,
 } from './oauthHttp.js';
 
 /** Public Grok CLI OAuth client (not a secret). Shared by Grok CLI / OpenCode / Hermes. */
@@ -52,15 +54,6 @@ export interface XAIOAuthAuthOptions {
   openBrowser?: boolean;
 }
 
-interface OAuthTokenResponse {
-  access_token?: string;
-  refresh_token?: string;
-  id_token?: string;
-  expires_in?: number;
-  error?: string;
-  error_description?: string;
-}
-
 interface DeviceCodeResponse {
   device_code?: string;
   user_code?: string;
@@ -79,20 +72,6 @@ interface GrokCliAuthEntry {
   email?: string;
   user_id?: string;
   auth_mode?: string;
-}
-
-function decodeJwtExpiry(token: string): string | undefined {
-  const parts = token.split('.');
-  if (parts.length < 2) return undefined;
-  try {
-    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-    const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
-    const payload = JSON.parse(Buffer.from(padded, 'base64').toString('utf8')) as { exp?: number };
-    if (!payload?.exp) return undefined;
-    return new Date(payload.exp * 1000).toISOString();
-  } catch {
-    return undefined;
-  }
 }
 
 function toXAIOAuthAuth(

@@ -7,6 +7,7 @@ import fs from 'fs-extra';
 import crypto from 'node:crypto';
 import { open } from 'node:fs/promises';
 import { atomicWriteJson } from '../utils/atomicFile.js';
+import { getErrorCode as errorCode } from '../utils/errors.js';
 import { parseAcceptanceCriteria, parseCompletionReceipt } from './GoalCompletion.js';
 import { MAX_CHECKPOINT_HISTORY } from './GoalContinuity.js';
 import { parseGoalStopState, parseStoredCheckpoint } from './GoalProgress.js';
@@ -241,11 +242,6 @@ function nonNegativeInteger(value: unknown): number | undefined {
 
 function malformed(): GoalStorageError {
   return new GoalStorageError('malformed snapshot. No goals were changed.', 'corrupt');
-}
-
-function errorCode(error: unknown): string | undefined {
-  return error && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
-    ? error.code : undefined;
 }
 
 function checkpointHistory(value: unknown): GoalState['checkpointHistory'] {

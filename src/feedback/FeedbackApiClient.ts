@@ -11,6 +11,8 @@ import path from 'node:path';
 import os from 'node:os';
 import type { FeedbackResponse } from './FeedbackManager.js';
 import { AUTOHAND_PATHS } from '../constants.js';
+import { discardResponseBody } from '../utils/responseBody.js';
+import { getOrCreateDeviceId } from '../utils/deviceId.js';
 import packageJson from '../../package.json' with { type: 'json' };
 
 // ============ Types ============
@@ -87,26 +89,7 @@ export class FeedbackApiClient {
    */
   private async getDeviceId(): Promise<string> {
     if (this.deviceId) return this.deviceId;
-
-    try {
-      if (await fs.pathExists(this.deviceIdPath)) {
-        this.deviceId = (await fs.readFile(this.deviceIdPath, 'utf8')).trim();
-        return this.deviceId;
-      }
-    } catch {
-      // Generate new ID
-    }
-
-    // Generate anonymous ID (not tied to user identity)
-    this.deviceId = `anon_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
-
-    try {
-      await fs.ensureDir(path.dirname(this.deviceIdPath));
-      await fs.writeFile(this.deviceIdPath, this.deviceId);
-    } catch {
-      // Non-critical, continue with in-memory ID
-    }
-
+    this.deviceId = await getOrCreateDeviceId(this.deviceIdPath, 'anon');
     return this.deviceId;
   }
 
@@ -164,9 +147,6 @@ export class FeedbackApiClient {
    * No authentication required - endpoint is rate-limited instead
    */
   private async sendToApi(submission: FeedbackSubmission): Promise<ApiResponse> {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), this.config.timeout);
-
     try {
       const response = await fetch(this.getFeedbackSubmitUrl(), {
         method: 'POST',
@@ -176,10 +156,8 @@ export class FeedbackApiClient {
           'X-Device-ID': submission.deviceId
         },
         body: JSON.stringify(submission),
-        signal: controller.signal
+        signal: AbortSignal.timeout(this.config.timeout)
       });
-
-      clearTimeout(timeoutId);
 
       if (!response.ok) {
         const errorText = await response.text().catch(() => 'Unknown error');
@@ -189,9 +167,7 @@ export class FeedbackApiClient {
       const data = await response.json() as ApiResponse;
       return data;
     } catch (error) {
-      clearTimeout(timeoutId);
-
-      if ((error as Error).name === 'AbortError') {
+      if ((error as Error).name === 'TimeoutError' || (error as Error).name === 'AbortError') {
         throw new Error('Request timeout');
       }
 
@@ -319,6 +295,7 @@ export class FeedbackApiClient {
         signal: AbortSignal.timeout(3000)
       });
 
+      discardResponseBody(response);
       return response.ok;
     } catch {
       return false;

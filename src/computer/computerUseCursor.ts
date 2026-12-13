@@ -1,7 +1,7 @@
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { COMPUTER_USE_CURSOR_THEME } from '../generated/computerUseCursorTheme.js';
+import { atomicWriteFile } from '../utils/atomicFile.js';
 
 export const COMPUTER_USE_CURSOR_THEME_ID = 'autohand.light-gray';
 export const DEFAULT_COMPUTER_USE_CURSOR = { theme_id: COMPUTER_USE_CURSOR_THEME_ID, reduced_motion: 'auto' } as const;
@@ -22,12 +22,5 @@ export async function installComputerUseCursor(directory: string): Promise<void>
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
   }
-  await mkdir(directory, { recursive: true });
-  const temporary = `${target}.${randomUUID()}.tmp`;
-  try {
-    await writeFile(temporary, bytes, { flag: 'wx', mode: 0o600 });
-    await rename(temporary, target);
-  } finally {
-    await rm(temporary, { force: true });
-  }
+  await atomicWriteFile(target, bytes);
 }

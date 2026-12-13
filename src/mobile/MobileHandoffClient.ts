@@ -15,6 +15,7 @@ import type { MobileMcpServersPayload } from './MobileMcpServers.js';
 import type { MobileProjectsPayload } from './MobileProjects.js';
 import packageJson from '../../package.json' with { type: 'json' };
 import { discardResponseBody } from '../utils/responseBody.js';
+import type { ImageMimeType } from '../utils/imageHeader.js';
 
 const DEFAULT_API_BASE_URL = 'https://api.autohand.ai';
 const DEFAULT_TIMEOUT_MS = 10_000;
@@ -317,7 +318,7 @@ export interface MobileActionPollResponse {
   nextCursor: number;
 }
 
-export type MobileImageMimeType = 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';
+export type MobileImageMimeType = ImageMimeType;
 
 export interface MobileImageAttachment {
   data: string;
