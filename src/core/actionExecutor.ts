@@ -4775,6 +4775,12 @@ export class ActionExecutor {
 
         // Apply syntax highlighting to the line content
         const highlighted = shouldHighlight ? highlightLine(change.line, lang) : change.line;
+        // The full-width background only exists to paint a coloured block; when
+        // the terminal cannot draw colour the padding is just noise in the
+        // model's copy of the diff (issue #784).
+        const contentText = chalk.level > 0
+          ? ` ${highlighted} `.padEnd(Math.max(termWidth - 10, change.line.length + 2))
+          : ` ${highlighted}`;
 
         if (theme) {
           // Use theme colors
@@ -4789,7 +4795,7 @@ export class ActionExecutor {
             const bgG = addedRgb ? Math.floor(addedRgb.g * 0.2) : 50;
             const bgB = addedRgb ? Math.floor(addedRgb.b * 0.15) : 30;
             const prefix = chalk.bgHex(addedColor).black(` ${lineNumStr} + `);
-            const content = chalk.bgRgb(bgR, bgG, bgB)(` ${highlighted} `.padEnd(Math.max(termWidth - 10, change.line.length + 2)));
+            const content = chalk.bgRgb(bgR, bgG, bgB)(contentText);
             outputLines.push(prefix + content);
           } else if (change.type === 'remove') {
             // Red prefix + dim red background for content
@@ -4798,7 +4804,7 @@ export class ActionExecutor {
             const bgG = removedRgb ? Math.floor(removedRgb.g * 0.15) : 30;
             const bgB = removedRgb ? Math.floor(removedRgb.b * 0.15) : 30;
             const prefix = chalk.bgHex(removedColor).white(` ${lineNumStr} - `);
-            const content = chalk.bgRgb(bgR, bgG, bgB)(` ${highlighted} `.padEnd(Math.max(termWidth - 10, change.line.length + 2)));
+            const content = chalk.bgRgb(bgR, bgG, bgB)(contentText);
             outputLines.push(prefix + content);
           } else {
             // Context lines
@@ -4808,11 +4814,11 @@ export class ActionExecutor {
           // Fallback to hardcoded chalk colors
           if (change.type === 'add') {
             const prefix = chalk.bgGreen.black(` ${lineNumStr} + `);
-            const content = chalk.bgRgb(30, 50, 30)(` ${highlighted} `.padEnd(Math.max(termWidth - 10, change.line.length + 2)));
+            const content = chalk.bgRgb(30, 50, 30)(contentText);
             outputLines.push(prefix + content);
           } else if (change.type === 'remove') {
             const prefix = chalk.bgRed.white(` ${lineNumStr} - `);
-            const content = chalk.bgRgb(60, 30, 30)(` ${highlighted} `.padEnd(Math.max(termWidth - 10, change.line.length + 2)));
+            const content = chalk.bgRgb(60, 30, 30)(contentText);
             outputLines.push(prefix + content);
           } else {
             outputLines.push(chalk.gray(` ${lineNumStr}   `) + ` ${highlighted}`);

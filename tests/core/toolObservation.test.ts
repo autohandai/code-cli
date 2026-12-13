@@ -1,4 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import path from 'node:path';
+import chalk from 'chalk';
+import { ActionExecutor } from '../../src/core/actionExecutor.js';
+import { FileActionManager } from '../../src/actions/filesystem.js';
 import {
   formatToolObservation,
   stripTerminalStyling,
@@ -50,5 +54,51 @@ describe('tool observations sent to the model', () => {
   it('stripTerminalStyling returns text with no escapes untouched', () => {
     const text = 'a  b\n  c';
     expect(stripTerminalStyling(text)).toBe(text);
+  });
+
+  it('strips OSC 8 hyperlinks and non-SGR CSI sequences', () => {
+    const hyperlink = `\u001B]8;;https://example.com\u0007link\u001B]8;;\u0007`;
+    const observation = formatToolObservation({
+      success: true,
+      output: [
+        hyperlink,
+        `${ESC}>0qhi`,
+        `${ESC}38:2::255:0:0mred${ESC}0m`,
+      ].join('\n'),
+    } as never);
+
+    expect(observation).toBe('link\nhi\nred');
+  });
+
+  it('trims padding before a carriage return', () => {
+    expect(stripTerminalStyling(`${ESC}32mhi   \r\nbye${ESC}39m`)).toBe('hi\r\nbye');
+  });
+});
+
+describe('diff previews in a colourless terminal', () => {
+  it('does not pad the lines the model has to read past', () => {
+    const originalLevel = chalk.level;
+    chalk.level = 0;
+    try {
+      const actions = new ActionExecutor({
+        runtime: { workspaceRoot: process.cwd(), config: { configPath: '' }, options: { yes: true } },
+        files: new FileActionManager(process.cwd()),
+        resolveWorkspacePath: (file: string) => path.resolve(process.cwd(), file),
+        confirmDangerousAction: async () => true,
+      } as never);
+      const preview = (actions as unknown as {
+        formatDiffPreview(oldContent: string, newContent: string, filePath?: string): string;
+      }).formatDiffPreview(
+        'const total = a;\nconst other = 1;\n',
+        'const total = a + b;\nconst other = 1;\n',
+        'example.ts'
+      );
+
+      expect(preview).not.toContain('\u001B');
+      expect(preview.split('\n').every((line) => line === line.trimEnd())).toBe(true);
+      expect(formatToolObservation({ success: true, output: preview } as never)).toBe(preview);
+    } finally {
+      chalk.level = originalLevel;
+    }
   });
 });

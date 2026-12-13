@@ -1,5 +1,6 @@
 import type { SessionMessage } from '../../session/types.js';
 import type { ToolExecutionResult, ToolOutputChunk } from '../../types.js';
+import { stripAnsiCodes } from '../../ui/displayUtils.js';
 
 export interface AgentToolOutputRuntimeHost {
   sessionManager: {
@@ -82,16 +83,13 @@ export async function saveAgentToolMessage(
 // diff preview wraps nearly every token in truecolor escapes and pads each
 // line to the terminal width, so 42-46% of a tool result's characters were
 // escapes the model had to read past (issue #784).
-const ANSI_ESCAPE = /\u001B\[[0-9;?]*[ -/]*[@-~]/g;
-
 export function stripTerminalStyling(text: string): string {
-  if (!text.includes('\u001B[')) {
+  if (!text.includes('\u001B')) {
     return text;
   }
-  return text
-    .replace(ANSI_ESCAPE, '')
+  return stripAnsiCodes(text)
     .split('\n')
-    .map((line) => line.replace(/[ \t]+$/, ''))
+    .map((line) => line.replace(/[ \t]+(\r?)$/, '$1'))
     .join('\n');
 }
 
