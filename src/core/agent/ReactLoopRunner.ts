@@ -1237,6 +1237,9 @@ export async function runAgentReactLoop(
           continue;
         }
 
+        if (payload.commentary) host.inkRenderer?.addAssistantMessage?.(payload.commentary);
+        else host.inkRenderer?.setStreamingResponse?.(null);
+
         const cropCalls = payload.toolCalls.filter((call) => call.tool === 'smart_context_cropper');
         const otherCalls = payload.toolCalls.filter((call) => call.tool !== 'smart_context_cropper');
 

@@ -368,7 +368,7 @@ describe('full-screen terminal', () => {
     expect(isTerminalMouseTrackingEnabled(session)).toBe(false);
   }, 60_000);
 
-  it('keeps text streamed ahead of a tool call on screen until the answer replaces it', async () => {
+  it('keeps streamed narration before its tool call during execution and after the answer', async () => {
     const narration = 'STREAMED_AHEAD of the tool call.';
     server = await createMockAutohandAINativeSequenceServer([
       { content: narration, toolCallDelayMs: 300, toolCall: { id: 'streamed-ahead', name: 'run_command', args: { command: 'sleep', args: ['2'] } } },
@@ -390,11 +390,13 @@ describe('full-screen terminal', () => {
     await session.waitForText(narration, { timeout: 15_000 });
     // It used to vanish the moment the reply ended and nothing of it came back until the final answer.
     await session.waitForText('sleep 2', { timeout: 15_000 });
-    expect(outputViewport(session)).toContain(narration);
+    expect(outputViewport(session)).toMatch(/STREAMED_AHEAD of the tool call\.[\s\S]*sleep 2/u);
     await session.waitForText('STREAMED_AHEAD_ANSWER', { timeout: 20_000 });
     await session.text({ timeout: 10_000, waitFor: () => !outputViewport(session!).includes('esc to cancel') });
     await session.waitIdle();
-    expect(outputViewport(session)).not.toContain(narration);
+    const finished = outputViewport(session);
+    expect(finished).toMatch(/STREAMED_AHEAD of the tool call\.[\s\S]*sleep 2[\s\S]*STREAMED_AHEAD_ANSWER/u);
+    expect(finished.split(narration)).toHaveLength(2);
     await exitInteractive(session);
   }, 60_000);
 
@@ -428,13 +430,41 @@ describe('full-screen terminal', () => {
     await exitInteractive(session);
   });
 
+  it('selects and copies transcript text above and below the viewport', async () => {
+    state = await createTempAutohandHome({ config: { features: { fullScreenMode: true } } });
+    await seedFullScreenHistory(state.autohandHome, state.workspaceRoot);
+    session = await launchBuiltAutohand(['resume', 'full-screen-history', '--config', state.configPath, '--offline'], {
+      autohandHome: state.autohandHome, cwd: state.workspaceRoot, cols: 100, rows: 30,
+      env: { TERM_PROGRAM: 'ghostty', SSH_CONNECTION: 'tuistory 0 localhost 22' },
+    });
+    await session.waitForText('History item 79');
+    await session.type('draft');
+    await session.press('pageup');
+    await session.waitForText('Back to bottom');
+    await session.press(['ctrl', 'a']);
+    await session.waitForText('Ctrl+C to copy', { timeout: 5_000 });
+    await session.press(['ctrl', 'c']);
+    await session.waitForText('Copied selection');
+    const copied = lastClipboardWrite(session);
+    expect(copied?.match(/History item \d+ — preserved transcript/g)).toEqual(
+      Array.from({ length: 80 }, (_, index) => `History item ${index} — preserved transcript`),
+    );
+    expect(copied).not.toContain('Back to bottom');
+    await session.press('escape');
+    await session.press(['ctrl', 'a']);
+    await session.type('my ');
+    await session.waitForText('my draft');
+    await exitInteractive(session);
+  });
+
   it('holds history still through a tool turn, opens the clicked result and replays the turn once on resume', async () => {
     const narration = 'Reading the build pipeline before implementing.';
+    const nextStep = 'Checking the other output.';
     const history = Array.from({ length: 40 }, (_, index) => `History line ${index}`).join('\n\n');
     server = await createMockAutohandAINativeSequenceServer([
       { content: history },
       { content: narration, toolCallDelayMs: 400, toolCall: { id: 'tail-first', name: 'run_command', args: LONG_OUTPUT_COMMAND } },
-      { content: narration, toolCallDelayMs: 400, toolCall: { id: 'tail-second', name: 'run_command', args: { command: 'seq', args: ['-f', 'other-%g', '1', '40'] } } },
+      { content: nextStep, toolCallDelayMs: 400, toolCall: { id: 'tail-second', name: 'run_command', args: { command: 'seq', args: ['-f', 'other-%g', '1', '40'] } } },
       { content: 'STABLE_TAIL_DONE' },
     ]);
     state = await createTempAutohandHome({ config: {
@@ -462,12 +492,14 @@ describe('full-screen terminal', () => {
     // The spacer line printed after each turn used to paint the whole frame one row lower.
     expect(session.getRawOutput()).not.toMatch(/\x1b\[1E(?:\x1b\[[0-9;]*m)*>_ /u);
     await session.waitIdle();
-    expect(outputViewport(session)).not.toContain(narration);
-
     const rowOf = (text: string) => outputViewport(session!).split('\n').findIndex(line => line.includes(text));
     // Details open in the place of their result and closing them puts every row back where it was.
     const resultRow = rowOf('$ seq -f row-%g 1 40');
     const doneRow = rowOf('STABLE_TAIL_DONE');
+    expect(rowOf(narration)).toBeGreaterThanOrEqual(0);
+    expect(rowOf(narration)).toBeLessThan(resultRow);
+    expect(resultRow).toBeLessThan(rowOf(nextStep));
+    expect(rowOf(nextStep)).toBeLessThan(rowOf('$ seq -f other-%g 1 40'));
     expect(outputViewport(session)).toContain('Click to expand');
     expect(outputViewport(session)).toContain('Click or Ctrl+O to expand');
     await clickFullScreenTranscript(session, 2, resultRow);

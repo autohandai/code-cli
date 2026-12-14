@@ -1774,6 +1774,19 @@ export function AgentUI({
       ? { ...rawKey, return: true, ctrl: true, shift: false, meta: false, escape: false }
       : rawKey;
     const mouseInput = mouseComposerCursor ? parseSgrMouseInput(char) : null;
+    if (!mouseInput && fullScreenKeys.current && fullScreenTranscript?.searchQuery === null
+      && (key.ctrl || key.super) && !key.meta && !key.shift) {
+      if (char === 'a' && (fullScreenTranscript.isReadingHistory || !textBufferRef.current.getText()) && fullScreenTranscript.selectAll()) {
+        redrawFullScreen(value => value + 1);
+        return;
+      }
+      if (char === 'c' && !fullScreenTranscript.copiedSelection && fullScreenTranscript.hasSelection) {
+        const text = fullScreenTranscript.endSelection();
+        if (text) copyToClipboard(text, { write: data => stdout.write(data) });
+        redrawFullScreen(value => value + 1);
+        return;
+      }
+    }
     if (!mouseInput) fullScreenTranscript?.clearSelection();
     if (!mouseInput && fullScreenKeys.current && (!key.escape || fullScreenTranscript?.searchQuery != null) && fullScreenTranscript?.handleKey(char, key)) { redrawFullScreen(value => value + 1); return; }
     syncBufferViewport();

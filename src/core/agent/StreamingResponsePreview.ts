@@ -32,6 +32,15 @@ class StreamedContentGate {
   }
 }
 
+function safePreviewText(text: string): string {
+  return stripAnsiCodes(text).replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '');
+}
+
+/** Public prose accompanying a tool call follows the same gate as its streamed preview. */
+export function toolCallCommentary(content: string): string {
+  return safePreviewText(new StreamedContentGate().accept(content)).trim();
+}
+
 /**
  * Text delivered to a consumer across request attempts. A provider retry
  * re-streams the reply from the start, so only the part beyond what the
@@ -136,7 +145,7 @@ export class StreamingResponsePreview {
     this.timer = undefined;
     this.rendered = true;
     // Do not let model output execute terminal control sequences in a live frame.
-    const safeText = stripAnsiCodes(this.text).replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '');
+    const safeText = safePreviewText(this.text);
     this.render(safeText.split('\n').slice(-12).join('\n'));
   }
 

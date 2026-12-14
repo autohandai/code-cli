@@ -1010,6 +1010,7 @@ export class InkRenderer {
     }
 
     this.updateState({
+      streamingResponse: null,
       chatMessages: [...this.state.chatMessages, this.historyMessage('assistant', content, renderMarkdown)],
     });
   }

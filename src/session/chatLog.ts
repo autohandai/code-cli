@@ -95,8 +95,7 @@ export function buildSessionChatLog(messages: SessionMessage[]): ChatLogMessage[
     }
 
     if (message.role === 'assistant') {
-      // Text sent alongside tool calls is the live turn's transient preview, never a
-      // transcript entry. Replaying it repeats every step's preamble with no tool rows between.
+      // Resume shows conversation turns. Omit tool-step commentary along with its tool rows.
       if (Array.isArray(message.toolCalls) && message.toolCalls.length > 0) {
         continue;
       }

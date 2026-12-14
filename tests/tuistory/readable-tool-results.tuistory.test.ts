@@ -29,7 +29,7 @@ describe('readable tool results in full-screen mode', () => {
   it('hangs a script result under ⎿ as sentences and shows why a blocked call did not run', async () => {
     server = await createMockAutohandAINativeSequenceServer([
       { content: 'Reading peer messages.', toolCall: { id: 'peer-read', name: 'run_tool_script', args: { script: PEER_OUTCOME_SCRIPT } } },
-      { content: 'Cleaning up.', toolCall: { id: 'blocked-rm', name: 'run_tool_script', args: { script: BLOCKED_SCRIPT } } },
+      { content: '', toolCall: { id: 'blocked-rm', name: 'run_tool_script', args: { script: BLOCKED_SCRIPT } } },
       { content: 'READABLE_RESULTS_DONE' },
     ]);
     state = await createTempAutohandHome({ config: {

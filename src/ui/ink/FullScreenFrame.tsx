@@ -117,6 +117,7 @@ export function FullScreenFrame({ model, messages, footer, workspaceRoot, rows, 
   while (transcriptRows.length < bodyHeight) transcriptRows.push({ text: ' ' });
   const hint = model.copiedSelection && model.searchQuery === null
     ? 'Copied selection'
+    : model.hasSelection && model.searchQuery === null ? 'Ctrl+C to copy'
     : model.searchQuery !== null
     ? `Find: ${model.searchQuery} · Enter next · Shift+Enter previous · Esc close${model.searchMatched ? '' : ' · No match'}`
     : view.following ? ' ' : `${view.newActivity ? 'New activity · ' : ''}↓ Back to bottom · Ctrl+End${detailsId ? '' : ' / Esc'}`;

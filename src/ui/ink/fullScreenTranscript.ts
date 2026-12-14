@@ -432,6 +432,22 @@ export class FullScreenTranscript {
     if (this.selection) this.selection.focus = this.pointAt(viewRow, column);
   }
 
+  get isReadingHistory(): boolean {
+    return !this.following;
+  }
+
+  selectAll(): boolean {
+    const total = this.entries.at(-1)?.end ?? 0;
+    if (!total) return false;
+    this.selection = { anchor: { line: 0, column: 0 }, focus: { line: total - 1, column: Infinity } };
+    this.copiedSelection = false;
+    return true;
+  }
+
+  get hasSelection(): boolean {
+    return this.selectionRange() !== null;
+  }
+
   /** Finish the drag. Returns the selected plain text, or null when the pointer never moved (a click). */
   endSelection(): string | null {
     const range = this.selectionRange();

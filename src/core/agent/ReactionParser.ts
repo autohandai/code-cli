@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import chalk from 'chalk';
+import { toolCallCommentary } from './StreamingResponsePreview.js';
 import { randomUUID } from 'node:crypto';
 import type {
   AgentAction,
@@ -97,7 +98,11 @@ export class ReactionParser {
         args: this.safeParseToolArgs(toolCall.function.arguments),
       }));
       if (calls.some(call => !call.tool?.trim() || !call.args)) return { malformedToolCall: true };
-      return { thought, ...this.normalizeReflectionToolCalls(calls, reflection) };
+      return {
+        thought,
+        commentary: toolCallCommentary(completion.content),
+        ...this.normalizeReflectionToolCalls(calls, reflection),
+      };
     }
 
     const content = completion.content.trim();
@@ -122,6 +127,7 @@ export class ReactionParser {
 
       const normalized = this.normalizeReflectionToolCalls(legacyToolCalls);
       return {
+        commentary: toolCallCommentary(textOutside),
         thought: textOutside || undefined,
         reflection: normalized.reflection,
         toolCalls: normalized.toolCalls,
@@ -147,6 +153,7 @@ export class ReactionParser {
 
       const normalized = this.normalizeReflectionToolCalls(xmlToolCalls, reflection);
       return {
+        commentary: toolCallCommentary(textOutside),
         thought: textOutside || undefined,
         reflection: normalized.reflection,
         toolCalls: normalized.toolCalls,

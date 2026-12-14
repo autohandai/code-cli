@@ -2151,6 +2151,8 @@ export interface ToolCallRequest {
 }
 
 export interface AssistantReactPayload {
+  /** Public text delivered alongside tool calls. */
+  commentary?: string;
   malformedToolCall?: boolean;
   automode?: 'complete';
   thought?: string;
