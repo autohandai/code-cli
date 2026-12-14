@@ -1444,6 +1444,11 @@ export class AutohandAgent {
       getMessagesWithImages: () => agent.getMessagesWithImages(),
       registerToolImages: (images, signal) => agent.getToolImageStore().register(images, signal),
       attachToolImages: (message, imagePaths, signal) => agent.getToolImageStore().attach(message, imagePaths, signal),
+      showToolImages: message => {
+        for (const { label, url } of agent.getToolImageStore().imagesForDisplay(message)) {
+          agent.inkRenderer?.showEmbeddedImage(label, url);
+        }
+      },
       attachRegisteredToolImages: (message, imageRefs, signal) => agent.getToolImageStore().attachRegistered(message, imageRefs, signal),
       getReactionParser: () => agent.getReactionParser(),
       handleSmartContextCrop: (call) => agent.handleSmartContextCrop(call),

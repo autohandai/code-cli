@@ -3,6 +3,7 @@
  * Copyright 2025 Autohand AI LLC
  * SPDX-License-Identifier: Apache-2.0
  */
+import { assistantOutput, generatedImageContent } from './assistantImages.js';
 import type {
   LLMRequest,
   LLMResponse,
@@ -552,7 +553,8 @@ export class LLMGatewayClient {
       );
     })) as any;
     const message = json?.choices?.[0]?.message;
-    const inline = splitInlineThinking(message?.content ?? "");
+    const imageUrls: string[] = [];
+    const inline = splitInlineThinking(assistantOutput(message, imageUrls));
     const reasoning = joinReasoning(message?.reasoning ?? message?.reasoning_content, inline.reasoning);
     const finishReason = json?.choices?.[0]?.finish_reason;
 
@@ -577,7 +579,8 @@ export class LLMGatewayClient {
     return {
       id: json.id ?? "llmgateway-response",
       created: json.created ?? Date.now(),
-      content: inline.content,
+      content: generatedImageContent(inline.content, imageUrls),
+      ...(imageUrls.length ? { imageUrls } : {}),
       toolCalls,
       finishReason: normalizeProviderFinishReason(finishReason),
       usage,

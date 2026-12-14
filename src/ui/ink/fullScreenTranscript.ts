@@ -141,6 +141,7 @@ function formatToolGroup(group: FullScreenMessage, open: boolean, hints: readonl
 }
 
 function formatMessage(message: FullScreenMessage, width: number, hint?: DetailsHint): string[] {
+  if (message.role === 'image') return [...(message.preview?.lines ?? [message.content]), ''];
   let text = message.content;
   if (message.role === 'tool' && message.tool === 'computer_use') {
     try {

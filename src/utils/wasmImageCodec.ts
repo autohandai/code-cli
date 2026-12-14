@@ -234,19 +234,7 @@ async function decodeImage(input: Buffer, format: SourceFormat, signal?: AbortSi
   }
 }
 
-/**
- * Shrink an image so it fits inside `maxSide` x `maxSide`, keeping its aspect ratio and never
- * upscaling, for the {@link ImageShrinker} seam. Transparent images stay PNG; anything opaque is
- * JPEG, because the embedded PNG encoder cannot compress and a 1600px screenshot would be ~2 MB.
- * With `maxBytes`, the image is flattened onto white and JPEG quality steps down until it fits.
- */
-export const shrinkImage: ImageShrinker = async (input, options) => {
-  const { maxSide, maxBytes, signal } = options;
-  if (!Number.isInteger(maxSide) || maxSide <= 0) {
-    throw new Error(`maxSide must be a positive integer, received ${maxSide}.`);
-  }
-  signal?.throwIfAborted();
-
+export async function resizeImagePixels(input: Buffer, maxSide: number, signal?: AbortSignal): Promise<RgbaImage> {
   const format = detectFormat(input);
   readDimensions(input, format);
 
@@ -261,6 +249,23 @@ export const shrinkImage: ImageShrinker = async (input, options) => {
     image = await resize(image, target);
     signal?.throwIfAborted();
   }
+  return image;
+}
+
+/**
+ * Shrink an image so it fits inside `maxSide` x `maxSide`, keeping its aspect ratio and never
+ * upscaling, for the {@link ImageShrinker} seam. Transparent images stay PNG; anything opaque is
+ * JPEG, because the embedded PNG encoder cannot compress and a 1600px screenshot would be ~2 MB.
+ * With `maxBytes`, the image is flattened onto white and JPEG quality steps down until it fits.
+ */
+export const shrinkImage: ImageShrinker = async (input, options) => {
+  const { maxSide, maxBytes, signal } = options;
+  if (!Number.isInteger(maxSide) || maxSide <= 0) {
+    throw new Error(`maxSide must be a positive integer, received ${maxSide}.`);
+  }
+  signal?.throwIfAborted();
+
+  const image = await resizeImagePixels(input, maxSide, signal);
 
   if (maxBytes === undefined && hasTransparency(image)) {
     const encoded = await (await loadPngCodec()).encode(image);

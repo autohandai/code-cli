@@ -498,7 +498,7 @@ export async function createMockAutohandAINativeSequenceServer(
 export async function createMockOpenRouterSequenceServer(
   responseContents: string[],
   delayMs = 0,
-  options: { responseGate?: Promise<void> } = {}
+  options: { responseGate?: Promise<void>; images?: { type: 'image_url'; image_url: { url: string } }[] } = {}
 ): Promise<MockOpenRouterServer & { requests: Array<Record<string, unknown>> }> {
   let completionCalls = 0;
   const requests: Array<Record<string, unknown>> = [];
@@ -527,6 +527,7 @@ export async function createMockOpenRouterSequenceServer(
               message: {
                 role: 'assistant',
                 content: responseContents[index] ?? '',
+                ...(options.images ? { images: options.images } : {}),
               },
               finish_reason: 'stop',
             },

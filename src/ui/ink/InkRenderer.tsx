@@ -48,6 +48,8 @@ import { TIP_ROTATION_MS } from '../tips.js';
 import { fitsIdleTip, idleTipWidth } from './TipLine.js';
 import { repaintInPlace } from './inPlaceRepaint.js';
 import { safeSetRawMode } from '../rawMode.js';
+import { TerminalImageGallery, terminalPreviewMode, readWorkspaceImage } from '../terminalImagePreview.js';
+import { markdownImageFiles } from '../terminalMarkdown.js';
 import type { ChatLogMessage } from '../../session/chatLog.js';
 import { writeAutohandDebugLine } from '../../utils/debugLog.js';
 import {
@@ -111,6 +113,7 @@ export interface InkRendererOptions {
   onDismissAnnouncement?: (id: string) => void;
   onFeedbackSurveyAnswer?: (id: string, key: string) => void;
   enableQueueInput?: boolean;
+  getAttachedImage?: (id: number) => Buffer | undefined;
   /** Called when a dragged/dropped image is detected in the input */
   onImageDetected?: (data: Buffer, mimeType: string, filename?: string) => number;
   /** Provider for file list used in @ mention autocomplete */
@@ -522,6 +525,7 @@ function patchStdoutForSyncOutput(preparePaint: (paint: string) => string, shoul
  * then uses ref-based state updates for all subsequent changes.
  */
 export class InkRenderer {
+  private readonly imageGallery = new TerminalImageGallery();
   private readonly lifecycle = new StateMachine(INK_RENDERER_LIFECYCLE);
   private pendingResume: Promise<void> | null = null;
   private instance: Instance | null = null;
@@ -733,6 +737,7 @@ export class InkRenderer {
    * Stop the Ink renderer and cleanup
    */
   async stop(): Promise<void> {
+    this.imageGallery.clear();
     this.lifecycle.trySend('stop');
     let waitForExit: Promise<void> | undefined;
     try {
@@ -812,7 +817,7 @@ export class InkRenderer {
         nextMessages = [
           ...nextMessages,
           ...(thought ? [{ role: 'thinking' as const, content: thought }] : []),
-          { role: 'assistant', content: finalResponse },
+          this.historyMessage('assistant', finalResponse),
         ];
       }
     }
@@ -942,9 +947,45 @@ export class InkRenderer {
     this.updateState({ tokens });
   }
 
-  /**
-   * Add a user message to the conversation display
-   */
+  private historyMessage(role: 'user' | 'assistant', content: string, renderMarkdown = true): ChatLogMessage {
+    const message: ChatLogMessage = { role, content, ...(renderMarkdown ? {} : { renderMarkdown: false }) };
+    if (!terminalPreviewMode()) return message;
+    if (role === 'user' && this.options.getAttachedImage) {
+      const ids = new Set(Array.from(content.matchAll(/\[Image #(\d+)\]/g), match => Number(match[1])));
+      for (const id of [...ids].slice(0, 4)) {
+        const data = this.options.getAttachedImage(id);
+        if (data) this.showImagePreview(`[Image #${id}]`, () => data, message);
+      }
+    } else if (role === 'assistant' && renderMarkdown && this.options.workspaceRoot) {
+      const root = this.options.workspaceRoot;
+      for (const file of markdownImageFiles(content)) {
+        this.showImagePreview('Image: ' + file, () => readWorkspaceImage(root, file), message);
+      }
+    }
+    return message;
+  }
+
+  showEmbeddedImage(label: string, url: string): void {
+    this.showImagePreview(label, () => Buffer.from(url.slice(url.indexOf(',') + 1), 'base64'));
+  }
+
+  private showImagePreview(label: string, load: () => Buffer | undefined | Promise<Buffer | undefined>, owner?: ChatLogMessage): void {
+    this.imageGallery.show(load, (preview, evicted) => {
+      const messages = this.state.chatMessages.map(message =>
+        evicted !== undefined && message.preview?.id === evicted ? { ...message, preview: undefined } : message);
+      const index = owner ? messages.indexOf(owner) : -1;
+      if (owner && index < 0) return;
+      // Ink Static is append-only. In full screen, anchor a late decode to its originating reply.
+      let at = messages.length;
+      if (this.fullScreenTranscript && index >= 0) {
+        at = index + 1;
+        while (messages[at]?.role === 'image') at++;
+      }
+      messages.splice(at, 0, { role: 'image', content: stripAnsiCodes(label).replace(/[\u0000-\u001f\u007f-\u009f]/gu, ' ').slice(0, 240), preview });
+      this.updateState({ chatMessages: messages });
+    });
+  }
+
   addUserMessage(message: string): void {
     const archivedMessages = this.archiveCompletedTurnMessages(
       this.state.chatMessages,
@@ -955,7 +996,7 @@ export class InkRenderer {
 
     this.updateState({
       userMessages: [...this.state.userMessages, message],
-      chatMessages: [...archivedMessages, { role: 'user', content: message }],
+      chatMessages: [...archivedMessages, this.historyMessage('user', message)],
       finalResponse: this.state.finalResponse ? null : this.state.finalResponse,
       thinking: this.state.thinking ? null : this.state.thinking,
       completionStats: this.state.completionStats ? null : this.state.completionStats,
@@ -969,7 +1010,7 @@ export class InkRenderer {
     }
 
     this.updateState({
-      chatMessages: [...this.state.chatMessages, { role: 'assistant', content, ...(renderMarkdown ? {} : { renderMarkdown: false }) }],
+      chatMessages: [...this.state.chatMessages, this.historyMessage('assistant', content, renderMarkdown)],
     });
   }
 
@@ -1046,6 +1087,7 @@ export class InkRenderer {
   }
 
   setChatMessages(messages: ChatLogMessage[]): void {
+    this.imageGallery.clear();
     this.updateState({
       chatMessages: messages,
       staticChatMessageOffset: 0,
@@ -1202,6 +1244,7 @@ export class InkRenderer {
    * Ink's log-update state with raw ANSI escape sequences.
    */
   resetAndClearScreen(): void {
+    this.imageGallery.clear();
     const newState = {
       ...createInitialUIState(),
       chatHistoryEpoch: this.state.chatHistoryEpoch + 1,
@@ -1985,6 +2028,7 @@ export class InkRenderer {
    * Clear all state for a new task
    */
   reset(): void {
+    this.imageGallery.clear();
     const newState = {
       ...createInitialUIState(),
       interactionMode: this.options.getInteractionMode?.() ?? this.state.interactionMode,

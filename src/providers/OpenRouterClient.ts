@@ -3,6 +3,7 @@
  * Copyright 2025 Autohand AI LLC
  * SPDX-License-Identifier: Apache-2.0
  */
+import { assistantOutput, generatedImageContent } from './assistantImages.js';
 import type {
   LLMRequest,
   LLMResponse,
@@ -449,10 +450,13 @@ export class OpenRouterClient {
         }))
         : undefined;
 
+      const imageUrls: string[] = [];
+      const text = assistantOutput(message, imageUrls);
       return {
         id: json.id ?? "autohand-local",
         created: json.created ?? Date.now(),
-        content: message?.content ?? "",
+        content: generatedImageContent(text, imageUrls),
+        ...(imageUrls.length ? { imageUrls } : {}),
         toolCalls,
         finishReason: normalizeProviderFinishReason(json?.choices?.[0]?.finish_reason),
         usage: normalizeLLMUsage(json?.usage),

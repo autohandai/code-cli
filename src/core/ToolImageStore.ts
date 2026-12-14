@@ -137,6 +137,10 @@ export class ToolImageStore {
     this.shrinkImage = options.shrinkImage ?? defaultShrinkImage;
   }
 
+  imagesForDisplay(message: LLMMessage): readonly Pick<EncodedImage, 'label' | 'url'>[] {
+    return this.attachments.get(message) ?? [];
+  }
+
   async register(images: readonly ToolImageInput[], signal?: AbortSignal): Promise<ToolImageRegistrationResult> {
     try {
       signal?.throwIfAborted();

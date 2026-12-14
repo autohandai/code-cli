@@ -3,6 +3,7 @@
  * Copyright 2026 Autohand AI LLC
  * SPDX-License-Identifier: Apache-2.0
  */
+import { assistantOutput, generatedImageContent } from './assistantImages.js';
 import type { LLMRequest, LLMResponse, LLMToolCall } from '../types.js';
 import { ApiError, readContentBlockedError } from './errors.js';
 import { normalizeLLMUsage } from './usage.js';
@@ -40,6 +41,7 @@ export async function readOpenAIEventStream(
   let done = false;
   let interrupted = false;
   let responseChars = 0;
+  const imageUrls: string[] = [];
   const calls = new Map<number, LLMToolCall>();
   const abort = () => { void reader.cancel().catch(() => undefined); };
   signal?.addEventListener('abort', abort, { once: true });
@@ -68,7 +70,7 @@ export async function readOpenAIEventStream(
     }
     if (!delta) return;
     const thinking = delta.reasoning ?? delta.reasoning_content;
-    for (const [type, piece] of [['reasoning', thinking], ['content', delta.content]] as const) {
+    for (const [type, piece] of [['reasoning', thinking], ['content', assistantOutput(delta, imageUrls)]] as const) {
       if (typeof piece !== 'string' || !piece) continue;
       responseChars += piece.length;
       if (responseChars > MAX_RESPONSE_CHARS) throw streamError('Inference response exceeded the streaming size limit.');
@@ -142,7 +144,8 @@ export async function readOpenAIEventStream(
     // transcript, decides whether the user sees it.
     const inline = splitInlineThinking(content);
     return {
-      id, created, content: inline.content,
+      id, created, content: generatedImageContent(inline.content, imageUrls),
+      ...(imageUrls.length ? { imageUrls } : {}),
       reasoning: joinReasoning(reasoning, inline.reasoning),
       finishReason: finishReason ?? (toolCalls.length ? 'tool_calls' : 'length'), usage,
       ...(toolCalls.length ? { toolCalls } : {}),

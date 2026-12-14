@@ -1688,6 +1688,8 @@ export type TurnUsage =
     };
 
 export interface LLMResponse {
+  /** Embedded assistant output images for the live UI only. */
+  imageUrls?: string[];
   id: string;
   created: number;
   content: string;

@@ -316,6 +316,7 @@ export function initializeAgentUIManager(host: AgentUIRuntimeHost): void {
         },
         enableQueueInput: true,
         enterWhileWorking: host.runtime?.config?.ui?.enterWhileWorking ?? 'select',
+        getAttachedImage: (id: number) => host.imageManager.get(id)?.data,
         onImageDetected: (data: Buffer, mimeType: string, filename?: string) =>
           host.imageManager.add(data, mimeType, filename),
         filesProvider: () => host.workspaceFileCollector.getCachedFiles(),

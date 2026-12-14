@@ -178,6 +178,7 @@ export interface ReactLoopInkRenderer {
   setContextTokens?(contextTokens: { used: number; total: number } | undefined): void;
   setWorking(isWorking: boolean): void;
   addAssistantMessage?(message: string, renderMarkdown?: boolean): void;
+  showEmbeddedImage?(label: string, url: string): void;
   setFinalResponse(response: string): void;
   setStreamingResponse?(response: string | null): void;
 }
@@ -242,6 +243,7 @@ export interface AgentReactLoopHost {
   getMessagesWithImages(): Promise<MultimodalMessage[]>;
   registerToolImages?(images: readonly ToolImageInput[], signal?: AbortSignal): Promise<ToolImageRegistrationResult>;
   attachToolImages?(message: LLMMessage, imagePaths: readonly string[], signal: AbortSignal): Promise<{ attached: number; error?: string }>;
+  showToolImages?(message: LLMMessage): void;
   attachRegisteredToolImages?(message: LLMMessage, imageRefs: readonly string[], signal: AbortSignal): Promise<{ attached: number; error?: string }>;
   getReactionParser(): { parseAssistantResponse(completion: LLMResponse): AssistantReactPayload };
   handleSmartContextCrop(call: ToolCallRequest): Promise<string>;
@@ -1490,6 +1492,7 @@ export async function runAgentReactLoop(
               if (!attachment) imageErrors.push('Tool image attachment is unavailable in this runtime.');
               else if (attachment.error) imageErrors.push(attachment.error);
             }
+            if (result.imagePaths?.length || result.imageRefs?.length) host.showToolImages?.(toolMessage);
             if (imageErrors.length > 0) {
               toolMessage.content += `\n[Visual inspection unavailable] ${imageErrors.join(' ').slice(0, 1_000)}`;
             }
@@ -1746,6 +1749,7 @@ export async function runAgentReactLoop(
         continue;
       }
       renderFinalResponse(turnOutcome.response, { thought: payload.thought });
+      for (const url of completion.imageUrls ?? []) host.inkRenderer?.showEmbeddedImage?.('Generated image', url);
       if (pendingGoalCompletion) {
         const completed = await pendingGoalCompletion.commit();
         if (!completed.ok) {

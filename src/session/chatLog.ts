@@ -17,10 +17,17 @@ export interface ChatToolBatchGroup {
   items: ChatToolBatchItem[];
 }
 
+export interface ChatImagePreview {
+  id: number;
+  lines: string[];
+}
+
 export interface ChatLogMessage {
-  role: 'user' | 'assistant' | 'thinking' | 'tool' | 'tool_call' | 'tool_batch' | 'completion' | 'notification';
+  role: 'user' | 'assistant' | 'thinking' | 'tool' | 'tool_call' | 'tool_batch' | 'completion' | 'notification' | 'image';
   content: string;
   renderMarkdown?: boolean;
+  /** Renderer-owned rows, never serialized into session or provider messages. */
+  preview?: ChatImagePreview;
   tool?: string;
   toolOrigin?: 'user' | 'agent';
   success?: boolean;
