@@ -610,6 +610,20 @@ Create `~/.autohand/config.json` or use `config.toml`, `config.yaml`, or `config
 }
 ```
 
+### Assembly factory YAML
+
+With a factory-capable Assembly installation, run `autohand --config factory.yml` to launch a local Software Factory. Assembly manifests identify themselves with `schemaVersion: assembly/v1`. This example sets the factory name, timezone, and layout.
+
+```yaml
+schemaVersion: assembly/v1
+name: engineering
+settings:
+  timezone: UTC
+  sessionLayout: kanban
+```
+
+Assembly opens its web UI after applying the manifest. Use `ASSEMBLY_WEB_ROOT` to select the built `apps/web` directory of a source checkout, or `ASSEMBLY_INSTALL_DIR` to select a packaged installation.
+
 ### Supported Providers
 
 | Provider    | Config Key    | Notes                                                |
