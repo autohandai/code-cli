@@ -32,7 +32,6 @@ import type { ConversationManager } from '../../core/conversationManager.js';
 import type {
   AutohandConfig,
   LLMMessage,
-  ToolOutputChunk,
   AgentStatusSnapshot,
   AgentOutputEvent,
   LLMToolCall,
@@ -1701,60 +1700,6 @@ export class RPCAdapter {
     return toolId;
   }
 
-  /**
-   * Emit tool execution update notification (streaming output)
-   */
-  emitToolUpdate(toolId: string, chunk: ToolOutputChunk): void {
-    if (this.notificationsSealed) return;
-    writeNotification(RPC_NOTIFICATIONS.TOOL_UPDATE, {
-      toolId,
-      output: chunk.data,
-      stream: chunk.stream,
-      timestamp: createTimestamp(),
-    });
-  }
-
-  /**
-   * Emit tool execution end notification
-   */
-  emitToolEnd(
-    toolId: string,
-    toolName: string,
-    success: boolean,
-    output?: string,
-    error?: string
-  ): void {
-    if (this.notificationsSealed) return;
-    writeNotification(RPC_NOTIFICATIONS.TOOL_END, {
-      toolId,
-      toolName,
-      success,
-      output,
-      error,
-      timestamp: createTimestamp(),
-    });
-  }
-
-  /**
-   * Emit message update notification (streaming content)
-   */
-  emitMessageUpdate(delta: string, thought?: string): void {
-    if (this.notificationsSealed) return;
-    const prompt = this.activePrompt;
-    if (!prompt || prompt.finalized || prompt.abortController.signal.aborted || !prompt.messageId) {
-      return;
-    }
-    this.currentMessageContent += delta;
-    prompt.messageContent = this.currentMessageContent;
-
-    writeNotification(RPC_NOTIFICATIONS.MESSAGE_UPDATE, {
-      messageId: prompt.messageId,
-      delta,
-      thought,
-      timestamp: createTimestamp(),
-    });
-  }
-
   // ============================================================================
   // Multi-File Change Preview Methods
   // ============================================================================
@@ -3187,13 +3132,6 @@ export class RPCAdapter {
   }
 
   /**
-   * Check if a tool name is a registered VS Code MCP tool
-   */
-  isVscodeTool(toolName: string): boolean {
-    return this.vscodeTools.has(toolName);
-  }
-
-  /**
    * Sanitize environment variables by redacting values that look like secrets.
    * Keeps the key names but replaces sensitive values with '***'.
    */
@@ -3831,6 +3769,7 @@ export class RPCAdapter {
       };
     }
 
+    let completionDeclared = false;
     const historyStart = this.conversation?.history().length ?? 0;
     agent.getAndResetFileModCount();
     agent.getAndResetExecutedActions();
@@ -3838,6 +3777,7 @@ export class RPCAdapter {
     let error: string | undefined;
     const success = await agent
       .runCommandMode(buildAutomodeIterationPrompt(taskPrompt, iteration), {
+        onAutomodeCompletion: () => { completionDeclared = true; },
         signal,
         keepAlive: true,
       })
@@ -3869,8 +3809,9 @@ export class RPCAdapter {
 
     return {
       success,
+      completionDeclared,
       actions,
-      output,
+      output: success ? agent.getLastAssistantResponse() || output : output,
       error,
       filesModified: fileChanges.count,
       modifiedFiles: fileChanges.paths,

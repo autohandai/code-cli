@@ -53,8 +53,6 @@ export class TerminalRegions {
   private currentStatus = '';
   private currentActivity = '';
   private currentSuggestion: string | undefined;
-  private lastHeight = 0;
-  private lastWidth = 0;
 
   constructor(output: NodeJS.WriteStream = process.stdout) {
     this.output = output;
@@ -78,14 +76,12 @@ export class TerminalRegions {
     if (this.isActive) return;
     if (!this.output.isTTY) return;
 
-    const { height, width } = this.getDimensions();
+    const { height } = this.getDimensions();
     const scrollEnd = Math.max(1, height - this.fixedLines);
 
     // Set scroll region (CSI Ps ; Ps r) - top to scrollEnd
     this.output.write(`${CSI}1;${scrollEnd}r`);
 
-    this.lastHeight = height;
-    this.lastWidth = width;
     this.lifecycle.send('enable');
 
     // Handle terminal resize
@@ -159,7 +155,7 @@ export class TerminalRegions {
   private handleResize(): void {
     if (!this.isActive) return;
 
-    const { height, width } = this.getDimensions();
+    const { height } = this.getDimensions();
     const scrollEnd = Math.max(1, height - this.fixedLines);
 
     // Save cursor so we can restore after repositioning
@@ -178,10 +174,6 @@ export class TerminalRegions {
 
     // 4. Restore cursor position
     this.output.write(`${CSI}u`);
-
-    // Track dimensions for future resize events
-    this.lastHeight = height;
-    this.lastWidth = width;
 
     // 5. Re-render the fixed region at the new dimensions — each row
     //    already gets CSI K (erase line) for clean rendering.
@@ -555,14 +547,6 @@ export class TerminalRegions {
    */
   getFixedLines(): number {
     return this.fixedLines;
-  }
-
-  /**
-   * Get the available scroll region height
-   */
-  getScrollHeight(): number {
-    const { height } = this.getDimensions();
-    return Math.max(1, height - this.fixedLines);
   }
 
   private getDimensions(): { width: number; height: number } {

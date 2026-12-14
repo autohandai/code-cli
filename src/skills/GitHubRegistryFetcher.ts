@@ -9,6 +9,7 @@ import type {
   CommunitySkillsRegistry,
   GitHubCommunitySkill,
 } from '../types.js';
+import { discardResponseBody } from '../utils/responseBody.js';
 import {
   encodeCommunityUrlPath,
   parseGitHubSkillSourceUrl,
@@ -65,40 +66,20 @@ export class GitHubRegistryFetcher {
     return this.validateRegistry(data);
   }
 
-  /**
-   * Fetch a single file from a skill directory
-   */
-  async fetchSkillFile(skillDirectory: string, filePath: string): Promise<string> {
-    const directory = validateCommunityRelativePath(
-      skillDirectory,
-      'community skill source directory'
-    );
-    const file = validateCommunityRelativePath(filePath, 'community skill file path');
-    const url = `${this.baseUrl}/${encodeCommunityUrlPath(directory)}/${encodeCommunityUrlPath(file)}`;
-
-    return this.fetchText(url, filePath);
-  }
-
   private async fetchText(url: string, errorLabel: string): Promise<string> {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), this.timeout);
+    const response = await fetch(url, {
+      headers: {
+        'User-Agent': 'autohand-cli',
+      },
+      signal: AbortSignal.timeout(this.timeout),
+    });
 
-    try {
-      const response = await fetch(url, {
-        headers: {
-          'User-Agent': 'autohand-cli',
-        },
-        signal: controller.signal,
-      });
-
-      if (!response.ok) {
-        throw new Error(`Failed to fetch ${errorLabel}: HTTP ${response.status} at ${url}`);
-      }
-
-      return response.text();
-    } finally {
-      clearTimeout(timeoutId);
+    if (!response.ok) {
+      discardResponseBody(response);
+      throw new Error(`Failed to fetch ${errorLabel}: HTTP ${response.status} at ${url}`);
     }
+
+    return response.text();
   }
 
   private async fetchJson(
@@ -106,23 +87,17 @@ export class GitHubRegistryFetcher {
     errorLabel: string,
     headers: Record<string, string>
   ): Promise<unknown> {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), this.timeout);
+    const response = await fetch(url, {
+      headers,
+      signal: AbortSignal.timeout(this.timeout),
+    });
 
-    try {
-      const response = await fetch(url, {
-        headers,
-        signal: controller.signal,
-      });
-
-      if (!response.ok) {
-        throw new Error(`Failed to fetch ${errorLabel}: HTTP ${response.status} at ${url}`);
-      }
-
-      return response.json();
-    } finally {
-      clearTimeout(timeoutId);
+    if (!response.ok) {
+      discardResponseBody(response);
+      throw new Error(`Failed to fetch ${errorLabel}: HTTP ${response.status} at ${url}`);
     }
+
+    return response.json();
   }
 
   private async fetchSkillFileForSkill(
@@ -257,16 +232,6 @@ export class GitHubRegistryFetcher {
 
       return searchText.includes(lowerQuery);
     });
-  }
-
-  /**
-   * Get skills by category
-   */
-  getSkillsByCategory(
-    skills: GitHubCommunitySkill[],
-    categoryId: string
-  ): GitHubCommunitySkill[] {
-    return skills.filter((skill) => skill.category === categoryId);
   }
 
   /**

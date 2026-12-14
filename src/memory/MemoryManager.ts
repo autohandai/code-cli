@@ -21,7 +21,7 @@ import type {
 import { AUTOHAND_PATHS, PROJECT_DIR_NAME } from '../constants.js';
 import { scheduleBackgroundSync } from '../sync/runtimeSyncService.js';
 import { atomicRemoveFile, atomicWriteJson, withFileLock } from '../utils/atomicFile.js';
-import { MemoryEventLog } from './MemoryEventLog.js';
+import { MemoryEventLog, MEMORY_LOCK_OPTIONS as MEMORY_INDEX_LOCK_OPTIONS } from './MemoryEventLog.js';
 import { MemorySummaryTree } from './MemorySummaryTree.js';
 import { materializeMemoryProjection } from './MemoryProjection.js';
 import { assertSafeMemoryId } from './MemoryPathSafety.js';
@@ -30,11 +30,6 @@ const SIMILARITY_THRESHOLD = 0.6;
 const MAX_SHARED_MEMORY_CONTEXT_CHARS = 4_000;
 const SHARED_PROJECT_MEMORY_START = '<autohand_shared_project_memory>';
 const SHARED_PROJECT_MEMORY_END = '</autohand_shared_project_memory>';
-const MEMORY_INDEX_LOCK_OPTIONS = {
-  staleMs: 30_000,
-  waitTimeoutMs: 5_000,
-  retryDelayMs: 10,
-} as const;
 
 function isStorageCapacityError(error: unknown): boolean {
   return typeof error === 'object'

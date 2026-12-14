@@ -3,6 +3,7 @@
  * Copyright 2025 Autohand AI LLC
  * SPDX-License-Identifier: Apache-2.0
  */
+import { shouldDisplayToolOutput } from './agent/ToolCallPresentation.js';
 import { formatShellCommand } from '../utils/shellExecution.js';
 import chalk from 'chalk';
 import { CommandModelOutput, resolveMaxCommandOutputChars } from '../utils/commandModelOutput.js';
@@ -86,7 +87,7 @@ import {
   parseYoloPattern,
   isToolAllowedByYolo,
 } from '../permissions/yoloMode.js';
-import type { ProjectManager } from '../session/ProjectManager.js';
+import { TurnTodos, TODO_ACTIVITY_STATE_PATH, type ActivityTodo } from './agent/TurnTodos.js';
 import type {
   AgentAction,
   AgentRuntime,
@@ -103,8 +104,8 @@ import {
   shouldPromptForToolPermission,
   searchToolDefinitions,
   type ToolDefinition,
-  type ToolParameter,
 } from './toolManager.js';
+import { matchesToolParameter } from './toolParameterValidation.js';
 import type { FFFSearchProvider } from '../search/fffSearchProvider.js';
 import { NO_DAEMON_MESSAGE } from '../runtime/noDaemon.js';
 import { ToolsRegistry, createToolsRegistry, type MetaToolDefinition } from './toolsRegistry.js';
@@ -126,16 +127,14 @@ import { GoalManager } from '../goals/GoalManager.js';
 import { goalManagerContinuityOptions } from '../goals/GoalContinuity.js';
 import { parseGoalStatus, type GoalMutationResult, type GoalState } from '../goals/types.js';
 import { GOAL_FEATURE_DISABLED_MESSAGE, isGoalFeatureEnabled } from '../goals/feature.js';
-import { initExperiment, runExperiment, logExperiment } from '../autoresearch/tools.js';
-import { replayExperiment } from '../autoresearch/replay.js';
 import {
-  compareExperiments,
-  getAutoresearchHistory,
-  getParetoExperiments,
-  pinExperiment,
-  pruneArtifacts,
-  rescoreExperiments,
-} from '../autoresearch/analysis.js';
+  executeInitExperiment,
+  executeRunExperiment,
+  executeLogExperiment,
+  executeReplayExperiment,
+  executeAnalyzeExperiments,
+  type AutoresearchToolHook,
+} from '../autoresearch/agentTools.js';
 import { AgentRegistry } from './agents/AgentRegistry.js';
 import {
   isGitMutationCommand,
@@ -148,17 +147,6 @@ import {
 } from './agent/ReadSessionLedger.js';
 import { buildLocalWorkMap, parseWorkMapHarnesses } from '../integrations/ahtraces/workMap.js';
 import { zitFileResource } from '../utils/sessionZit.js';
-
-interface ActivityTodo {
-  id?: string;
-  title?: string;
-  content?: string;
-  status?: string;
-  activeForm?: string;
-  [key: string]: unknown;
-}
-
-const TODO_ACTIVITY_STATE_PATH = '.autohand/agents/tasks/todos.json';
 
 /** Response from permission-request hook */
 export interface PermissionHookResponse {
@@ -179,7 +167,6 @@ export interface ActionExecutorOptions {
   files: FileActionManager;
   resolveWorkspacePath: (relativePath: string) => string;
   confirmDangerousAction: (message: string, context?: { tool?: string; path?: string; command?: string }) => Promise<boolean>;
-  projectManager?: ProjectManager;
   sessionId?: string;
   getCurrentSessionId?: () => string | undefined;
   getCommandOutputDirectory?: () => string | undefined;
@@ -214,15 +201,7 @@ export interface ActionExecutorOptions {
     reviewError?: string;
   }) => Promise<void>;
   /** Callback to fire auto-research lifecycle hook events. */
-  onAutoresearchHook?: (event: string, context: {
-    tool?: string;
-    args?: Record<string, unknown>;
-    output?: string;
-    success?: boolean;
-    error?: string;
-    attemptId?: string;
-    decision?: string;
-  }) => Promise<void>;
+  onAutoresearchHook?: AutoresearchToolHook;
   onPrepareGoalActivation?: () => (() => void);
   onGoalActivated?: (goal: GoalState) => void | Promise<void>;
   /** Callback to fire after a goal objective has been created. */
@@ -356,7 +335,6 @@ export class ActionExecutor {
   private readonly files: AgentExecutorDeps['files'];
   private readonly resolveWorkspacePath: AgentExecutorDeps['resolveWorkspacePath'];
   private readonly confirmDangerousAction: AgentExecutorDeps['confirmDangerousAction'];
-  private readonly projectManager?: ProjectManager;
   private readonly sessionId?: string;
   private readonly logExploration?: (entry: ExplorationEvent) => void;
   private readonly toolsRegistry: ToolsRegistry;
@@ -371,7 +349,6 @@ export class ActionExecutor {
   private readonly plansCreatedThisSession = new Set<string>();
   private readonly onPermissionRequest?: AgentExecutorDeps['onPermissionRequest'];
   private readonly onReviewHook?: AgentExecutorDeps['onReviewHook'];
-  private readonly onAutoresearchHook?: AgentExecutorDeps['onAutoresearchHook'];
   private readonly onGoalWrittenCompleted?: AgentExecutorDeps['onGoalWrittenCompleted'];
   private readonly onGoalActivated?: AgentExecutorDeps['onGoalActivated'];
   private readonly onModalPause?: AgentExecutorDeps['onModalPause'];
@@ -381,7 +358,7 @@ export class ActionExecutor {
   private readonly onLiveCommandFinish?: AgentExecutorDeps['onLiveCommandFinish'];
   private readonly onLiveCommandRemove?: AgentExecutorDeps['onLiveCommandRemove'];
   private readonly onMetaToolCreated?: AgentExecutorDeps['onMetaToolCreated'];
-  private readonly onActivityTodosUpdated?: AgentExecutorDeps['onActivityTodosUpdated'];
+  private readonly turnTodos: TurnTodos;
   private readonly backgroundProcessRegistry?: AgentExecutorDeps['backgroundProcessRegistry'];
   private readonly peerAwareness?: AgentExecutorDeps['peerAwareness'];
   private readonly onPeerWarning?: AgentExecutorDeps['onPeerWarning'];
@@ -393,7 +370,6 @@ export class ActionExecutor {
   private cacheSearchResult(cacheKey: string, result: string): void {
     setBounded(this.searchCache, cacheKey, result, MAX_SEARCH_CACHE_ENTRIES);
   }
-  private todoActivityForCurrentTurn: ActivityTodo[] | null = null;
   private fffSearchProviderPromise: Promise<FFFSearchProvider> | null = null;
   private fffSearchWorkspaceRoot: string | null = null;
   private fffSearchIdleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -413,7 +389,6 @@ export class ActionExecutor {
     }
     this.resolveWorkspacePath = deps.resolveWorkspacePath;
     this.confirmDangerousAction = deps.confirmDangerousAction;
-    this.projectManager = deps.projectManager;
     this.sessionId = deps.sessionId;
     this.logExploration = deps.onExploration;
     this.toolsRegistry = deps.toolsRegistry ?? createToolsRegistry(deps.runtime.workspaceRoot, undefined, {
@@ -429,7 +404,6 @@ export class ActionExecutor {
     this.onPlanCreated = deps.onPlanCreated;
     this.onPermissionRequest = deps.onPermissionRequest;
     this.onReviewHook = deps.onReviewHook;
-    this.onAutoresearchHook = deps.onAutoresearchHook;
     this.onGoalWrittenCompleted = deps.onGoalWrittenCompleted;
     this.onGoalActivated = deps.onGoalActivated;
     this.onModalPause = deps.onModalPause;
@@ -439,7 +413,10 @@ export class ActionExecutor {
     this.onLiveCommandFinish = deps.onLiveCommandFinish;
     this.onLiveCommandRemove = deps.onLiveCommandRemove;
     this.onMetaToolCreated = deps.onMetaToolCreated;
-    this.onActivityTodosUpdated = deps.onActivityTodosUpdated;
+    this.turnTodos = new TurnTodos(
+      contents => this.files.writeFile(TODO_ACTIVITY_STATE_PATH, contents),
+      deps.onActivityTodosUpdated,
+    );
     this.backgroundProcessRegistry = deps.backgroundProcessRegistry;
     this.peerAwareness = deps.peerAwareness;
     this.onPeerWarning = deps.onPeerWarning;
@@ -451,14 +428,16 @@ export class ActionExecutor {
     this.securityScanner = new SecurityScanner();
   }
 
-  beginTodoActivityTurn(): void {
-    this.todoActivityForCurrentTurn = null;
+  getResolvedTodoTitles(): readonly string[] {
+    return this.turnTodos.resolvedTitles();
   }
 
-  hasIncompleteTodoActivity(): boolean {
-    return this.todoActivityForCurrentTurn?.some(
-      (todo) => todo.status === 'pending' || todo.status === 'in_progress',
-    ) ?? false;
+  beginTodoActivityTurn(): void {
+    this.turnTodos.beginTurn();
+  }
+
+  getPendingTodoTitles(): string[] {
+    return this.turnTodos.pendingTitles();
   }
 
   private createGoalManager(signal?: AbortSignal): GoalManager {
@@ -467,10 +446,6 @@ export class ActionExecutor {
       ...goalManagerContinuityOptions(this.runtime.goalContinuity),
       signal,
     });
-  }
-
-  private shouldDisplayToolOutput(): boolean {
-    return this.runtime.config.ui?.silentToolOutput !== true;
   }
 
   private async getFFFSearchProvider(): Promise<FFFSearchProvider> {
@@ -732,7 +707,7 @@ export class ActionExecutor {
     }
 
     for (const [name, schema] of Object.entries(parameters.properties)) {
-      if (values[name] !== undefined && !this.matchesToolParameter(values[name], schema)) {
+      if (values[name] !== undefined && !matchesToolParameter(values[name], schema)) {
         const error = `${action.type} requires "${name}" to be ${schema.type}.`;
         return {
           success: false,
@@ -743,59 +718,6 @@ export class ActionExecutor {
       }
     }
     return undefined;
-  }
-
-  private matchesToolParameter(value: unknown, schema: ToolParameter): boolean {
-    if (schema.enum && (typeof value !== 'string' || !schema.enum.includes(value))) {
-      return false;
-    }
-    switch (schema.type) {
-      case 'string':
-        return typeof value === 'string';
-      case 'number':
-        return typeof value === 'number' && Number.isFinite(value);
-      case 'integer':
-        return typeof value === 'number' && Number.isInteger(value);
-      case 'boolean':
-        return typeof value === 'boolean';
-      case 'array':
-        return Array.isArray(value) && (schema.items === undefined
-          || value.every(item => this.matchesToolArrayItem(item, schema.items!)));
-      case 'object':
-        return value !== null && typeof value === 'object' && !Array.isArray(value);
-      default:
-        return false;
-    }
-  }
-
-  private matchesToolArrayItem(
-    value: unknown,
-    schema: NonNullable<ToolParameter['items']>,
-  ): boolean {
-    if (schema.enum && (typeof value !== 'string' || !schema.enum.includes(value))) {
-      return false;
-    }
-    if (schema.type === 'object') {
-      if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-        return false;
-      }
-      const record = value as Record<string, unknown>;
-      const objectSchema = schema as {
-        properties?: Record<string, ToolParameter>;
-        required?: string[];
-      };
-      if ((objectSchema.required ?? []).some(name => record[name] === undefined || record[name] === null)) {
-        return false;
-      }
-      return Object.entries(objectSchema.properties ?? {}).every(([name, property]) =>
-        record[name] === undefined || this.matchesToolParameter(record[name], property)
-      );
-    }
-    return this.matchesToolParameter(value, {
-      type: schema.type,
-      description: schema.description ?? '',
-      enum: schema.enum,
-    });
   }
 
   private recordToolFailure(
@@ -1116,7 +1038,7 @@ export class ActionExecutor {
       return action.file_path ? [action.file_path] : [];
     }
     if (action.type === 'todo_write') {
-      return ['.autohand/agents/tasks/todos.json'];
+      return [TODO_ACTIVITY_STATE_PATH];
     }
     return [];
   }
@@ -2024,7 +1946,7 @@ export class ActionExecutor {
         }
 
         let result: Awaited<ReturnType<typeof runCommand>>;
-        const liveCommandId = this.shouldDisplayToolOutput()
+        const liveCommandId = shouldDisplayToolOutput(this.runtime.config)
           && (!action.background || Boolean(this.onLiveCommandFinish && this.onLiveCommandRemove))
           ? this.onLiveCommandStart?.(cmdStr)
           : undefined;
@@ -2145,7 +2067,7 @@ export class ActionExecutor {
         const cmdStr = formatShellCommand(action.command, action.args, cwd);
         if (this.runtime.autoCommitPaths && /\bgit\b/i.test(cmdStr)) return 'Use the scoped Git tools during automatic commit; shell Git commands are disabled.';
         this.files.markShellCommand?.();
-        const commandId = this.shouldDisplayToolOutput()
+        const commandId = shouldDisplayToolOutput(this.runtime.config)
           && (!action.background || Boolean(this.onLiveCommandFinish && this.onLiveCommandRemove))
           ? this.onLiveCommandStart?.(cmdStr)
           : undefined;
@@ -2828,7 +2750,7 @@ export class ActionExecutor {
                 // Find the actual position by counting characters
                 console.log(chalk.yellow(`  ⚠ Edit ${i + 1}: Found match with normalized text (unicode chars differ)`));
                 // Extract the actual text from the original content
-                const actualOldString = this.extractMatchingText(newContent, normalizedContent, normalizedOld, normalizedIndex);
+                const actualOldString = this.extractMatchingText(newContent, normalizedOld, normalizedIndex);
                 if (actualOldString) {
                   firstIndex = newContent.indexOf(actualOldString);
                   if (firstIndex !== -1) {
@@ -2889,117 +2811,8 @@ export class ActionExecutor {
 
         return `No changes needed for ${action.file_path} (content identical)`;
       }
-      case 'todo_write': {
-        const todoPath = TODO_ACTIVITY_STATE_PATH;
-
-        // Validate tasks is an array
-        if (!Array.isArray(action.tasks)) {
-          console.log(chalk.yellow('⚠️ todo_write received invalid tasks (not an array), skipping'));
-          return 'todo_write skipped: tasks must be an array';
-        }
-
-        // Filter out null/undefined tasks and validate required fields
-        // LLM sends {content, status, activeForm} without id — auto-generate ids
-        const validTasks = action.tasks.filter((task: any) => {
-          if (!task) return false; // Skip null/undefined
-          const hasContent = !!(task.content || task.title);
-          return hasContent; // Only require content/title, not id
-        });
-
-        // Normalize tasks: LLM sends {content, status, activeForm} but we store {id, title, status, activeForm}
-        // Preserve any extra properties the task might have
-        const normalizedTasks = validTasks.map((task: any, index: number) => {
-          // Support both formats: {content, status, activeForm} and {id, title, status}
-          const content = task.content || task.title || '';
-          const title = content;
-
-          return {
-            ...task, // Preserve extra properties like priority, tags, etc.
-            id: task.id || `task-${Date.now()}-${index}`, // Auto-generate id if missing
-            title,
-            content, // Keep original content field
-            status: task.status || 'pending',
-            activeForm: task.activeForm || title,
-            description: task.description
-          };
-        });
-        // For todo_write, the LLM sends the COMPLETE updated list, not incremental updates
-        // So we replace the entire todo list instead of merging
-        const allTodos: ActivityTodo[] = normalizedTasks;
-
-        // Write back. Todos are agent state, not workspace edits: never surface
-        // todos.json as a modified file or the TUI renders a JSON diff.
-        await this.files.writeFile(todoPath, JSON.stringify(allTodos, null, 2));
-        this.todoActivityForCurrentTurn = allTodos;
-        const activitySurfaceHandled = this.onActivityTodosUpdated?.(allTodos) === true;
-        // Display summary with progress bar
-        const total = allTodos.length;
-
-        if (total === 0) {
-          if (!activitySurfaceHandled) {
-            console.log(chalk.dim('\n📋 Task list cleared'));
-            console.log();
-          }
-          return 'Task list cleared (0 tasks)';
-        }
-
-        const completedTasks = allTodos.filter((t: any) => t.status === 'completed');
-        const inProgress = allTodos.filter((t: any) => t.status === 'in_progress');
-        const pendingTasks = allTodos.filter((t: any) => t.status === 'pending');
-        const completed = completedTasks.length;
-        const pending = pendingTasks.length;
-
-        const percent = Math.round((completed / total) * 100);
-        const barWidth = 20;
-        const filled = Math.round((barWidth * percent) / 100);
-        const bar = '█'.repeat(filled) + '░'.repeat(barWidth - filled);
-
-        const titleOf = (task: Record<string, unknown>): string => {
-          const title = task.title ?? task.content;
-          return typeof title === 'string' && title.trim().length > 0 ? title : 'Untitled task';
-        };
-        const outputLines = [
-          chalk.cyan('\n📋 Task Progress:'),
-          `  ${chalk.green(bar)} ${percent}%`,
-          chalk.gray(`  ${completed} done · ${inProgress.length} in progress · ${pending} pending`)
-        ];
-
-        if (completedTasks.length > 0) {
-          outputLines.push('', chalk.green('  ✅ Completed Tasks:'));
-          for (const task of completedTasks) {
-            outputLines.push(chalk.green(`    ✓ ${titleOf(task)}`));
-          }
-        }
-
-        if (inProgress.length > 0) {
-          outputLines.push('', chalk.yellow('  🔄 Active Tasks:'));
-          for (const task of inProgress) {
-            outputLines.push(chalk.yellow(`    • ${titleOf(task)}`));
-          }
-        }
-
-        if (pendingTasks.length > 0) {
-          outputLines.push('', chalk.cyan('  ⏳ Pending Tasks:'));
-          for (const task of pendingTasks) {
-            outputLines.push(chalk.dim(`    ○ ${titleOf(task)}`));
-          }
-        }
-
-        if (!activitySurfaceHandled) {
-          console.log(`${outputLines.join('\n')}\n`);
-        }
-
-        // Structured payload lets the Ink TUI render a real task panel
-        // instead of treating this like plain tool output text.
-        const summary = `Updated task list: ${percent}% complete (${completed}/${total})`;
-        return JSON.stringify({
-          tasks: allTodos.map((task: Record<string, unknown>) => ({
-            title: titleOf(task),
-            status: typeof task.status === 'string' ? task.status : 'pending',
-          })),
-          summary,
-        });
-      }
+      case 'todo_write':
+        return this.turnTodos.replace(action.tasks);
       case 'save_memory': {
         if (!this.memoryManager) {
           return 'Memory manager not available';
@@ -3393,19 +3206,19 @@ export class ActionExecutor {
         return this.executeBrowserTool(action);
       }
       case 'init_experiment': {
-        return this.executeInitExperiment(action, context?.signal);
+        return executeInitExperiment(this.runtime.workspaceRoot, action, this.deps.onAutoresearchHook, context?.signal);
       }
       case 'run_experiment': {
-        return this.executeRunExperiment(action, context?.signal);
+        return executeRunExperiment(this.runtime.workspaceRoot, action, this.deps.onAutoresearchHook, context?.signal);
       }
       case 'log_experiment': {
-        return this.executeLogExperiment(action);
+        return executeLogExperiment(this.runtime.workspaceRoot, action, this.deps.onAutoresearchHook);
       }
       case 'replay_experiment': {
-        return this.executeReplayExperiment(action, context?.signal);
+        return executeReplayExperiment(this.runtime.workspaceRoot, action, this.deps.onAutoresearchHook, context?.signal);
       }
       case 'analyze_experiments': {
-        return this.executeAnalyzeExperiments(action);
+        return executeAnalyzeExperiments(this.runtime.workspaceRoot, action, this.deps.onAutoresearchHook);
       }
       default: {
         // Check if this is a dynamic meta-tool
@@ -3608,152 +3421,6 @@ export class ActionExecutor {
       const output = `Review failed: ${message}`;
       return this.recordToolFailure(capture, 'operational', message, output);
     }
-  }
-
-  private async executeInitExperiment(
-    action: Extract<AgentAction, { type: 'init_experiment' }>,
-    signal?: AbortSignal
-  ): Promise<string> {
-    const result = await initExperiment(this.runtime.workspaceRoot, {
-      name: action.name,
-      metricName: action.metricName,
-      metricUnit: action.metricUnit,
-      direction: action.direction,
-      measureScript: action.measureScript,
-      maxIterations: action.maxIterations,
-      timeoutMs: action.timeoutMs,
-      filesInScope: action.filesInScope,
-      checksScript: action.checksScript,
-      subagents: action.subagents,
-      secondaryObjectives: action.secondaryObjectives,
-      constraints: action.constraints,
-      sampling: action.sampling,
-      retention: action.retention,
-      environmentAllowlist: action.environmentAllowlist,
-    }, signal);
-    await this.onAutoresearchHook?.('autoresearch:init', {
-      tool: 'init_experiment',
-      args: action as unknown as Record<string, unknown>,
-      output: result.message,
-      success: result.success,
-    });
-    if (!result.success) throw new Error(result.message);
-    return result.message;
-  }
-
-  private async executeRunExperiment(
-    action: Extract<AgentAction, { type: 'run_experiment' }>,
-    signal?: AbortSignal
-  ): Promise<string> {
-    const args = action as unknown as Record<string, unknown>;
-    await this.onAutoresearchHook?.('autoresearch:before', { tool: 'run_experiment', args });
-    const result = await runExperiment(this.runtime.workspaceRoot, action.description, signal);
-    await this.onAutoresearchHook?.('autoresearch:run', {
-      tool: 'run_experiment', args, output: result.output,
-      success: result.success && !result.checksFailed, error: result.error,
-    });
-    await this.onAutoresearchHook?.('autoresearch:after', {
-      tool: 'run_experiment', args, output: result.output,
-      success: result.success && !result.checksFailed, error: result.error,
-    });
-    if (!result.success) throw new Error(result.error ?? 'run_experiment failed');
-    if (result.decision) {
-      await this.onAutoresearchHook?.('autoresearch:decision', {
-        tool: 'run_experiment',
-        args,
-        output: result.output,
-        success: result.decision.outcome === 'accepted',
-        attemptId: result.attemptId,
-        decision: result.decision.outcome,
-      });
-      const nextStep = result.decision.outcome === 'accepted'
-        ? `Commit the retained candidate, then call log_experiment with attemptId '${result.attemptId}' and the commit hash.`
-        : `The candidate was reverted. Call log_experiment with attemptId '${result.attemptId}'; its persisted decision cannot be overridden.`;
-      return `${result.output}\n\n${nextStep}`;
-    }
-    return `Metric: ${result.metric}\n\n${result.output}`;
-  }
-
-  private async executeLogExperiment(action: Extract<AgentAction, { type: 'log_experiment' }>): Promise<string> {
-    const result = await logExperiment(this.runtime.workspaceRoot, action);
-    await this.onAutoresearchHook?.('autoresearch:log', {
-      tool: 'log_experiment', args: action as unknown as Record<string, unknown>,
-      output: result.summary, success: result.success, error: result.error,
-    });
-    if (!result.success) throw new Error(result.error ?? 'log_experiment failed');
-    return result.summary ?? 'Experiment logged.';
-  }
-
-  private async executeReplayExperiment(
-    action: Extract<AgentAction, { type: 'replay_experiment' }>,
-    signal?: AbortSignal
-  ): Promise<string> {
-    const args = action as unknown as Record<string, unknown>;
-    await this.onAutoresearchHook?.('autoresearch:before', { tool: 'replay_experiment', args });
-    const result = await replayExperiment(this.runtime.workspaceRoot, action.attemptId, {
-      evaluator: action.evaluator,
-      signal,
-    });
-    await this.onAutoresearchHook?.('autoresearch:replay', {
-      tool: 'replay_experiment',
-      args,
-      output: JSON.stringify(result),
-      success: result.success,
-      error: result.error,
-      attemptId: action.attemptId,
-      decision: result.decision?.outcome,
-    });
-    await this.onAutoresearchHook?.('autoresearch:after', {
-      tool: 'replay_experiment', args, output: JSON.stringify(result), success: result.success, error: result.error,
-    });
-    if (!result.success) throw new Error(result.error ?? 'replay_experiment failed');
-    return JSON.stringify(result, null, 2);
-  }
-
-  private async executeAnalyzeExperiments(
-    action: Extract<AgentAction, { type: 'analyze_experiments' }>
-  ): Promise<string> {
-    let result: unknown;
-    switch (action.operation) {
-      case 'history':
-        result = await getAutoresearchHistory(this.runtime.workspaceRoot);
-        break;
-      case 'rescore':
-        result = await rescoreExperiments(this.runtime.workspaceRoot, {
-          attemptId: action.attemptId,
-          all: action.all,
-        });
-        await this.onAutoresearchHook?.('autoresearch:rescore', {
-          tool: 'analyze_experiments', args: action as unknown as Record<string, unknown>, output: JSON.stringify(result), success: true,
-        });
-        break;
-      case 'compare':
-        if (!action.attemptId || !action.otherAttemptId) {
-          throw new Error('compare requires attemptId and otherAttemptId.');
-        }
-        result = await compareExperiments(this.runtime.workspaceRoot, action.attemptId, action.otherAttemptId);
-        break;
-      case 'pareto':
-        result = await getParetoExperiments(this.runtime.workspaceRoot);
-        break;
-      case 'pin':
-      case 'unpin':
-        if (!action.attemptId) throw new Error(`${action.operation} requires attemptId.`);
-        result = await pinExperiment(this.runtime.workspaceRoot, action.attemptId, action.operation === 'pin');
-        break;
-      case 'prune': {
-        const confirmed = action.yes === true;
-        result = await pruneArtifacts(this.runtime.workspaceRoot, {
-          dryRun: confirmed ? action.dryRun === true : true,
-          includeProtected: true,
-        });
-        await this.onAutoresearchHook?.('autoresearch:prune', {
-          tool: 'analyze_experiments', args: action as unknown as Record<string, unknown>, output: JSON.stringify(result), success: true,
-        });
-        break;
-      }
-    }
-    return JSON.stringify(result, null, 2);
   }
 
   private pickText(...values: Array<unknown>): string | undefined {
@@ -4464,7 +4131,6 @@ export class ActionExecutor {
    */
   private extractMatchingText(
     originalContent: string,
-    normalizedContent: string,
     normalizedSearch: string,
     normalizedIndex: number
   ): string | null {

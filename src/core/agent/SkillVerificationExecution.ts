@@ -10,6 +10,7 @@ import type { SkillLearningCheck, SkillLearningCheckResult } from '../../skills/
 import type { ShellSettings } from '../../types.js';
 import { buildAutohandChildProcessEnv } from '../../utils/childProcessEnv.js';
 import { killAfter } from '../../utils/processTimeout.js';
+import { isContainedPath } from '../../utils/pathSafety.js';
 
 export interface SkillVerificationExecutionOptions {
   check: SkillLearningCheck;
@@ -21,11 +22,6 @@ export interface SkillVerificationExecutionOptions {
 
 const MAX_OUTPUT_BYTES = 1_048_576;
 const NOT_EXECUTED: SkillLearningCheckResult = { executed: false, exitCode: null };
-
-function contained(root: string, target: string): boolean {
-  const relative = path.relative(root, target);
-  return relative === '' || (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith(`..${path.sep}`));
-}
 
 export async function runSkillVerificationCheck(options: SkillVerificationExecutionOptions): Promise<SkillLearningCheckResult> {
   const { check, permissionManager, signal } = options;
@@ -40,7 +36,7 @@ export async function runSkillVerificationCheck(options: SkillVerificationExecut
   try {
     const root = await realpath(options.workspaceRoot);
     cwd = await realpath(path.resolve(options.workspaceRoot, check.cwd ?? '.'));
-    if (!contained(root, cwd)) return { ...NOT_EXECUTED };
+    if (!isContainedPath(root, cwd)) return { ...NOT_EXECUTED };
   } catch { return { ...NOT_EXECUTED }; }
   const context: PermissionContext = { tool: 'run_command', command: command[0], args: command.slice(1), path: cwd,
     description: `Independent skill verification check: ${check.id}` };

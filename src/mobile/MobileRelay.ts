@@ -3,6 +3,7 @@
  * Copyright 2026 Autohand AI LLC
  * SPDX-License-Identifier: Apache-2.0
  */
+import { IMAGE_MIME_TYPES } from '../utils/imageHeader.js';
 import {
   MobileHandoffRequestError,
   MobileHandoffTransportError,
@@ -209,12 +210,7 @@ const MCP_SERVERS_DEBOUNCE_MS = 1_000;
 const MCP_SERVERS_RETRY_MS = 60_000;
 /** Statuses that say this API will never take the event; the relay stops offering it. */
 const MCP_SERVERS_UNSUPPORTED_STATUSES = new Set([400, 405, 413, 415, 422]);
-const MOBILE_IMAGE_MIME_TYPES: readonly MobileImageMimeType[] = [
-  'image/png',
-  'image/jpeg',
-  'image/gif',
-  'image/webp',
-];
+const MOBILE_IMAGE_MIME_TYPES: readonly MobileImageMimeType[] = IMAGE_MIME_TYPES;
 const MOBILE_PERMISSION_MODES: readonly MobilePermissionMode[] = [
   'interactive',
   'restricted',

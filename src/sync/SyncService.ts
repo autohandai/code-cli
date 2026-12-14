@@ -24,7 +24,7 @@ import {
   validateSyncManifestPaths,
   validateSyncPath,
 } from './pathSafety.js';
-import { isSessionIndex } from '../session/SessionManager.js';
+import { isSessionIndex, SESSION_INDEX_LOCK_OPTIONS } from '../session/SessionManager.js';
 import {
   acquireFileLock,
   atomicRemoveFile,
@@ -69,11 +69,6 @@ const SYNC_LOCK_FILE = '.sync-lock';
 const SESSION_INDEX_SYNC_PATH = 'sessions/index.json';
 const SESSION_INDEX_LOCK_PATH = 'sessions/index.json.lock';
 const MEMORY_EVENT_LOG_SYNC_PATH = 'memory/events/LOG.jsonl';
-const SESSION_INDEX_LOCK_OPTIONS = {
-  staleMs: 5 * 60 * 1000,
-  waitTimeoutMs: 10 * 1000,
-  retryDelayMs: 10,
-} as const;
 const DEFAULT_SHUTDOWN_TIMEOUT_MS = 2500;
 
 interface SyncOperationContext {

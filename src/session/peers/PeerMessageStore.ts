@@ -3,11 +3,10 @@ import path from 'node:path';
 import { z } from 'zod';
 import { atomicWriteFile, withFileLock } from '../../utils/atomicFile.js';
 import { defineStateMachine, StateMachine } from '../../utils/stateMachine.js';
-import { PeerError, type PeerEnvelope, type PeerEvent, type PeerMessage, type PeerReceipt, type PeerReceiptState } from './PeerProtocol.js';
+import { PeerError, peerIdentifierSchema as idSchema, type PeerEnvelope, type PeerEvent, type PeerMessage, type PeerReceipt, type PeerReceiptState } from './PeerProtocol.js';
 import { resolvePeerLimits, type PeerLimits } from './PeerSettings.js';
 import { ensurePrivatePeerDirectory, readPrivatePeerFile } from './PeerStorage.js';
 
-const idSchema = z.string().min(1).max(256).refine(value => !/[\x00-\x1f\x7f]/.test(value));
 const dateSchema = z.string().refine(value => Number.isFinite(Date.parse(value)));
 const envelopeSchema = z.object({
   version: z.literal(1), messageId: idSchema, from: idSchema, senderInstanceId: idSchema,
@@ -263,17 +262,6 @@ export class PeerMessageStore {
       if (!entry) throw new PeerError('INVALID_REPLY', 'No authorized incoming message exists for this reply.');
       if (entry.receipt.state === 'replied') return;
       this.updateReceipt(state, entry, { ...entry.receipt, state: 'replied', repliedAt: new Date(this.now()).toISOString() });
-    });
-  }
-
-  async findMessage(messageId: string, principal: string): Promise<PeerEnvelope | undefined> {
-    return this.transaction(state => {
-      const envelopes = [...state.inbox, ...state.outbox].map(entry => entry.envelope)
-        .filter(envelope => envelope.messageId === messageId && (envelope.from === principal || envelope.to === principal));
-      const distinct = new Map(envelopes.map(envelope => [inboxKey(envelope), envelope]));
-      if (distinct.size > 1) throw new PeerError('AMBIGUOUS_TARGET', 'This message ID belongs to more than one authorized conversation.');
-      const envelope = [...distinct.values()][0];
-      return envelope ? { ...envelope } : undefined;
     });
   }
 

@@ -9,6 +9,7 @@ import { SkillLearningStore, type LearnedSkillCandidate, type PinnedSkillReferen
 import { ensureSkillWorkspaceIdentity } from './workspaceIdentity.js';
 import { formatSkillReference, type SkillReference } from './SkillRuntime.js';
 import { setBounded } from '../utils/bounded.js';
+import { isContainedPath } from '../utils/pathSafety.js';
 
 const boundedText = z.string().min(1).max(512).refine(value => !/[\u0000-\u001f\u007f]/.test(value));
 const checkSchema = z.object({ id: boundedText, command: z.array(boundedText).min(1).max(32),
@@ -58,10 +59,6 @@ interface LearningTurn {
 }
 function hash(value: string | Uint8Array): string { return crypto.createHash('sha256').update(value).digest('hex'); }
 function greeting(value: string): boolean { return /^(?:hi|hello|hey|thanks|thank you|ok|okay|bye|good (?:morning|afternoon|evening))[.!\s]*$/i.test(value.trim()); }
-function contained(root: string, file: string): boolean {
-  const relative = path.relative(root, file);
-  return relative === '' || (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith(`..${path.sep}`));
-}
 
 export class SkillLearningRuntime {
   readonly coordinator: SkillLearningCoordinator;
@@ -235,7 +232,7 @@ export class SkillLearningRuntime {
       || new Set(config.inputIds).size !== config.inputIds.length) throw new Error('Invalid independent check identities');
     for (const check of config.checks) {
       const cwd = await fs.realpath(path.resolve(workspace, check.cwd ?? '.'));
-      if (!contained(await fs.realpath(workspace), cwd)) throw new Error('Check working directory is outside the workspace');
+      if (!isContainedPath(await fs.realpath(workspace), cwd)) throw new Error('Check working directory is outside the workspace');
     }
     const files = [];
     for (const file of fileNames) files.push({ file, digest: await this.fileDigest(workspace, file, false) });
@@ -244,10 +241,10 @@ export class SkillLearningRuntime {
   private static async fileDigest(workspace: string, resource: string, allowMissing: boolean): Promise<string> {
     const filename = path.resolve(workspace, resource);
     const canonicalRoot = await fs.realpath(workspace);
-    if (!contained(workspace, filename)) throw new Error('Verification resource is outside the workspace');
+    if (!isContainedPath(workspace, filename)) throw new Error('Verification resource is outside the workspace');
     try {
       const info = await fs.lstat(filename);
-      if (!info.isFile() || info.isSymbolicLink() || info.size > 1_048_576 || !contained(canonicalRoot, await fs.realpath(filename))) throw new Error('Unsafe or oversized verification resource');
+      if (!info.isFile() || info.isSymbolicLink() || info.size > 1_048_576 || !isContainedPath(canonicalRoot, await fs.realpath(filename))) throw new Error('Unsafe or oversized verification resource');
       const handle = await fs.open(filename, constants.O_RDONLY | constants.O_NOFOLLOW);
       try {
         const current = await handle.stat();

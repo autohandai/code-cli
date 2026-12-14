@@ -3,6 +3,7 @@
  * Copyright 2026 Autohand AI LLC
  * SPDX-License-Identifier: Apache-2.0
  */
+import { setBounded } from '../../utils/bounded.js';
 import { readDeepResearchRun } from '../../deepResearch/session.js';
 import { buildGoalContinuationInstruction, GoalManager } from '../../goals/GoalManager.js';
 import type { MobileComposerCommandExecutionOutcome } from '../../mobile/MobileHandoffClient.js';
@@ -178,6 +179,7 @@ export interface GoalQualityFailure {
 const GOAL_QUALITY_RETRY_LIMIT = 3;
 
 interface GoalQualityRetries {
+  progress?: { goalId: string; credits: Map<string, true> };
   fingerprint?: string;
   attempts: number;
 }
@@ -187,6 +189,7 @@ export async function resolveActiveGoalContinuation(
   turnSucceeded: boolean,
   retries: GoalQualityRetries = { attempts: 0 },
   qualityFailure?: GoalQualityFailure,
+  resolvedTodos: readonly string[] = [],
 ): Promise<QueuedAgentInstruction | null> {
   if (turnSucceeded || !qualityFailure) retries.attempts = 0;
   if (
@@ -204,13 +207,33 @@ export async function resolveActiveGoalContinuation(
     });
     const goal = await manager.getActiveGoalForSession();
     if (!goal) {
+      retries.progress = undefined;
       return null;
     }
     const instruction = buildGoalContinuationInstruction(goal.objective);
     const continuation = (text: string): QueuedAgentInstruction => ({
       text, echoInTranscript: false, executionPolicy: { goalId: goal.goalId },
     });
-    if (turnSucceeded || !qualityFailure) return continuation(instruction);
+    if (turnSucceeded || !qualityFailure) {
+      // A tool invocation, elapsed time or a newly generated todo ID is not evidence of progress.
+      const observedEffects = goal.checkpoint?.continuity?.pendingEffects
+        .filter(effect => effect.status === 'observed' && effect.observation?.evidence)
+        .map(effect => `effect:${effect.id}:${effect.observation?.status}`) ?? [];
+      const evidence = [...observedEffects, ...resolvedTodos.map(title => `todo:${title.trim()}`)];
+      const first = retries.progress?.goalId !== goal.goalId;
+      const progress = first || !retries.progress ? { goalId: goal.goalId, credits: new Map<string, true>() } : retries.progress;
+      // Compare a bounded window before refreshing it so replay of a large checkpoint
+      // cannot evict and immediately re-credit its own entries.
+      const recent = [...new Set(evidence)].slice(-1024);
+      const advanced = recent.some(key => !progress.credits.has(key));
+      for (const key of recent) setBounded(progress.credits, key, true, 1024);
+      retries.progress = progress;
+      if (!first && !advanced) {
+        host.notifyUser?.(`Goal remains open: ${goal.objective}. Automatic continuation stopped after one reminder without recorded progress.`);
+        return null;
+      }
+      return continuation(instruction);
+    }
 
     const { turnGoalId, failedChecks } = qualityFailure;
     const reason = `Project quality checks failed${failedChecks ? ` (${failedChecks})` : ''}.`;

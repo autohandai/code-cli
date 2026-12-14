@@ -1,4 +1,5 @@
 import { describeShellCommand } from '../../utils/shellExecution.js';
+import { setBounded } from '../../utils/bounded.js';
 import { createHash } from 'node:crypto';
 import type { LLMProvider } from '../../providers/LLMProvider.js';
 import type { LLMMessage, LLMResponse, LLMUsage, ToolCallRequest, ToolExecutionResult } from '../../types.js';
@@ -65,8 +66,7 @@ export class CheckpointAdvisor implements TurnAdvisor {
     const signature = createHash('sha256').update(normalized).digest('hex');
     const previous = this.failures.get(key);
     const count = previous?.signature === signature ? previous.count + 1 : 1;
-    if (!this.failures.has(key) && this.failures.size >= 32) this.failures.delete(this.failures.keys().next().value!);
-    this.failures.set(key, { signature, count });
+    setBounded(this.failures, key, { signature, count }, 32);
     return count === 2;
   }
 

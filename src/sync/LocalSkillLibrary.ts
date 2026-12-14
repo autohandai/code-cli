@@ -9,6 +9,7 @@ import { getUserSkillLocations } from '../constants.js';
 import { SkillParser } from '../skills/SkillParser.js';
 import { assertCommunityPathSymlinkSafe } from '../skills/communitySkillPaths.js';
 import { atomicWriteJson } from '../utils/atomicFile.js';
+import { discardResponseBody } from '../utils/responseBody.js';
 import type { AccountSkillSnapshot } from './AccountSkills.js';
 
 const localSkillSchema = z.object({ name: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,99}$/), description: z.string().trim().min(1).max(1024), instructions: z.string().trim().min(1).max(32_000) });
@@ -83,9 +84,19 @@ export async function syncLocalSkillLibrary(options: {
       method: existing ? 'PATCH' : 'POST', headers, signal, redirect: 'error',
       body: JSON.stringify({ ...input, source: 'custom', enabled: true, ...(existing ? { expectedRevision: snapshot.revision } : {}) }),
     });
-    if (response.status === 409) { snapshot = await options.refresh(); continue; }
-    if (response.status === 403) return snapshot;
-    if (!response.ok) throw new Error(`Local skill upload failed (${response.status})`);
+    if (response.status === 409) {
+      discardResponseBody(response);
+      snapshot = await options.refresh();
+      continue;
+    }
+    if (response.status === 403) {
+      discardResponseBody(response);
+      return snapshot;
+    }
+    if (!response.ok) {
+      discardResponseBody(response);
+      throw new Error(`Local skill upload failed (${response.status})`);
+    }
     const saved = z.object({ skill: localSkillSchema.extend({ id: z.string().min(1), enabled: z.boolean() }) }).parse(await response.json()).skill;
     if (fingerprint(saved) !== hash || !saved.enabled) throw new Error('The saved skill differs from the local upload');
     records[local.name] = { id: saved.id, hash, origin };

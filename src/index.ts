@@ -3136,6 +3136,7 @@ async function runAutoMode(opts: CLIOptions): Promise<void> {
       // Build iteration prompt
       const iterationPrompt = buildIterationPrompt(prompt, iteration);
 
+      let completionDeclared = false;
       // Reset per-iteration counters before running
       activeAgent.getAndResetFileModCount();
       activeAgent.getAndResetExecutedActions();
@@ -3144,7 +3145,7 @@ async function runAutoMode(opts: CLIOptions): Promise<void> {
 
       const success = await activeAgent.runCommandMode(
         iterationPrompt,
-        { signal: abortSignal, keepAlive: true },
+        { signal: abortSignal, keepAlive: true, onAutomodeCompletion: () => { completionDeclared = true; } },
       ).catch((err: unknown) => {
         error = err instanceof Error ? err.message : String(err);
         console.error(chalk.red(`Iteration error: ${error}`));
@@ -3168,6 +3169,7 @@ async function runAutoMode(opts: CLIOptions): Promise<void> {
         success,
         actions,
         error,
+        completionDeclared,
         output: success ? activeAgent.getLastAssistantResponse() : undefined,
         filesModified: fileChanges.count,
         modifiedFiles: fileChanges.paths,

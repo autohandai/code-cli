@@ -8,6 +8,7 @@ import os from 'node:os';
 import chalk from 'chalk';
 import { t } from '../i18n/index.js';
 import { safePrompt } from '../utils/prompt.js';
+import { getOrCreateDeviceId } from '../utils/deviceId.js';
 import type { SlashCommandContext } from '../core/slashCommandTypes.js';
 import { AUTOHAND_FILES, AUTOHAND_PATHS } from '../constants.js';
 import { buildFeedbackTranscript, redactSensitiveText, type FeedbackTranscript } from '../feedback/sessionTranscript.js';
@@ -341,27 +342,7 @@ function truncateFeedbackError(text: string, max = 220): string {
  * Get or create anonymous device ID for deduplication
  */
 async function getDeviceId(): Promise<string> {
-    const deviceIdPath = `${AUTOHAND_PATHS.feedback}/.device-id`;
-
-    try {
-        if (await fs.pathExists(deviceIdPath)) {
-            return (await fs.readFile(deviceIdPath, 'utf8')).trim();
-        }
-    } catch {
-        // Generate new ID
-    }
-
-    // Generate anonymous ID
-    const deviceId = `anon_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
-
-    try {
-        await fs.ensureDir(AUTOHAND_PATHS.feedback);
-        await fs.writeFile(deviceIdPath, deviceId);
-    } catch {
-        // Non-critical, continue with in-memory ID
-    }
-
-    return deviceId;
+    return getOrCreateDeviceId(`${AUTOHAND_PATHS.feedback}/.device-id`, 'anon');
 }
 
 function getLastRuntimeError(): unknown | null {

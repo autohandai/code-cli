@@ -5,7 +5,7 @@
  *
  * Global test setup:
  * - Ensures i18n is initialized before any module-level t() calls
- * - Mocks node:sqlite for CursorImporter tests
+ * - Blocks accidental live network requests in unit tests
  * - Keeps the developer's Axo state file out of tests
  */
 import { vi } from 'vitest';
@@ -30,21 +30,6 @@ if (process.env.AUTOHAND_LIVE_TESTS !== '1') {
     return Promise.reject(new Error(`Real network access is disabled in tests: ${url.host}. Stub fetch for this scenario.`));
   };
 }
-
-// Mock node:sqlite globally to avoid test isolation issues
-// CursorImporter uses dynamic import which can conflict with per-file mocks
-vi.mock('node:sqlite', () => ({
-  DatabaseSync: vi.fn().mockImplementation(() => ({
-    prepare: vi.fn(),
-    close: vi.fn(),
-  })),
-  default: {
-    DatabaseSync: vi.fn().mockImplementation(() => ({
-      prepare: vi.fn(),
-      close: vi.fn(),
-    })),
-  },
-}));
 
 // Axo is a per-user easter egg: tests must neither pick up nor overwrite the
 // developer's ~/.autohand/axo.json. Its own tests import the real module.

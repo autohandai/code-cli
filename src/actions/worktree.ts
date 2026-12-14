@@ -492,23 +492,6 @@ export class WorktreeManager {
     });
   }
 
-  /**
-   * Switch to a worktree (opens in current terminal context)
-   */
-  getWorktreePath(branchOrPath: string): string | null {
-    const worktrees = this.list();
-
-    // Check if it's a direct path match
-    const byPath = worktrees.find(wt => wt.path === branchOrPath || wt.path.endsWith(branchOrPath));
-    if (byPath) return byPath.path;
-
-    // Check if it's a branch name
-    const byBranch = worktrees.find(wt => wt.branch === branchOrPath);
-    if (byBranch) return byBranch.path;
-
-    return null;
-  }
-
   // ============ Template Management ============
 
   getTemplates(): WorktreeTemplate[] {
@@ -517,15 +500,6 @@ export class WorktreeManager {
 
   getTemplate(name: string): WorktreeTemplate | null {
     return this.templates.find(t => t.name === name) || null;
-  }
-
-  addTemplate(template: WorktreeTemplate): void {
-    const existing = this.templates.findIndex(t => t.name === template.name);
-    if (existing >= 0) {
-      this.templates[existing] = template;
-    } else {
-      this.templates.push(template);
-    }
   }
 
   // ============ Helper Methods ============
@@ -699,9 +673,4 @@ export class WorktreeManager {
     if (result.code !== 0) throw Object.assign(new Error(result.stderr || `Command failed with code ${result.code}`), { exitCode: result.code });
     return result.stdout;
   }
-
-  private async runInWorktreeWithTimeout(worktreePath: string, command: string, timeout: number): Promise<string> {
-    return this.runInWorktree(worktreePath, command, timeout);
-  }
-
 }

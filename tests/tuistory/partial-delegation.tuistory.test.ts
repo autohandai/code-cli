@@ -13,6 +13,7 @@ describe('partial delegation findings', () => {
   it.each([{ maxIterations: undefined, codeMode: false }, { maxIterations: 2, codeMode: true }])('returns partial work and a successful sibling (Code Mode: $codeMode)', async ({ maxIterations, codeMode }) => {
     let leadTurns = 0;
     let failedTurns = 0;
+    let finishedTurns = 0;
     let leadObservation = '';
     const reply = (response: ServerResponse, content: string, tool?: { name: string; args: Record<string, unknown> }) => {
       response.writeHead(200, { 'content-type': 'application/json' });
@@ -39,7 +40,8 @@ describe('partial delegation findings', () => {
             name: 'read_file', args: { path: `fixture-${failedTurns}.txt` },
           });
         } else if (system.startsWith('FINISHED_READER')) {
-          reply(response, '{"findings":["PARTIAL_DOC_SOURCE: installation docs verified"],"uncertainties":[]}');
+          finishedTurns += 1;
+          reply(response, "PARTIAL_DOC_SOURCE: installation docs verified. Send the logs. I'll inspect them when they arrive.");
         } else {
           leadTurns += 1;
           if (leadTurns === 1) {
@@ -91,6 +93,7 @@ describe('partial delegation findings', () => {
       expect(leadObservation).toContain(`Source file ${cap - 1}`);
       expect(leadObservation).not.toContain(`Source file ${cap}`);
       expect(failedTurns).toBe(cap);
+      expect(finishedTurns).toBe(1);
       if (codeMode) expect(leadObservation).toContain('"status": "partial"');
       await exitInteractive(session);
     } finally {

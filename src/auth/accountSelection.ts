@@ -41,8 +41,3 @@ export function entitlementToken(config: EntitlementTokenSource, provider: strin
     ? login ?? present(cloud.accountToken)
     : present(cloud?.apiKey) ?? login;
 }
-
-export function accountHeaders(config?: AccountChoiceSource): Record<string, string> {
-  const accountId = selectedAccountId(config);
-  return accountId ? { 'X-Autohand-Account-Id': accountId } : {};
-}

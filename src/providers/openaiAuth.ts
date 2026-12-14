@@ -10,11 +10,14 @@ import type { AddressInfo } from 'node:net';
 import type { OpenAIChatGPTAuth } from '../types.js';
 import {
   buildTokenBody,
+  decodeJwtExpiry,
+  decodeJwtPayload,
   fetchWithTimeout,
   openBrowser,
   parseJsonResponse,
   parseResponseBody,
   sleep,
+  type OAuthTokenResponse,
 } from './oauthHttp.js';
 
 const OPENAI_AUTH_BASE_URL = 'https://auth.openai.com';
@@ -61,15 +64,6 @@ interface DeviceTokenPollResponse {
   state?: string;
 }
 
-interface OAuthTokenResponse {
-  access_token?: string;
-  refresh_token?: string;
-  id_token?: string;
-  expires_in?: number;
-  error?: string;
-  error_description?: string;
-}
-
 interface OpenAIChatGPTBrowserAuthOptions {
   onPrompt?: (prompt: OpenAIChatGPTBrowserPrompt) => void | Promise<void>;
 }
@@ -78,25 +72,6 @@ interface OAuthCallbackResult {
   code?: string;
   error?: string;
   errorDescription?: string;
-}
-
-function decodeJwtPayload(token: string): JwtPayload | null {
-  const parts = token.split('.');
-  if (parts.length < 2) return null;
-
-  try {
-    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-    const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
-    return JSON.parse(Buffer.from(padded, 'base64').toString('utf8')) as JwtPayload;
-  } catch {
-    return null;
-  }
-}
-
-function decodeJwtExpiry(token: string): string | undefined {
-  const payload = decodeJwtPayload(token);
-  if (!payload?.exp) return undefined;
-  return new Date(payload.exp * 1000).toISOString();
 }
 
 function toBase64Url(buffer: Buffer): string {
@@ -255,7 +230,7 @@ export async function listenForOAuthCallback(expectedState: string): Promise<{
 }
 
 export function extractChatGPTAccountId(token: string): string | undefined {
-  const payload = decodeJwtPayload(token);
+  const payload = decodeJwtPayload<JwtPayload>(token);
   return payload?.['https://api.openai.com/auth']?.chatgpt_account_id;
 }
 

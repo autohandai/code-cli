@@ -23,7 +23,7 @@ import {
 import type { PermissionManager } from '../../permissions/PermissionManager.js';
 import type { AgentOutputEvent, AgentRuntime, TurnOutcome, TurnUsage, McpServerConfigEntry } from '../../types.js';
 import type { Intent, IntentResult } from '../IntentDetector.js';
-import { isSimpleChatInstruction } from './SimpleChatHandler.js';
+import { isSimpleChatInstruction } from './simpleChat.js';
 import { writeAutohandDebugLine } from '../../utils/debugLog.js';
 import { GoalManager } from '../../goals/GoalManager.js';
 import type { SessionMessage, SessionTurnUsageInput } from '../../session/types.js';
@@ -49,6 +49,7 @@ import {
 const INCOMPLETE_LOOP_REASONS: Record<Extract<ReactLoopResult, { status: 'incomplete' }>['reason'], string> = {
   approval_required: 'The run requires tool approval that cannot be requested unattended',
   iteration_limit: 'The agent loop reached its iteration limit before completion',
+  provider_response: 'The provider could not finish the response',
   pending_todos: 'The turn ended with unfinished todo items',
   advisor_review: 'The turn ended before its Moa checkpoint review was resolved',
   goal_completion: 'The final answer was delivered but the goal completion could not be persisted',
@@ -219,6 +220,7 @@ export interface AgentInstructionHost {
 }
 
 export interface RunInstructionOptions extends QueuedInstructionPolicy {
+  onAutomodeCompletion?(): void;
   onQualityFailure?(failure: GoalQualityFailure): void;
   /** Native read-only operations already supply their specialist contract. */
   specialistPreparation?: 'skip';
@@ -552,6 +554,7 @@ export class InstructionRunner {
     // Display mode indicator
     if (!simpleChat) host.displayIntentMode(intentResult);
     const loopControl: ReactLoopControl = {
+      onAutomodeCompletion: options.onAutomodeCompletion,
       onStepFinish: options.onStepFinish,
       intent: intentResult.intent,
       simpleChat: simpleChat ? instruction : undefined,
@@ -795,136 +798,114 @@ export class InstructionRunner {
         return 'retry-provider';
       }
 
-      // Loop guard aborts are handled gracefully inside runReactLoop
-      // (fallback message already emitted to the user). Skip retries and
-      // error UI so we don't double-print failure messages.
-      const endOnLoopGuard = (abort: Error): void => {
-        recordReflectionFailure('loop-guard', abort.message);
-        host.stopUI(true);
-        host.clearActivityForCompletedTurn?.();
-      };
-      if (error instanceof Error && error.name === 'LoopAbortedError') {
-        endOnLoopGuard(error);
-        // Fall through to finally with success = false
-      } else {
-        // Session failure retry logic
-        let err = error instanceof Error ? error : new Error(String(error));
-        const encounteredProviderFailure = err instanceof ApiError || host.isRetryableSessionError(err);
-        const maxRetries = host.runtime.config.agent?.sessionRetryLimit ?? 3;
-        const configuredDelayMs = host.runtime.config.agent?.sessionRetryDelay;
+      // Session failure retry logic
+      let err = error instanceof Error ? error : new Error(String(error));
+      const encounteredProviderFailure = err instanceof ApiError || host.isRetryableSessionError(err);
+      const maxRetries = host.runtime.config.agent?.sessionRetryLimit ?? 3;
+      const configuredDelayMs = host.runtime.config.agent?.sessionRetryDelay;
 
-        while (host.isRetryableSessionError(err) && host.sessionRetryCount < maxRetries) {
-          host.sessionRetryCount++;
+      while (host.isRetryableSessionError(err) && host.sessionRetryCount < maxRetries) {
+        host.sessionRetryCount++;
 
-          await host.submitSessionFailureBugReport(err, host.sessionRetryCount, maxRetries, {
-            autoReport: false,
-          });
+        await host.submitSessionFailureBugReport(err, host.sessionRetryCount, maxRetries, {
+          autoReport: false,
+        });
 
-          // Provider outages back off from seconds, not milliseconds: the
-          // client already retried the request itself before the turn failed.
-          const delay = resolveSessionRecoveryDelay({ attempt: host.sessionRetryCount, error: err, configuredDelayMs });
+        // Provider outages back off from seconds, not milliseconds: the
+        // client already retried the request itself before the turn failed.
+        const delay = resolveSessionRecoveryDelay({ attempt: host.sessionRetryCount, error: err, configuredDelayMs });
 
-          // Show retry message to user
-          console.log(chalk.yellow(`\n⚠ Session encountered an error: ${err.message}`));
-          console.log(chalk.cyan(`  Attempting recovery (${host.sessionRetryCount}/${maxRetries}) in ${formatRecoveryWait(delay)}...`));
-          try {
-            await host.sleep(delay, abortController.signal);
-          } catch (waitError) {
-            if (abortController.signal.aborted) return false;
-            throw waitError;
-          }
+        // Show retry message to user
+        console.log(chalk.yellow(`\n⚠ Session encountered an error: ${err.message}`));
+        console.log(chalk.cyan(`  Attempting recovery (${host.sessionRetryCount}/${maxRetries}) in ${formatRecoveryWait(delay)}...`));
+        try {
+          await host.sleep(delay, abortController.signal);
+        } catch (waitError) {
+          if (abortController.signal.aborted) return false;
+          throw waitError;
+        }
+        if (abortController.signal.aborted) {
+          return false;
+        }
+
+        // Retry plain transport/service outages without mutating the prompt.
+        // Injecting "continue the task" guidance after a dropped connection
+        // causes the model to resume with extra behavioral instructions once
+        // the service comes back, which can snowball into unnecessary tool use.
+        if (!host.shouldUsePassiveSessionRetry(err)) {
+          host.injectContinuationMessage(err, host.sessionRetryCount);
+        }
+
+        // Retry the ReAct loop
+        try {
+          host.setUIStatus('Recovering session...');
+          const retryResult = await host.runReactLoop(abortController, loopControl);
           if (abortController.signal.aborted) {
             return false;
           }
-
-          // Retry plain transport/service outages without mutating the prompt.
-          // Injecting "continue the task" guidance after a dropped connection
-          // causes the model to resume with extra behavioral instructions once
-          // the service comes back, which can snowball into unnecessary tool use.
-          if (!host.shouldUsePassiveSessionRetry(err)) {
-            host.injectContinuationMessage(err, host.sessionRetryCount);
-          }
-
-          // Retry the ReAct loop
-          try {
-            host.setUIStatus('Recovering session...');
-            const retryResult = await host.runReactLoop(abortController, loopControl);
-            if (abortController.signal.aborted) {
-              return false;
-            }
-            if (retryResult.status === 'stopped') {
-              deepResearch.deferFinalization = true;
-              reflectionSuperseded = true;
-              host.sessionRetryCount = 0;
-              return true;
-            }
-            if (retryResult.status === 'incomplete') {
-              return recordIncompleteLoop(retryResult);
-            }
-
-            // If we get here, retry succeeded - reset counter
+          if (retryResult.status === 'stopped') {
+            deepResearch.deferFinalization = true;
+            reflectionSuperseded = true;
             host.sessionRetryCount = 0;
-            success = true;
-            success = await finalizeResearchForTurn(success);
-            if (success) {
-              host.clearActivityForCompletedTurn?.();
-            }
-            return success;
-          } catch (retryError) {
-            err = retryError instanceof Error ? retryError : new Error(String(retryError));
+            return true;
           }
-        }
+          if (retryResult.status === 'incomplete') {
+            return recordIncompleteLoop(retryResult);
+          }
 
-        // A retry that ends on a loop guard has already told the user why it stopped;
-        // it is a deliberate stop, not a session failure to report or re-announce.
-        if (err.name === 'LoopAbortedError') {
+          // If we get here, retry succeeded - reset counter
           host.sessionRetryCount = 0;
-          endOnLoopGuard(err);
+          success = true;
           success = await finalizeResearchForTurn(success);
+          if (success) {
+            host.clearActivityForCompletedTurn?.();
+          }
           return success;
+        } catch (retryError) {
+          err = retryError instanceof Error ? retryError : new Error(String(retryError));
         }
+      }
 
-        // Reset retry counter on non-retryable errors or max retries exceeded
-        await host.submitSessionFailureBugReport(err, host.sessionRetryCount, maxRetries, {
-          autoReport: true,
-        });
-        host.sessionRetryCount = 0;
+      // Reset retry counter on non-retryable errors or max retries exceeded
+      await host.submitSessionFailureBugReport(err, host.sessionRetryCount, maxRetries, {
+        autoReport: true,
+      });
+      host.sessionRetryCount = 0;
 
-        // Fires once per terminal failure, after retries are exhausted or skipped.
-        // A misbehaving user hook must not replace the provider error the user
-        // actually needs to see, so failures here are swallowed.
-        try {
-          await host.notifySessionFailure?.(err);
-        } catch {
-          // ignore hook failures
-        }
+      // Fires once per terminal failure, after retries are exhausted or skipped.
+      // A misbehaving user hook must not replace the provider error the user
+      // actually needs to see, so failures here are swallowed.
+      try {
+        await host.notifySessionFailure?.(err);
+      } catch {
+        // ignore hook failures
+      }
 
-        host.stopUI(true, 'Session failed');
-        const errorMessage = host.getDisplayErrorMessage(err);
-        recordReflectionFailure(
-          encounteredProviderFailure || err instanceof ApiError ? 'provider' : 'unexpected',
-          errorMessage,
-        );
-        host.recordTurnFailure?.(errorMessage);
-        host.clearActivityForCompletedTurn?.();
-        host.emitOutput({ type: 'error', content: errorMessage });
-        const inkRenderer = host.useInkRenderer ? host.inkRenderer : null;
-        if (inkRenderer?.addNotification) {
-          inkRenderer.addNotification(errorMessage, { placement: 'transcript' });
-        } else if (err instanceof Error) {
-          console.error(chalk.red(errorMessage));
-        } else {
-          console.error(errorMessage);
-        }
+      host.stopUI(true, 'Session failed');
+      const errorMessage = host.getDisplayErrorMessage(err);
+      recordReflectionFailure(
+        encounteredProviderFailure || err instanceof ApiError ? 'provider' : 'unexpected',
+        errorMessage,
+      );
+      host.recordTurnFailure?.(errorMessage);
+      host.clearActivityForCompletedTurn?.();
+      host.emitOutput({ type: 'error', content: errorMessage });
+      const inkRenderer = host.useInkRenderer ? host.inkRenderer : null;
+      if (inkRenderer?.addNotification) {
+        inkRenderer.addNotification(errorMessage, { placement: 'transcript' });
+      } else if (err instanceof Error) {
+        console.error(chalk.red(errorMessage));
+      } else {
+        console.error(errorMessage);
+      }
 
-        // After the error is shown, offer a switch to Autohand's provider if this was a
-        // rate-limit/quota wall on the user's own provider. Swallowed like notifySessionFailure:
-        // a prompt failure must never replace the error the user actually needs to see.
-        try {
-          await host.maybeOfferProviderSwitch?.(err);
-        } catch {
-          // ignore
-        }
+      // After the error is shown, offer a switch to Autohand's provider if this was a
+      // rate-limit/quota wall on the user's own provider. Swallowed like notifySessionFailure:
+      // a prompt failure must never replace the error the user actually needs to see.
+      try {
+        await host.maybeOfferProviderSwitch?.(err);
+      } catch {
+        // ignore
       }
       success = await finalizeResearchForTurn(success);
     } finally {

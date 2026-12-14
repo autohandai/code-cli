@@ -177,7 +177,7 @@ function formatDuration(durationMs: number): string {
 }
 
 /** A script's result is a report about many tool calls: lead with what it did, then what it returned. */
-function scriptReportDisplay(report: ScriptReport, totalChars: number, compact: boolean): ToolOutputDisplay {
+function scriptReportDisplay(report: ScriptReport, totalChars: number): ToolOutputDisplay {
   const { total, failed, byTool } = report.calls;
   const breakdown = Object.entries(byTool)
     .sort(([, left], [, right]) => right - left)
@@ -218,7 +218,7 @@ export function formatToolOutputForDisplay(options: FileToolOutputOptions): Tool
   if (tool === 'run_tool_script' && !options.failed) {
     const report = parseScriptReport(content);
     if (report) {
-      return scriptReportDisplay(report, totalChars, compact);
+      return scriptReportDisplay(report, totalChars);
     }
   }
 

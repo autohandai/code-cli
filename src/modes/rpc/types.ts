@@ -4,6 +4,7 @@
  * Spec: https://www.jsonrpc.org/specification
  */
 import type { PermissionPromptDecision, PermissionPromptResult } from '../../permissions/types.js';
+import { IMAGE_MIME_TYPES, type ImageMimeType } from '../../utils/imageHeader.js';
 import type { AuthUser, McpServerConfigEntry, ToolRegistryEntry, TurnOutcome } from '../../types.js';
 import type { AgentDefinition } from '../../core/agents/AgentRegistry.js';
 import type { AgentRunTerminalStatus } from '../../core/agents/AgentRunStore.js';
@@ -189,8 +190,6 @@ export const JSON_RPC_ERROR_CODES = {
   OUTPUT_INVALID: -32016,
 } as const;
 
-export type JsonRpcErrorCode = (typeof JSON_RPC_ERROR_CODES)[keyof typeof JSON_RPC_ERROR_CODES];
-
 // ============================================================================
 // Autohand RPC Methods
 // ============================================================================
@@ -292,8 +291,6 @@ export const RPC_METHODS = {
   GOAL_LIST_TEMPLATES: 'autohand.goal.listTemplates',
 } as const;
 
-export type RpcMethod = (typeof RPC_METHODS)[keyof typeof RPC_METHODS];
-
 /**
  * Available notification methods (Server -> Client notifications)
  */
@@ -388,8 +385,6 @@ export const RPC_NOTIFICATIONS = {
   HOOK_CONTEXT_CRITICAL: 'autohand.hook.contextCritical',
 } as const;
 
-export type RpcNotification = (typeof RPC_NOTIFICATIONS)[keyof typeof RPC_NOTIFICATIONS];
-
 // ============================================================================
 // Request Parameter Types
 // ============================================================================
@@ -397,7 +392,7 @@ export type RpcNotification = (typeof RPC_NOTIFICATIONS)[keyof typeof RPC_NOTIFI
 /**
  * Supported image MIME types for multimodal prompts
  */
-export type RpcImageMimeType = 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';
+export type RpcImageMimeType = ImageMimeType;
 
 /**
  * Image attachment for multimodal RPC prompts
@@ -420,12 +415,7 @@ export const MAX_IMAGE_SIZE = 10 * 1024 * 1024;
 /**
  * Valid image MIME types
  */
-export const VALID_IMAGE_MIME_TYPES: RpcImageMimeType[] = [
-  'image/png',
-  'image/jpeg',
-  'image/gif',
-  'image/webp',
-];
+export const VALID_IMAGE_MIME_TYPES: RpcImageMimeType[] = [...IMAGE_MIME_TYPES];
 
 /**
  * Type guard to check if a MIME type is valid
@@ -458,22 +448,6 @@ export interface StepDecisionParams {
   stop: boolean;
 }
 
-export interface StepDecisionResult {
-  success: boolean;
-}
-
-export interface AbortParams {
-  // No params needed
-}
-
-export interface ResetParams {
-  // No params needed
-}
-
-export interface GetStateParams {
-  // No params needed
-}
-
 export interface GetMessagesParams {
   limit?: number;
 }
@@ -483,24 +457,8 @@ export interface BrowserHandoffCreateParams {
   installUrl?: string;
 }
 
-export interface BrowserHandoffCreateResult {
-  token: string;
-  sessionId: string;
-  workspaceRoot: string;
-  createdAt: string;
-  expiresAt: string;
-  url: string;
-}
-
 export interface BrowserHandoffAttachParams {
   token: string;
-}
-
-export interface BrowserHandoffAttachResult {
-  success: boolean;
-  sessionId?: string;
-  workspaceRoot?: string;
-  messageCount?: number;
 }
 
 export interface BrowserHandoffAttachLatestParams {
@@ -546,10 +504,6 @@ export interface DirectoryAccessAcknowledgedParams {
 
 export interface PlanModeSetParams {
   enabled: boolean;
-}
-
-export interface PlanModeSetResult {
-  success: boolean;
 }
 
 // ============================================================================
@@ -599,31 +553,6 @@ export interface GetHistoryResult {
   currentPage: number;
   totalPages: number;
   totalItems: number;
-}
-
-/**
- * Request params for loading a specific session
- */
-export interface GetSessionParams {
-  sessionId: string;
-}
-
-/**
- * Response for loading a specific session's messages + metadata
- */
-export interface GetSessionResult {
-  success: boolean;
-  sessionId: string;
-  projectName: string;
-  model: string;
-  messageCount: number;
-  status: string;
-  createdAt: string;
-  lastActiveAt: string;
-  summary?: string;
-  messages: RpcMessage[];
-  workspaceRoot: string;
-  error?: string;
 }
 
 export interface SessionAttachParams {
@@ -748,110 +677,9 @@ export interface LearnGenerateResult {
   error?: string;
 }
 
-export interface LearnProgressNotificationParams {
-  status: 'analyzing' | 'loading-registry' | 'evaluating' | 'generating' | 'updating';
-  timestamp: string;
-}
-
 // ============================================================================
 // Notification Parameter Types (Server -> Client)
 // ============================================================================
-
-export interface AgentStartParams {
-  sessionId: string;
-  model: string;
-  workspace: string;
-  timestamp: string;
-}
-
-export interface AgentEndParams {
-  sessionId: string;
-  reason: 'completed' | 'aborted' | 'error';
-  timestamp: string;
-}
-
-export interface TurnStartParams {
-  turnId: string;
-  timestamp: string;
-}
-
-export interface TurnEndParams {
-  turnId: string;
-  timestamp: string;
-  tokensUsed?: number;
-  tokensUsageStatus?: 'actual' | 'unavailable';
-  durationMs?: number;
-  contextPercent?: number;
-  reason?: 'completed' | 'aborted' | 'stop_condition';
-}
-
-export interface MessageStartParams {
-  messageId: string;
-  role: 'assistant';
-  timestamp: string;
-}
-
-export interface MessageUpdateParams {
-  messageId?: string;
-  delta: string;
-  thought?: string;
-  timestamp: string;
-}
-
-export interface MessageEndParams {
-  messageId: string;
-  content: string;
-  timestamp: string;
-}
-
-export interface ToolStartParams {
-  toolId: string;
-  /** Present when the call was made by a `run_tool_script` script: that script's toolId. */
-  parentToolId?: string;
-  toolName: string;
-  args: Record<string, unknown>;
-  timestamp: string;
-}
-
-export interface ToolUpdateParams {
-  toolId: string;
-  output: string;
-  stream: 'stdout' | 'stderr';
-  timestamp: string;
-}
-
-export interface ToolEndParams {
-  toolId: string;
-  /** Present when the call was made by a `run_tool_script` script: that script's toolId. */
-  parentToolId?: string;
-  toolName: string;
-  success: boolean;
-  /** The tool was stopped by the user or host. `success` is false, but it did not fail. */
-  interrupted?: boolean;
-  output?: string;
-  error?: string;
-  timestamp: string;
-}
-
-export interface PermissionRequestParams {
-  requestId: string;
-  tool: string;
-  description: string;
-  context: {
-    command?: string;
-    path?: string;
-    args?: string[];
-  };
-  options?: PermissionPromptDecision[];
-  timestamp: string;
-}
-
-export interface ErrorNotificationParams {
-  code: number;
-  message: string;
-  recoverable: boolean;
-  timestamp: string;
-}
 
 // ============================================================================
 // Hook Lifecycle Notification Types
@@ -1072,24 +900,6 @@ export interface ProposedFileChange {
   toolName: string;
 }
 
-export interface ChangesBatchStartParams {
-  batchId: string;
-  turnId: string;
-  timestamp: string;
-}
-
-export interface ChangesBatchUpdateParams {
-  batchId: string;
-  change: ProposedFileChange;
-  timestamp: string;
-}
-
-export interface ChangesBatchEndParams {
-  batchId: string;
-  changeCount: number;
-  timestamp: string;
-}
-
 export interface ChangesDecisionParams {
   batchId: string;
   action: 'accept_all' | 'reject_all' | 'accept_selected';
@@ -1135,10 +945,6 @@ export interface GetMessagesResult {
 }
 
 export interface PermissionResponseResult {
-  success: boolean;
-}
-
-export interface PermissionAcknowledgedResult {
   success: boolean;
 }
 
@@ -1528,115 +1334,13 @@ export interface AutoresearchPruneResult extends PruneArtifactsResult {
   error?: string;
 }
 
-export interface AutoresearchEventNotificationParams {
-  operation: 'history' | 'replay' | 'rescore' | 'compare' | 'pareto' | 'pin' | 'prune';
-  phase: 'started' | 'completed' | 'failed';
-  attemptId?: string;
-  success: boolean;
-  applied?: boolean;
-  error?: string;
-  timestamp: string;
-}
-
 // ============================================================================
 // Auto-Mode Notification Types
 // ============================================================================
 
-/**
- * Auto-mode start notification
- */
-export interface AutomodeStartNotificationParams {
-  sessionId: string;
-  prompt: string;
-  maxIterations: number;
-  timestamp: string;
-}
-
-/**
- * Auto-mode iteration notification
- */
-export interface AutomodeIterationNotificationParams {
-  sessionId: string;
-  iteration: number;
-  actions: string[];
-  tokensUsed?: number;
-  timestamp: string;
-}
-
-/**
- * Auto-mode checkpoint notification
- */
-export interface AutomodeCheckpointNotificationParams {
-  sessionId: string;
-  iteration: number;
-  commit: string;
-  timestamp: string;
-}
-
-/**
- * Auto-mode pause notification
- */
-export interface AutomodePauseNotificationParams {
-  sessionId: string;
-  iteration: number;
-  timestamp: string;
-}
-
-/**
- * Auto-mode resume notification
- */
-export interface AutomodeResumeNotificationParams {
-  sessionId: string;
-  iteration: number;
-  timestamp: string;
-}
-
-/**
- * Auto-mode cancel notification
- */
-export interface AutomodeCancelNotificationParams {
-  sessionId: string;
-  reason: string;
-  iteration: number;
-  timestamp: string;
-}
-
-/**
- * Auto-mode complete notification
- */
-export interface AutomodeCompleteNotificationParams {
-  sessionId: string;
-  iterations: number;
-  filesCreated: number;
-  filesModified: number;
-  timestamp: string;
-}
-
-/**
- * Auto-mode error notification
- */
-export interface AutomodeErrorNotificationParams {
-  sessionId: string;
-  error: string;
-  timestamp: string;
-}
-
 // ============================================================================
 // Pipe Mode Notification Types
 // ============================================================================
-
-/**
- * Notification params for pipe mode output events.
- * Sent to RPC clients when pipe mode produces output.
- */
-export interface PipeOutputNotificationParams {
-  type: 'progress' | 'result' | 'error';
-  content: string;
-  timestamp: string;
-}
-
-
-
 
 // ============================================================================
 // MCP (Model Context Protocol) RPC Types
@@ -1709,26 +1413,6 @@ export interface McpGetServerConfigsResult {
     headers?: Record<string, string>;
     autoConnect?: boolean;
   }>;
-}
-
-/**
- * Notification params for MCP invoke request (Server -> Client)
- * The CLI sends this when the agent needs to call a VS Code MCP tool.
- */
-export interface McpInvokeRequestNotificationParams {
-  requestId: string;
-  toolName: string;
-  args: Record<string, unknown>;
-  timestamp: string;
-}
-
-/**
- * Notification params for MCP tools changed (Server -> Client)
- * The CLI sends this when the set of available MCP tools changes.
- */
-export interface McpToolsChangedNotificationParams {
-  tools: Array<{ name: string; description: string; serverName: string }>;
-  timestamp: string;
 }
 
 // ============================================================================
@@ -1928,74 +1612,3 @@ export interface McpSetServersResult {
 // ============================================================================
 // Setup Wizard Types
 // ============================================================================
-
-/**
- * Params for setup RPC method
- */
-export interface SetupParams {
-  /** If true, skip the welcome screen */
-  skipWelcome?: boolean;
-  /** If true, run quick setup (skip advanced options) */
-  quickSetup?: boolean;
-}
-
-/**
- * Result for setup RPC method
- */
-export interface SetupResult {
-  success: boolean;
-  provider?: string;
-  model?: string;
-  locale?: string;
-  skippedSteps: string[];
-  agentsFileCreated?: boolean;
-  cancelled: boolean;
-  error?: string;
-}
-
-/**
- * Notification params for setup started event
- */
-export interface SetupStartedNotificationParams {
-  timestamp: string;
-  locale: string;
-  workspaceRoot: string;
-}
-
-/**
- * Notification params for setup step events
- */
-export interface SetupStepNotificationParams {
-  step: string;
-  timestamp: string;
-  data?: Record<string, unknown>;
-}
-
-/**
- * Notification params for setup cancelled event
- */
-export interface SetupCancelledNotificationParams {
-  timestamp: string;
-  step: string;
-}
-
-/**
- * Notification params for setup error event
- */
-export interface SetupErrorNotificationParams {
-  timestamp: string;
-  error: string;
-  context?: Record<string, unknown>;
-}
-
-/**
- * Notification params for setup complete event
- */
-export interface SetupCompleteNotificationParams {
-  timestamp: string;
-  success: boolean;
-  provider?: string;
-  model?: string;
-  skippedSteps: string[];
-  agentsFileCreated?: boolean;
-}

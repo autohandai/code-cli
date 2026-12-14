@@ -15,6 +15,7 @@ import type { SlashCommand, SlashCommandContext } from '../core/slashCommandType
 import type { GoalMutationResult, GoalSessionSnapshot, GoalState } from '../goals/types.js';
 import type { GoalEventData } from '../telemetry/types.js';
 import { GOAL_FEATURE_DISABLED_MESSAGE, resolveGoalFeatureEnabled } from '../goals/feature.js';
+import { formatDurationSeconds as formatDuration } from '../utils/format.js';
 
 const GOAL_OBJECTIVE_PREVIEW_LENGTH = 160;
 /** Short enough that the confirmation of a new goal stays on one transcript row. */
@@ -451,13 +452,6 @@ function formatObjectivePreview(objective: string, maxLength = GOAL_OBJECTIVE_PR
     return normalized;
   }
   return `${normalized.slice(0, maxLength - 1).trimEnd()}…`;
-}
-
-function formatDuration(seconds: number): string {
-  const whole = Math.max(0, Math.floor(seconds));
-  const minutes = Math.floor(whole / 60);
-  const secs = whole % 60;
-  return minutes > 0 ? `${minutes}m ${secs}s` : `${secs}s`;
 }
 
 function unquote(value: string): string {

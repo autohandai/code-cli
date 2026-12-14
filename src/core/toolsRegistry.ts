@@ -4,8 +4,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import fs from 'fs-extra';
-import nodeFs from 'node:fs/promises';
 import path from 'node:path';
+import { atomicWriteJson, withFileLock } from '../utils/atomicFile.js';
 import type { ToolRegistryEntry } from '../types.js';
 import type { ToolDefinition } from './toolManager.js';
 import { AUTOHAND_PATHS, PROJECT_DIR_NAME } from '../constants.js';
@@ -57,10 +57,6 @@ function normalizeLocations(input?: string | ToolsRegistryLocation[]): ToolsRegi
     return input;
   }
   return [{ scope: 'user', dir: input ?? AUTOHAND_PATHS.tools }];
-}
-
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 export interface ToolsRegistryOptions {
@@ -208,19 +204,25 @@ export class ToolsRegistry {
 
     const location = this.getLocationForScope(fullDef.scope);
     const filePath = path.join(location.dir, `${fullDef.name}.json`);
-    const release = await this.acquireLock(location.dir, fullDef.name);
-    try {
-      const existing = await this.readDefinition(filePath);
-      if (existing) {
-        if (existing.fingerprint === fullDef.fingerprint) {
-          this.upsertRecord(existing, filePath);
-          return existing;
+    const lockPath = path.join(location.dir, `${fullDef.name}.lock`);
+    const saved = await withFileLock(
+      lockPath,
+      async () => {
+        const existing = await this.readDefinition(filePath);
+        if (existing) {
+          if (existing.fingerprint === fullDef.fingerprint) {
+            this.upsertRecord(existing, filePath);
+            return existing;
+          }
+          throw new Error(`Meta-tool "${fullDef.name}" already exists in ${fullDef.scope} scope`);
         }
-        throw new Error(`Meta-tool "${fullDef.name}" already exists in ${fullDef.scope} scope`);
-      }
-      await this.writeDefinition(filePath, fullDef);
-    } finally {
-      await release();
+        await this.writeDefinition(filePath, fullDef);
+        return null;
+      },
+      { waitTimeoutMs: 1000, retryDelayMs: 25 },
+    );
+    if (saved) {
+      return saved;
     }
     this.upsertRecord(fullDef, filePath);
 
@@ -268,10 +270,6 @@ export class ToolsRegistry {
     this.extensionToolRecords = nextRecords;
     this.rebuildActiveCache();
     return diagnostics;
-  }
-
-  hasMetaTool(name: string): boolean {
-    return this.metaToolCache.has(name);
   }
 
   getAllMetaTools(): MetaToolDefinition[] {
@@ -429,45 +427,7 @@ export class ToolsRegistry {
   }
 
   private async writeDefinition(filePath: string, definition: MetaToolDefinition): Promise<void> {
-    const tempPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-    try {
-      await fs.ensureDir(path.dirname(filePath));
-      await fs.outputFile(tempPath, `${JSON.stringify(definition, null, 2)}\n`, { mode: 0o600 });
-      const handle = await nodeFs.open(tempPath, 'r');
-      try {
-        await handle.sync();
-      } finally {
-        await handle.close();
-      }
-      await nodeFs.rename(tempPath, filePath);
-    } catch (error) {
-      await fs.remove(tempPath).catch(() => {});
-      throw error;
-    }
-  }
-
-  private async acquireLock(dir: string, name: string): Promise<() => Promise<void>> {
-    await fs.ensureDir(dir);
-    const lockPath = path.join(dir, `${name}.lock`);
-    for (let attempt = 0; attempt < 40; attempt++) {
-      try {
-        const handle = await nodeFs.open(lockPath, 'wx', 0o600);
-        await handle.close();
-        return async () => {
-          await fs.remove(lockPath).catch(() => {});
-        };
-      } catch (error) {
-        const code = typeof error === 'object' && error && 'code' in error
-          ? (error as { code?: string }).code
-          : undefined;
-        if (code === 'EEXIST') {
-          await delay(25);
-          continue;
-        }
-        throw error;
-      }
-    }
-    throw new Error(`Timed out waiting for meta-tool lock "${name}"`);
+    await atomicWriteJson(filePath, definition);
   }
 
   private upsertRecord(definition: MetaToolDefinition, filePath: string): void {

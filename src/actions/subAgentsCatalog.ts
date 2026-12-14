@@ -9,14 +9,15 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { AUTOHAND_PATHS } from '../constants.js';
+import { atomicWriteFile } from '../utils/atomicFile.js';
 import {
   hashCatalogContent,
   writeCatalogProvenanceEntry,
 } from '../core/agents/catalogProvenance.js';
 
-export const DEFAULT_SUB_AGENT_REGISTRY_URL =
+const DEFAULT_SUB_AGENT_REGISTRY_URL =
   'https://raw.githubusercontent.com/autohandai/awesome-sub-agents/main/registry.json';
-export const DEFAULT_SUB_AGENT_RAW_BASE_URL =
+const DEFAULT_SUB_AGENT_RAW_BASE_URL =
   'https://raw.githubusercontent.com/autohandai/awesome-sub-agents/main';
 
 const CATALOG_REQUEST_TIMEOUT_MS = 10_000;
@@ -26,7 +27,7 @@ const CATALOG_CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 class CatalogRequestError extends Error {}
 
-export interface CatalogSubAgent {
+interface CatalogSubAgent {
   name: string;
   description: string;
   category: string;
@@ -49,12 +50,12 @@ interface RegistryFetchOptions {
   cachePath?: string | false;
 }
 
-export interface SearchSubAgentsOptions extends RegistryFetchOptions {
+interface SearchSubAgentsOptions extends RegistryFetchOptions {
   category?: string;
   limit?: number;
 }
 
-export interface InstallSubAgentOptions {
+interface InstallSubAgentOptions {
   destinationDir?: string;
   overwrite?: boolean;
   fetchImpl?: typeof fetch;
@@ -253,14 +254,7 @@ async function readCachedRegistry(cachePath: string, registryUrl: string): Promi
 async function cacheRegistry(cachePath: string, registryUrl: string, registry: CatalogRegistry): Promise<void> {
   const content = JSON.stringify({ version: 1, registryUrl, fetchedAt: Date.now(), registry });
   if (Buffer.byteLength(content, 'utf8') > MAX_CATALOG_REGISTRY_BYTES) return;
-  const temporaryPath = `${cachePath}.${randomUUID()}.tmp`;
-  try {
-    await fs.mkdir(path.dirname(cachePath), { recursive: true });
-    await fs.writeFile(temporaryPath, content, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
-    await fs.rename(temporaryPath, cachePath);
-  } finally {
-    await fs.unlink(temporaryPath).catch(() => {});
-  }
+  await atomicWriteFile(cachePath, content);
 }
 
 export async function fetchSubAgentsRegistry(options: RegistryFetchOptions = {}): Promise<CatalogRegistry> {
@@ -294,7 +288,7 @@ const STOP_TOKENS = new Set([
 ]);
 
 /** Split query into searchable tokens (hyphens/underscores count as separators). */
-export function tokenizeSubAgentQuery(query: string): string[] {
+function tokenizeSubAgentQuery(query: string): string[] {
   return query
     .toLowerCase()
     .trim()
@@ -358,7 +352,7 @@ function tokenWeight(token: string): number {
  * name hits so realistic LLM queries like "UI design specialist" still surface
  * ui-designer even when not every adjective appears in the registry description.
  */
-export function scoreSubAgentMatch(agent: CatalogSubAgent, query: string): number {
+function scoreSubAgentMatch(agent: CatalogSubAgent, query: string): number {
   const tokens = tokenizeSubAgentQuery(query);
   if (tokens.length === 0) {
     return 1;
@@ -586,17 +580,17 @@ async function writeAgentAtomically(
   content: string,
   overwrite: boolean,
 ): Promise<void> {
+  if (overwrite) {
+    await atomicWriteFile(targetPath, content);
+    return;
+  }
   const temporaryPath = `${targetPath}.${process.pid}.${randomUUID()}.tmp`;
   await fs.writeFile(temporaryPath, content, { encoding: 'utf8', flag: 'wx' });
   try {
-    if (overwrite) {
-      await fs.rename(temporaryPath, targetPath);
-    } else {
-      // A same-directory hard link makes target creation atomic and fails with
-      // EEXIST if another process installs or creates this definition first.
-      await fs.link(temporaryPath, targetPath);
-      await fs.unlink(temporaryPath);
-    }
+    // A same-directory hard link makes target creation atomic and fails with
+    // EEXIST if another process installs or creates this definition first.
+    await fs.link(temporaryPath, targetPath);
+    await fs.unlink(temporaryPath);
   } catch (error) {
     await fs.unlink(temporaryPath).catch(() => {});
     throw error;

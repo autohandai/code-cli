@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { z } from 'zod';
+import { killAfter } from '../utils/processTimeout.js';
 
 const STDERR_TAIL_LIMIT = 2_000;
 
@@ -65,24 +66,22 @@ export function createDiscoveryAnalyzer(options: {
     let bytes = 0;
     let diagnostics = '';
     let failure: Error | undefined;
-    let grace: ReturnType<typeof setTimeout> | undefined;
     const stop = (error: Error) => {
       if (failure) return;
       failure = error;
       child.kill('SIGTERM');
-      grace = setTimeout(() => child.kill('SIGKILL'), 1000);
-      grace.unref();
+      killAfter(child, 1000, () => child.kill('SIGKILL'));
     };
     const cancel = () => stop(new Error('Discovery analysis cancelled.'));
     signal?.addEventListener('abort', cancel, { once: true });
-    const timer = setTimeout(
+    killAfter(
+      child,
+      options.timeoutMs ?? 120_000,
       () =>
         stop(
           new Error('Discovery analysis timed out after its execution limit.')
         ),
-      options.timeoutMs ?? 120_000
     );
-    timer.unref();
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (data: string) => {
       bytes += Buffer.byteLength(data);
@@ -121,8 +120,6 @@ export function createDiscoveryAnalyzer(options: {
         );
       }
     } finally {
-      clearTimeout(timer);
-      if (grace) clearTimeout(grace);
       signal?.removeEventListener('abort', cancel);
     }
   };

@@ -6,6 +6,7 @@
 import fs from 'fs-extra';
 import path from 'node:path';
 import { TextDecoder } from 'node:util';
+import { isContainedPath } from '../utils/pathSafety.js';
 import { ExtensionManifestSchema, type ExtensionManifest } from './schema.js';
 import type { ExtensionPackage } from './types.js';
 
@@ -163,18 +164,13 @@ export async function readExtensionContributionText(filePath: string): Promise<s
   );
 }
 
-function isContainedPath(root: string, candidate: string): boolean {
-  const relative = path.relative(root, candidate);
-  return relative.length > 0 && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
-}
-
 export async function resolveExtensionContributionPath(
   packageRoot: string,
   declaredPath: string,
 ): Promise<string> {
   const root = await fs.realpath(packageRoot);
   const targetPath = path.resolve(root, ...declaredPath.split('/'));
-  if (!isContainedPath(root, targetPath)) {
+  if (!isContainedPath(root, targetPath, { allowEqual: false })) {
     throw new Error(`Contribution path is outside the extension root: ${declaredPath}`);
   }
 
@@ -193,7 +189,7 @@ export async function resolveExtensionContributionPath(
   }
 
   const realTarget = await fs.realpath(targetPath);
-  if (!isContainedPath(root, realTarget)) {
+  if (!isContainedPath(root, realTarget, { allowEqual: false })) {
     throw new Error(`Contribution path resolves outside the extension root: ${declaredPath}`);
   }
   return realTarget;

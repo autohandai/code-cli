@@ -2,6 +2,40 @@
 
 This document records the implicit state machines found in `src`, the hazards each one had, and the explicit model that replaced it. Each table below was generated from the exported definition, so it matches the code. The shared primitive is `src/utils/stateMachine.ts`. `send` throws `InvalidTransitionError` on a rejected event, `trySend` returns `false`, and `defineStateMachine` rejects a table that targets an undeclared state when the module loads.
 
+## ReAct and optimization integration
+
+The turn starts in `InstructionRunner`. `ReactLoopRunner` requests a provider reply, `ReactionParser` normalizes it, and `TurnOutcomeEvaluator` selects one outcome before tools can execute. The main agent and delegated agents share the evaluator and tool guards. The main agent also coordinates steering, review, goal lanes and delivery.
+
+| Owner | Current state | Event and guard | Next state and observable effect |
+| --- | --- | --- | --- |
+| Turn outcome | Awaiting provider | Length limit, malformed batch, or empty answer | Repair with bounded retries. A truncated batch executes zero calls. Content filtering instead ends the request. |
+| Tool execution | Parsed batch | Permission, integrity, review and repetition checks allow the batch | Execute and record each result. Append the observations before accepting steering into the model transcript. |
+| Reflection | Idle | A batch has returned observations | Awaiting reflection. Another text-protocol batch requires reflection or substantive thought. A missing reflection issues one reminder. |
+| Reflection | Reminded | A grounded reply, native call, final answer, or second omission arrives | Clear the reminder. An explicit report of missing results suppresses the follow-up batch and triggers a tool-free recovery request. |
+| Repetition | Monitoring calls and results | Identical calls exceed the hard limit, or the same call and result pair repeats to threshold | Force a final response. Subsequent tool calls are rejected. The second rejection exhausts the default allowance regardless of changed arguments. |
+| Steering | Queued | A turn accepts input and capacity remains | Drain in arrival order between batches. A full queue rejects the incoming message and preserves the accepted messages. |
+| Turn todos | Idle or replacement queued | Save succeeds and the originating turn still owns the batch | Publish the snapshot and credit resolved todos. Writes run in submission order. A failed write preserves the previous state. A new turn invalidates queued publications. |
+| Completion review | Candidate held | Steering, unresolved todos, outstanding lanes, or a reviewer requests changes | Preserve a provisional draft and continue, or report the bounded incomplete outcome. Interrupting review leaves the draft unapproved. |
+| Goal completion | Prepared | Reviewed response ready, no intervening steering, pending lanes settled | Deliver the answer, then commit through the goal manager. New steering invalidates prepared completion. A rejected commit reports the goal as pending. |
+| Goal continuation | Active | A new goal, newly observed effect or resolved todo supplies progress | Queue continuation. Repeated unchanged evidence stops the reminder. Repeated identical failed checks exhaust the quality retry allowance. |
+| Device identity | Missing on disk | Two processes independently prepare their first identity | Link a fully written candidate exactly once. Other contenders read the winner. An unwritable store falls back to process-local identity. |
+| Factory dispatch | YAML supplied | Assembly schema present and agent-only arguments absent | Launch the Assembly child, forward interrupts and termination, release listeners on settlement, propagate exit status. Ordinary Code configuration continues to the normal CLI. |
+
+### Integration audit
+
+- The forced-final rejection counter used to reset when a provider changed a rejected tool's arguments. This made exhaustion unreachable for alternating batches. `loopTransitions.test.ts` exercises that sequence.
+- A steer could arrive during the awaited review after the earlier queue check. The delivery boundary now checks again, consumes the new input and invalidates prepared completion. The gated provider in `final-reply-search.tuistory.test.ts` exercises approval, interruption and steering during review.
+- A progress history at its 1,024-entry limit could never credit new work. Continuations now compare the recent evidence before refreshing that bounded history. Replaying the same oversized batch earns no new credit.
+- Todo persistence, UI and continuation evidence previously advanced independently after awaiting a write. `TurnTodos` owns replacement ordering and checks the turn identity before and after persistence. The gated-write tests cover late completion, rejected writes and retry.
+- A full steering queue used to discard its first accepted message. The capacity test verifies refusal and the complete ordered drain.
+- Filesystem conflict copies in a distribution directory appeared as additional built-in agents, pushing startup beyond the established 8,000-token estimate. Built-ins now load from the same canonical names reserved by the extension registry. User and external directories retain open discovery.
+- Two first-run writers could replace one another's persistent identity. `deviceId.concurrent.test.ts` checks the returned values, on-disk identity and cleanup across processes.
+- `response-completion.tuistory.test.ts` inspects provider request history, advertised tools and the workspace. It verifies that a rejected blind retry cannot write a file and that the next eligible request regains tools. `loopTransitions.test.ts` separately covers the text-protocol reminder and native protocol paths.
+- Interactive greetings enter the same ReAct loop as other instructions. The retired tool-free chat handler had no production caller. The adaptive greeting terminal scenarios inspect the requests from the shared path.
+- Direct tool execution and hook-updated input share one schema checker. Hook input requires plain records. The direct execution boundary also accepts class instances. Both paths validate required properties on array items.
+- Auto-research tool dispatch owns experiment hook ordering. The executor integration test initializes a Git workspace, checks the recorded metric, and replays the baseline through the public tool entry point.
+- Local tests use scripted providers. Live-provider behavior, remote CI and published binaries require their own observations.
+
 ## How the inventory was built
 
 There were two read-only survey passes over `src`. They looked for lifecycle state spread across booleans, unguarded status strings, nullable-field combinations that encode a phase, and if/else ladders over those. The passes produced 26 candidates. Three more scans followed:

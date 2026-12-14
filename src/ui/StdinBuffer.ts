@@ -38,8 +38,6 @@ export class StdinBuffer extends EventEmitter {
   private static readonly CSI_TERMINATOR = /[@A-Za-z]$/;
   /** Regex matching OSC sequence start: ESC ] */
   private static readonly OSC_START = '\x1b]';
-  /** Regex matching OSC terminator: BEL or ST (ESC \) */
-  private static readonly OSC_TERMINATOR = /(?:\x07|\x1b\\)$/;
 
   constructor(options?: { timeout?: number }) {
     super();

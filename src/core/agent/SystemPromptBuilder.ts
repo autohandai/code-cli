@@ -576,24 +576,8 @@ export class SystemPromptBuilder {
   private buildToolResponseFormatSection(supportsNativeToolCalling: boolean): string[] {
     if (supportsNativeToolCalling) {
       return [
-        'Use the provider-native tool calling interface whenever you need to inspect files, run commands, or make changes.',
-        'Do not encode tool calls in JSON, XML, markdown, or prose.',
-        'For final answers, respond in normal assistant text. Do not wrap the answer in a JSON object.',
-        '',
-        'Response Guidelines:',
-        '- If no tools are needed, answer directly in normal assistant text.',
-        '- When calling tools, use the native tool-call channel and omit final prose until you have the tool results.',
-        '- After receiving tool outputs (role=tool messages), analyze the results and then either call another native tool or answer directly.',
-        '- If the user asked a question (e.g., "check for typos", "find X", "tell me about Y"), answer after gathering the necessary information.',
-        '- Do NOT stop after showing tool output - always conclude with analysis/answer.',
-        '- Never hallucinate tools that do not exist.',
-        '',
-        '### Parallel Tool Calling',
-        'Parallel independent native tool calls are encouraged when the operations do not depend on each other.',
-        'Use up to 5 tool calls per response when reading different files, running multiple searches, or checking git status while reading a file.',
-        '',
-        'DO batch (independent): reading different files, multiple searches, git_status + read_file',
-        'DO NOT batch (dependent): read then edit same file, write A then write B that imports A',
+        'Use only the advertised native tools. Batch up to five independent calls. Wait for results before dependent calls such as editing a file you just read.',
+        'After receiving tool results, use them to answer the request or call any remaining tools. Deliver the final answer as assistant text, in the requested format. A normal answer without calls ends the model turn.',
         '',
       ];
     }

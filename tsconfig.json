@@ -20,5 +20,5 @@
     "ignoreDeprecations": "6.0"
   },
   "include": ["src", "types"],
-  "exclude": ["node_modules", "dist", "src/types.d.ts"]
+  "exclude": ["node_modules", "dist"]
 }

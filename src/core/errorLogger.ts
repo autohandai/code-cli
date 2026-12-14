@@ -106,31 +106,6 @@ export class ErrorLogger {
         };
     }
 
-    async getRecentErrors(count: number = 10): Promise<ErrorLogEntry[]> {
-        try {
-            if (!(await fs.pathExists(this.logPath))) {
-                return [];
-            }
-
-            const content = await fs.readFile(this.logPath, 'utf-8');
-            const entries = content
-                .split('\n---\n')
-                .filter(entry => entry.trim())
-                .map(entry => {
-                    try {
-                        return JSON.parse(entry) as ErrorLogEntry;
-                    } catch {
-                        return null;
-                    }
-                })
-                .filter((entry): entry is ErrorLogEntry => entry !== null);
-
-            return entries.slice(-count);
-        } catch {
-            return [];
-        }
-    }
-
     getLogPath(): string {
         return this.logPath;
     }

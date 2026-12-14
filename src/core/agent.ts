@@ -26,7 +26,6 @@ import path from 'node:path';
 import { AUTOHAND_HOME } from '../constants.js';
 import { AgentPeerRuntime } from './agent/AgentPeerRuntime.js';
 import { withCommandCoordination } from '../session/peers/CommandCoordinationGate.js';
-import { showModal, type ModalOption } from '../ui/ink/components/Modal.js';
 import { FileActionManager } from '../actions/filesystem.js';
 import { getProviderConfig, saveConfig } from '../config.js';
 import { resolveAutohandAIModelForTier } from './agent/AutohandAIModelTierPolicy.js';
@@ -53,7 +52,7 @@ const ACCOUNT_PLAN_REFRESH_MS = 30_000;
 import { safePrompt } from '../utils/prompt.js';
 import { t } from '../i18n/index.js';
 import { maybeOfferAutohandAISwitch } from '../commands/login.js';
-import { getFeatureState, isAwsBedrockProviderEnabled } from '../features/featureRegistry.js';
+import { getFeatureState } from '../features/featureRegistry.js';
 import type { RemoteFeatureFlagManager } from '../features/RemoteFeatureFlagManager.js';
 import type { LLMProvider } from '../providers/LLMProvider.js';
 import { ApiError, readStorageCapacityError, waitForProviderRetry } from '../providers/errors.js';
@@ -155,7 +154,6 @@ import { BackgroundProcessRegistry } from './agent/BackgroundProcessRegistry.js'
 import { ProviderConfigManager } from './agent/ProviderConfigManager.js';
 import { ReactionParser } from './agent/ReactionParser.js';
 import { ShellSuggestionProvider } from './agent/ShellSuggestionProvider.js';
-import { SimpleChatHandler, type SimpleChatAgent } from './agent/SimpleChatHandler.js';
 import { ModalDepth, TurnActivity } from './agent/TurnActivity.js';
 import {
   isPromptCachingEnabled as resolvePromptCachingEnabled,
@@ -179,7 +177,6 @@ import {
   type ReactLoopControl,
   type ReactLoopResult,
 } from './agent/ReactLoopRunner.js';
-import { DEFAULT_RESPONSE_COMPLETION_HOOKS } from './agent/ResponseCompletionClassifier.js';
 import { initializeAgentDependencies, type AgentDependencyHost } from './agent/AgentDependencyComposer.js';
 import type { ComputerUseLifecycle } from '../computer/ComputerUseLifecycle.js';
 import {
@@ -245,7 +242,6 @@ import {
   handleAgentPlanCreated,
   handleAgentSkillTool,
   handleAgentSlashCommand,
-  isAgentDestructiveCommand,
   isAgentSlashCommand,
   isAgentSlashCommandSupported,
   parseAgentSlashCommand,
@@ -256,8 +252,6 @@ import {
   switchAgentWorkspaceContext,
 } from './agent/AgentCommandRuntime.js';
 import {
-  addAgentUIToolOutput,
-  addAgentUIToolOutputs,
   buildAgentSpinnerStatusText,
   withPeerLineExtension,
   cleanupAgentUI,
@@ -298,7 +292,6 @@ import {
 } from './agent/AgentUIRuntime.js';
 import {
   buildAgentTurnContext,
-  collectAgentContextSummary,
   formatAgentStatusLine,
   generateAgentSessionBootstrap,
   injectAgentProjectKnowledge,
@@ -322,10 +315,8 @@ import {
   handleAgentMemoryStore,
   reportAgentMemoryStore,
   performAgentAutoCommit,
-  printAgentGitDiff,
   runAgentEnvironmentBootstrap,
   runAgentQualityPipeline,
-  undoAgentLastMutation,
   type AgentProjectOperationsHost,
 } from './agent/AgentProjectOperations.js';
 import {
@@ -340,7 +331,6 @@ import {
   getAndResetAgentExecutedActions,
   getAndResetAgentFileModCount,
   markAgentFilesModified,
-  normalizeAgentCompletionNotificationBody,
   recordAgentExecutedAction,
   saveAgentAssistantMessage,
   saveAgentUserMessage,
@@ -408,14 +398,6 @@ interface TurnMemoryReflectionRequest {
 }
 
 export class AutohandAgent {
-  private static readonly INTERACTIVE_SLASH_COMMANDS = new Set([
-    '/browser', '/chrome', '/hooks', '/feedback', '/permissions', '/login', '/logout', '/account',
-    '/agents-new', '/agents new', '/resume', '/theme', '/language',
-    '/model', '/skills', '/skills install', '/skills-install',
-    '/skills new', '/skills-new', '/mcp', '/mcp install', '/mcp-install',
-    '/experiments', '/squad', '/publish-research', '/peers',
-  ]);
-
   private contextWindow!: number;
   private contextPercentLeft = 100;
   private ignoreFilter!: GitIgnoreParser;
@@ -463,7 +445,6 @@ export class AutohandAgent {
   private mentionResolver!: MentionResolver;
   private providerConfigManager!: ProviderConfigManager;
   private reactionParser!: ReactionParser;
-  private simpleChatHandler!: SimpleChatHandler;
   private readonly promptCacheToolSet = new PromptCacheToolSet();
   private turnActivityState?: TurnActivity;
   private get turnActivity(): TurnActivity {
@@ -765,13 +746,6 @@ export class AutohandAgent {
     return this.runtime?.config?.agent?.parallelToolConcurrency ?? 5;
   }
   private persistentConsoleBridgeCleanup: (() => void) | null = null;
-
-  rebindInteractiveStreams(
-    input: NodeJS.ReadStream = process.stdin,
-    output: NodeJS.WriteStream = process.stdout
-  ): void {
-    this.persistentInput.rebindStreams(input, output);
-  }
 
   async runInteractive(initialInstruction?: string): Promise<void> {
     this.startAccountPlanRefresh();
@@ -1111,69 +1085,12 @@ export class AutohandAgent {
     }
   }
 
-  private printGitDiff(): void {
-    return printAgentGitDiff(this.createProjectOperationsHost());
-  }
-
-  private async undoLastMutation(): Promise<void> {
-    return undoAgentLastMutation(this.createProjectOperationsHost());
-  }
-
-
-  private async promptApprovalMode(): Promise<void> {
-    const options: ModalOption[] = [
-      { label: 'Require approval before risky actions', value: 'confirm' },
-      { label: 'Auto-confirm actions (dangerous)', value: 'prompt' }
-    ];
-
-    const result = await showModal({
-      title: 'Choose confirmation mode',
-      options,
-      initialIndex: this.runtime.options.yes ? 1 : 0
-    });
-
-    if (!result) {
-      // User cancelled, keep current setting
-      return;
-    }
-
-    this.baseYesMode = result.value === 'prompt';
-    this.runtime.options.yes = this.baseYesMode;
-    console.log(
-      result.value === 'prompt'
-        ? chalk.yellow('Auto-confirm enabled. Use responsibly.')
-        : chalk.green('Manual approvals required before risky writes.')
-    );
-  }
-
   private async createAgentsFile(): Promise<void> {
     return createAgentInstructionsFile(this.createProjectOperationsHost());
   }
 
-  /**
-   * Detect if instruction is simple chat that doesn't need tools
-   * Fast path for conversational responses
-   */
-  private isSimpleChat(instruction: string): boolean {
-    return this.getSimpleChatHandler().isSimpleChat(instruction);
-  }
-
-  private getSimpleChatHandler(): SimpleChatHandler {
-    if (!this.simpleChatHandler) {
-      this.simpleChatHandler = new SimpleChatHandler(this as unknown as SimpleChatAgent);
-    }
-    return this.simpleChatHandler;
-  }
-
   private isPromptCachingEnabled(): boolean {
     return resolvePromptCachingEnabled(this.runtime.config, this.featureFlagManager, this.activeProvider);
-  }
-
-  /**
-   * Handle simple chat without spinner/tools (fast path)
-   */
-  private async handleSimpleChat(instruction: string): Promise<boolean> {
-    return this.getSimpleChatHandler().handle(instruction);
   }
 
   async runInstruction(instruction: string, options?: RunInstructionOptions): Promise<boolean> {
@@ -1463,8 +1380,12 @@ export class AutohandAgent {
     this.actionExecutor?.beginTodoActivityTurn();
   }
 
-  private hasIncompleteTodoActivity(): boolean {
-    return this.actionExecutor?.hasIncompleteTodoActivity() ?? false;
+  getResolvedTodoTitles(): readonly string[] {
+    return this.actionExecutor?.getResolvedTodoTitles() ?? [];
+  }
+
+  getPendingTodoTitles(): string[] {
+    return this.actionExecutor?.getPendingTodoTitles() ?? [];
   }
 
   private clearActivityForCompletedTurn(): void {
@@ -1491,7 +1412,6 @@ export class AutohandAgent {
       conversation: agent.conversation,
       skillsRegistry: agent.skillsRegistry,
       get inkRenderer() { return agent.inkRenderer as AgentReactLoopHost['inkRenderer']; },
-      responseCompletionHooks: DEFAULT_RESPONSE_COMPLETION_HOOKS,
       get lastAssistantResponseForNotification() { return agent.lastAssistantResponseForNotification; },
       set lastAssistantResponseForNotification(value) { agent.lastAssistantResponseForNotification = value; },
       llm: agent.llm,
@@ -1518,17 +1438,21 @@ export class AutohandAgent {
       set sessionCompletionTokens(value) { agent.sessionCompletionTokens = value; },
       get lastContextTokens() { return agent.lastContextTokens; },
       set lastContextTokens(value) { agent.lastContextTokens = value; },
-      cleanupModelResponse: (content) => agent.cleanupModelResponse(content),
       emitOutput: (event) => agent.emitOutput(event),
       ensureSpinnerRunning: () => agent.ensureSpinnerRunning(),
       forceRenderSpinner: () => agent.forceRenderSpinner(),
       getMessagesWithImages: () => agent.getMessagesWithImages(),
       registerToolImages: (images, signal) => agent.getToolImageStore().register(images, signal),
       attachToolImages: (message, imagePaths, signal) => agent.getToolImageStore().attach(message, imagePaths, signal),
+      showToolImages: message => {
+        for (const { label, url } of agent.getToolImageStore().imagesForDisplay(message)) {
+          agent.inkRenderer?.showEmbeddedImage(label, url);
+        }
+      },
       attachRegisteredToolImages: (message, imageRefs, signal) => agent.getToolImageStore().attachRegistered(message, imageRefs, signal),
       getReactionParser: () => agent.getReactionParser(),
       handleSmartContextCrop: (call) => agent.handleSmartContextCrop(call),
-      hasIncompleteTodoActivity: () => agent.hasIncompleteTodoActivity(),
+      getPendingTodoTitles: () => agent.getPendingTodoTitles(),
       isContextOverflowError: (errorOrMessage) => agent.isContextOverflowError(errorOrMessage),
       isPromptCachingEnabled: () => agent.isPromptCachingEnabled(),
       promptCacheToolSet: agent.promptCacheToolSet,
@@ -1695,16 +1619,6 @@ export class AutohandAgent {
       getActiveSkills: () => this.skillsRegistry.getActiveSkills(),
       getTeam: () => this.teamManager.getTeam(),
     }).build();
-  }
-
-  /**
-   * Generate a concise summary of removed messages using LLM-powered summarization.
-   * Delegates to the summarizer module for rich summaries,
-   * falling back to static extraction if LLM is unavailable.
-   */
-  private async summarizeRemovedMessages(messages: LLMMessage[]): Promise<string> {
-    const { summarizeWithLLM } = await import('./context/summarizer.js');
-    return summarizeWithLLM(messages, this.llm, this.memoryManager);
   }
 
   private cleanupModelResponse(content: string): string {
@@ -1993,20 +1907,6 @@ export class AutohandAgent {
     return notifyAgentUser(this, message);
   }
 
-  /**
-   * Add tool output to the UI.
-   */
-  private addUIToolOutput(tool: string, success: boolean, output: string): void {
-    return addAgentUIToolOutput(this, tool, success, output);
-  }
-
-  /**
-   * Add batched tool outputs to the UI.
-   */
-  private addUIToolOutputs(outputs: Array<{ tool: string; success: boolean; output: string; thought?: string }>): void {
-    return addAgentUIToolOutputs(this, outputs);
-  }
-
   private async handleInkSubmittedInstruction(text: string): Promise<void> {
     return handleAgentInkSubmittedInstruction(this, text);
   }
@@ -2031,10 +1931,6 @@ export class AutohandAgent {
 
   private async executeImmediateShellCommandForInk(shellCmd: string): Promise<{ success: boolean; output?: string; error?: string }> {
     return executeAgentImmediateShellCommandForInk(this, shellCmd);
-  }
-
-  private async collectContextSummary(): Promise<{ workspaceRoot: string; gitStatus?: string; recentFiles: string[] }> {
-    return collectAgentContextSummary(this as unknown as AgentContextRuntimeHost);
   }
 
   private async loadInstructionFiles(): Promise<string[]> {
@@ -3009,35 +2905,12 @@ export class AutohandAgent {
     return injectAgentSessionBootstrap(this as unknown as AgentContextRuntimeHost);
   }
 
-  private availableProviders(): ProviderName[] {
-    const providers: ProviderName[] = [];
-    if (this.runtime.config.openrouter) providers.push('openrouter');
-    if (this.runtime.config.anthropic) providers.push('anthropic');
-    if (this.runtime.config.ollama) providers.push('ollama');
-    if (this.runtime.config.llamacpp) providers.push('llamacpp');
-    if (this.runtime.config.openai) providers.push('openai');
-    if (this.runtime.config.mlx) providers.push('mlx');
-    if (this.runtime.config.llmgateway) providers.push('llmgateway');
-    if (this.runtime.config.zai) providers.push('zai');
-    if (this.runtime.config.sakana) providers.push('sakana');
-    if (this.runtime.config.bedrock && isAwsBedrockProviderEnabled(this.runtime.config)) providers.push('bedrock');
-    return providers.length ? providers : ['openrouter'];
-  }
-
-
   private getNotificationGuards() {
     return getAgentNotificationGuards(this as unknown as AgentSessionAccountingHost);
   }
 
   private getCompletionNotificationBody(): string {
     return getAgentCompletionNotificationBody(this as unknown as AgentSessionAccountingHost);
-  }
-
-  private normalizeCompletionNotificationBody(raw: string): string {
-    return normalizeAgentCompletionNotificationBody(
-      this as unknown as AgentSessionAccountingHost,
-      raw
-    );
   }
 
   steerActiveInstruction(text: string): Promise<boolean> {
@@ -3144,10 +3017,6 @@ export class AutohandAgent {
 
   private async exitSessionWorktree(keep = false, discardChanges = false): Promise<string> {
     return exitAgentSessionWorktree(this, keep, discardChanges);
-  }
-
-  private isDestructiveCommand(command: string): boolean {
-    return isAgentDestructiveCommand(this, command);
   }
 
   setStatusListener(listener?: (snapshot: AgentStatusSnapshot) => void): void {

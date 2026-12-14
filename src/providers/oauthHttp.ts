@@ -13,6 +13,34 @@ export interface ParsedResponse {
   detail?: string;
 }
 
+export interface OAuthTokenResponse {
+  access_token?: string;
+  refresh_token?: string;
+  id_token?: string;
+  expires_in?: number;
+  error?: string;
+  error_description?: string;
+}
+
+export function decodeJwtPayload<T extends object = Record<string, unknown>>(token: string): T | null {
+  const parts = token.split('.');
+  if (parts.length < 2) return null;
+
+  try {
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
+    return JSON.parse(Buffer.from(padded, 'base64').toString('utf8')) as T;
+  } catch {
+    return null;
+  }
+}
+
+export function decodeJwtExpiry(token: string): string | undefined {
+  const payload = decodeJwtPayload<{ exp?: number }>(token);
+  if (!payload?.exp) return undefined;
+  return new Date(payload.exp * 1000).toISOString();
+}
+
 export function buildTokenBody(params: Record<string, string>): string {
   return new URLSearchParams(params).toString();
 }
@@ -23,21 +51,21 @@ export async function fetchWithTimeout(
   context: string,
   timeoutMs = OAUTH_REQUEST_TIMEOUT_MS,
 ): Promise<Response> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  const signal = init.signal
+    ? AbortSignal.any([init.signal, timeoutSignal])
+    : timeoutSignal;
 
   try {
     return await fetch(input, {
       ...init,
-      signal: controller.signal,
+      signal,
     });
   } catch (error) {
-    if (error instanceof Error && error.name === 'AbortError') {
+    if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
       throw new Error(`${context} timed out. Check your connection and try again.`);
     }
     throw error;
-  } finally {
-    clearTimeout(timer);
   }
 }
 

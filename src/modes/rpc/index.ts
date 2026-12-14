@@ -1631,7 +1631,5 @@ async function handleSingleRequest(
   }
 }
 
-// Export for use in main index.ts
-export { RPCAdapter } from './adapter.js';
 export * from './types.js';
 export * from './protocol.js';

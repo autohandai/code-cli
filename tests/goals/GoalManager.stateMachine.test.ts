@@ -7,6 +7,7 @@ import fs from 'fs-extra';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { resolveActiveGoalContinuation } from '../../src/core/agent/PostTurnActionCoordinator.js';
 import { GoalManager } from '../../src/goals/GoalManager.js';
 import {
   GOAL_STATUS_EVENTS,
@@ -84,6 +85,20 @@ describe('GoalManager status transitions', () => {
     expect(result.message).toContain('Resume the goal first.');
     expect(await manager.getSnapshot()).toEqual(before);
     expect((await manager.createGoal({ objective: 'next work' })).ok).toBe(true);
+  });
+
+  it('continues on fresh evidence after filling the bounded history and stops on replay', async () => {
+    const sessionId = 'bounded-progress';
+    const manager = new GoalManager(workspaceRoot, { sessionId });
+    expect((await manager.createGoal({ objective: 'track evidence' })).ok).toBe(true);
+    const host = { runtime: { workspaceRoot }, sessionId, interactiveAutomodeEnabled: true, shouldExit: false };
+    const retries = { attempts: 0 };
+    const progress = (titles: string[]) => resolveActiveGoalContinuation(host, true, retries, undefined, titles);
+    const initial = Array.from({ length: 1025 }, (_, i) => String(i));
+    expect(await progress(initial)).toBeTruthy();
+    expect(await progress(initial)).toBeNull();
+    expect(await progress([...initial, 'more work'])).toBeTruthy();
+    expect(await progress([...initial, 'more work'])).toBeNull();
   });
 
   it('refuses to pause a budget-limited goal so a new goal can still replace it', async () => {

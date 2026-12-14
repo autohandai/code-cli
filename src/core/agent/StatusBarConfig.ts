@@ -128,16 +128,6 @@ const LEGACY_KEY_TO_SECTION_ID: Record<string, string> = {
   showModeLabel: "mode",
 };
 
-// Sections that exist in the old config but have no direct mapping to the
-// new section model. These are runtime behaviors, not bar sections.
-const LEGACY_RUNTIME_ONLY = new Set([
-  "queue",
-  "activeStatus",
-  "metrics",
-  "cancelHint",
-]);
-
-
 /**
  * Build the default section list with all known sections in canonical order.
  * Each section gets its default priority, line, and enabled state.
@@ -301,6 +291,3 @@ export function validateStatusBarConfig(
     }
   }
 }
-
-// Re-export for external consumers
-export { LEGACY_RUNTIME_ONLY };

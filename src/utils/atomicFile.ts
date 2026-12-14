@@ -9,6 +9,7 @@ import type { Dirent, Stats } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import { promises as nodeFs } from 'node:fs';
 import path from 'node:path';
+import { getErrorCode as errorCode } from './errors.js';
 
 const DEFAULT_STALE_MS = 5 * 60 * 1000;
 const DEFAULT_RETRY_DELAY_MS = 25;
@@ -65,12 +66,6 @@ export interface AtomicCommitOptions {
 }
 
 export type AtomicWriteJsonOptions = AtomicCommitOptions;
-
-function errorCode(error: unknown): string | undefined {
-  return typeof error === 'object' && error !== null && 'code' in error
-    ? String((error as { code?: unknown }).code)
-    : undefined;
-}
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -506,7 +501,7 @@ export async function withFileLock<T>(
   }
 }
 
-async function syncDirectory(directoryPath: string): Promise<void> {
+export async function syncDirectory(directoryPath: string): Promise<void> {
   let handle: FileHandle | null = null;
   try {
     handle = await nodeFs.open(directoryPath, 'r');

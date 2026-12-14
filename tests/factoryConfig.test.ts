@@ -196,6 +196,9 @@ describe('launchFactoryConfig', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(child).toBeDefined();
 
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(child!.kill).not.toHaveBeenCalled();
+
     const forward = process.listeners('SIGTERM').at(-1) as (signal: NodeJS.Signals) => void;
     forward('SIGTERM');
     expect(child!.kill).toHaveBeenCalledWith('SIGTERM');

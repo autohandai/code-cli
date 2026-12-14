@@ -6,6 +6,7 @@
 import { brotliDecompressSync } from 'node:zlib';
 import type { WasmImageCodecName } from '../generated/wasmImageCodecs.js';
 import type { ImageShrinker } from './imageShrink.js';
+import { JPEG_SOF_MARKERS, PNG_SIGNATURE } from './imageHeader.js';
 
 /**
  * Pure WebAssembly image shrinking for runtimes that cannot load sharp's
@@ -35,9 +36,6 @@ interface Dimensions {
 interface RgbaImage extends Dimensions {
   data: Uint8ClampedArray;
 }
-
-const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-const JPEG_SOF_MARKERS = new Set([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf]);
 
 function detectFormat(input: Buffer): SourceFormat {
   if (input.length >= 24 && input.subarray(0, 8).equals(PNG_SIGNATURE)) return 'PNG';
@@ -236,19 +234,7 @@ async function decodeImage(input: Buffer, format: SourceFormat, signal?: AbortSi
   }
 }
 
-/**
- * Shrink an image so it fits inside `maxSide` x `maxSide`, keeping its aspect ratio and never
- * upscaling, for the {@link ImageShrinker} seam. Transparent images stay PNG; anything opaque is
- * JPEG, because the embedded PNG encoder cannot compress and a 1600px screenshot would be ~2 MB.
- * With `maxBytes`, the image is flattened onto white and JPEG quality steps down until it fits.
- */
-export const shrinkImage: ImageShrinker = async (input, options) => {
-  const { maxSide, maxBytes, signal } = options;
-  if (!Number.isInteger(maxSide) || maxSide <= 0) {
-    throw new Error(`maxSide must be a positive integer, received ${maxSide}.`);
-  }
-  signal?.throwIfAborted();
-
+export async function resizeImagePixels(input: Buffer, maxSide: number, signal?: AbortSignal): Promise<RgbaImage> {
   const format = detectFormat(input);
   readDimensions(input, format);
 
@@ -263,6 +249,23 @@ export const shrinkImage: ImageShrinker = async (input, options) => {
     image = await resize(image, target);
     signal?.throwIfAborted();
   }
+  return image;
+}
+
+/**
+ * Shrink an image so it fits inside `maxSide` x `maxSide`, keeping its aspect ratio and never
+ * upscaling, for the {@link ImageShrinker} seam. Transparent images stay PNG; anything opaque is
+ * JPEG, because the embedded PNG encoder cannot compress and a 1600px screenshot would be ~2 MB.
+ * With `maxBytes`, the image is flattened onto white and JPEG quality steps down until it fits.
+ */
+export const shrinkImage: ImageShrinker = async (input, options) => {
+  const { maxSide, maxBytes, signal } = options;
+  if (!Number.isInteger(maxSide) || maxSide <= 0) {
+    throw new Error(`maxSide must be a positive integer, received ${maxSide}.`);
+  }
+  signal?.throwIfAborted();
+
+  const image = await resizeImagePixels(input, maxSide, signal);
 
   if (maxBytes === undefined && hasTransparency(image)) {
     const encoded = await (await loadPngCodec()).encode(image);

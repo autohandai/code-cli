@@ -14,10 +14,10 @@ import type {
   DeviceAuthClientType,
 } from '../../auth/types.js';
 
-export const BLUEPRINT_SETUP_CONTRACT_VERSION = 1 as const;
-export const BLUEPRINT_SETUP_TRAFFIC_CLASS = 'autohand_device_authorization' as const;
+const BLUEPRINT_SETUP_CONTRACT_VERSION = 1 as const;
+const BLUEPRINT_SETUP_TRAFFIC_CLASS = 'autohand_device_authorization' as const;
 
-export type BlueprintSetupErrorKind =
+type BlueprintSetupErrorKind =
   | 'profile_violation'
   | 'invalid_params'
   | 'initiation_failed'
@@ -34,7 +34,7 @@ export class BlueprintSetupError extends Error {
   }
 }
 
-export interface SetupOnlyRuntimeProfile {
+interface SetupOnlyRuntimeProfile {
   setupOnly: true;
   answerOnly: false;
   clientContext: 'blueprint';
@@ -82,17 +82,17 @@ export function createSetupOnlyRuntimeProfile(options: {
   };
 }
 
-export const blueprintSetupBeginParamsSchema = z.strictObject({
+const blueprintSetupBeginParamsSchema = z.strictObject({
   contractVersion: z.literal(BLUEPRINT_SETUP_CONTRACT_VERSION),
   trafficClass: z.literal(BLUEPRINT_SETUP_TRAFFIC_CLASS),
 });
 
-export const blueprintSetupSessionParamsSchema = z.strictObject({
+const blueprintSetupSessionParamsSchema = z.strictObject({
   contractVersion: z.literal(BLUEPRINT_SETUP_CONTRACT_VERSION),
   sessionId: z.string().regex(/^[a-f0-9]{32}$/u),
 });
 
-export interface BlueprintSetupBeginResult {
+interface BlueprintSetupBeginResult {
   contractVersion: 1;
   sessionId: string;
   userCode: string;
@@ -101,7 +101,7 @@ export interface BlueprintSetupBeginResult {
   pollAfterMs: number;
 }
 
-export type BlueprintSetupStatusResult =
+type BlueprintSetupStatusResult =
   | { contractVersion: 1; status: 'pending'; pollAfterMs: number }
   | { contractVersion: 1; status: 'authorized' }
   | { contractVersion: 1; status: 'expired' }
@@ -112,7 +112,7 @@ export type BlueprintSetupStatusResult =
       problem: BlueprintLoginProblem;
     };
 
-export type BlueprintSetupProblemCode =
+type BlueprintSetupProblemCode =
   | 'adapter_unavailable'
   | 'network_denied'
   | 'initiation_failed'
@@ -124,7 +124,7 @@ export type BlueprintSetupProblemCode =
   | 'credential_persistence_failed'
   | 'protocol_mismatch';
 
-export interface BlueprintLoginProblem {
+interface BlueprintLoginProblem {
   code: BlueprintSetupProblemCode;
   message: string;
   retryable: boolean;
@@ -135,7 +135,7 @@ type BlueprintSetupTerminalResult = Exclude<
   { status: 'pending' }
 >;
 
-export interface BlueprintDeviceAuthClient {
+interface BlueprintDeviceAuthClient {
   initiateDeviceAuth(clientType?: DeviceAuthClientType): Promise<DeviceAuthInitResponse>;
   pollDeviceAuth(deviceCode: string, schemaVersion?: 1 | 2): Promise<DeviceAuthPollResponse>;
   cancelDeviceAuth(
@@ -160,7 +160,7 @@ interface TerminalSetupSession {
 
 type SetupSession = ActiveSetupSession | TerminalSetupSession;
 
-export interface BlueprintSetupSessionManagerOptions {
+interface BlueprintSetupSessionManagerOptions {
   authClient: BlueprintDeviceAuthClient;
   persistCredentials: (token: string, user: AuthUser) => Promise<void>;
   now?: () => number;

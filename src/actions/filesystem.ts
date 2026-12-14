@@ -7,13 +7,13 @@ import fs from 'fs-extra';
 import type { Stats } from 'node:fs';
 import { open, opendir } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { GitIgnoreParser } from '../utils/gitIgnore.js';
 import { resolveRipgrepCommand } from '../utils/ripgrep.js';
 import { applyValidatedPatch, extractPatchTarget } from '../utils/patchValidator.js';
 import { defineStateMachine, StateMachine } from '../utils/stateMachine.js';
+import { expandHomePath } from '../utils/pathSafety.js';
 import {
   readTextFileWindow,
   type ReadTextWindowOptions,
@@ -309,14 +309,6 @@ export class FileActionManager {
    */
   getBatchId(): string | null {
     return this.batchId;
-  }
-
-  /**
-   * Set current tool context for batched changes
-   */
-  setCurrentTool(toolId: string, toolName: string): void {
-    this.currentToolId = toolId;
-    this.currentToolName = toolName;
   }
 
   /**
@@ -638,11 +630,7 @@ export class FileActionManager {
     if (process.platform === 'win32') {
       return;
     }
-    const expandedTarget = target === '~'
-      ? os.homedir()
-      : target.startsWith(`~${path.sep}`) || target.startsWith('~/')
-        ? path.join(os.homedir(), target.slice(2))
-        : target;
+    const expandedTarget = expandHomePath(target);
     const absolutePath = path.resolve(
       path.isAbsolute(expandedTarget)
         ? expandedTarget
@@ -1177,11 +1165,7 @@ export class FileActionManager {
   }
 
   private resolvePath(target: string): string {
-    const expandedTarget = target === '~'
-      ? os.homedir()
-      : target.startsWith(`~${path.sep}`) || target.startsWith('~/')
-        ? path.join(os.homedir(), target.slice(2))
-        : target;
+    const expandedTarget = expandHomePath(target);
     const normalized = path.isAbsolute(expandedTarget) ? expandedTarget : path.join(this.workspaceRoot, expandedTarget);
     const resolved = path.resolve(normalized);
 
@@ -1491,12 +1475,6 @@ export class FileActionManager {
     this.recordUndo(destinationContents === null
       ? { kind: 'remove-file', absolutePath: toPath, expectedContents: sourceContents }
       : { kind: 'restore-file', absolutePath: toPath, previousContents: destinationContents, previousMode: destination?.mode, expectedContents: sourceContents }, turn);
-  }
-
-  async replaceInFile(relativePath: string, searchValue: string | RegExp, replaceValue: string): Promise<void> {
-    const current = await this.readFile(relativePath);
-    const updated = current.replace(searchValue as any, replaceValue);
-    await this.writeFile(relativePath, updated);
   }
 
   async formatFile(

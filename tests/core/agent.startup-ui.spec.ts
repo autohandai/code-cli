@@ -1,3 +1,4 @@
+import { isSimpleChatInstruction } from '../../src/core/agent/simpleChat.js';
 /**
  * @license
  * Copyright 2025 Autohand AI LLC
@@ -420,18 +421,6 @@ describe('agent startup and active input UI', () => {
     expect(agent.runtime.options.unrestricted).toBe(false);
     expect(agent.runtime.options.restricted).toBe(true);
     expect(agent.permissionManager.setMode).toHaveBeenCalledWith('restricted');
-  });
-
-  it('availableProviders includes configured Sakana provider', () => {
-    const agent = Object.create(AutohandAgent.prototype) as any;
-    agent.runtime = {
-      config: {
-        openrouter: { apiKey: 'openrouter-key', model: 'openrouter/auto' },
-        sakana: { apiKey: 'sakana-key', model: 'fugu' },
-      },
-    };
-
-    expect((agent as any).availableProviders()).toEqual(['openrouter', 'sakana']);
   });
 
   it('resolveWorkspacePath allows absolute paths inside additional directories', () => {
@@ -1589,28 +1578,28 @@ describe('agent startup and active input UI', () => {
     }
   });
 
-  it('does not start persistent input for interactive slash commands', () => {
-    // Regression: interactive commands like /permissions, /hooks, /browser
-    // must NOT activate the persistent input because it renders a status line
-    // that conflicts with the command's own interactive UI.
-    const interactiveCommands = (AutohandAgent as any).INTERACTIVE_SLASH_COMMANDS as Set<string>;
-
-    expect(interactiveCommands).toBeInstanceOf(Set);
-    expect(interactiveCommands.has('/permissions')).toBe(true);
-    expect(interactiveCommands.has('/hooks')).toBe(true);
-    expect(interactiveCommands.has('/browser')).toBe(true);
-    // The deprecated alias remains classified as interactive even though it is
-    // intentionally absent from command discovery and help.
-    expect(interactiveCommands.has('/chrome')).toBe(true);
-    expect(interactiveCommands.has('/theme')).toBe(true);
-    expect(interactiveCommands.has('/model')).toBe(true);
-    expect(interactiveCommands.has('/resume')).toBe(true);
-    expect(interactiveCommands.has('/feedback')).toBe(true);
-
-    // Non-interactive commands should NOT be in the set
-    expect(interactiveCommands.has('/diff')).toBe(false);
-    expect(interactiveCommands.has('/status')).toBe(false);
-    expect(interactiveCommands.has('/help')).toBe(false);
+  it('leaves interactive commands in control of input and captures input for ordinary commands', async () => {
+    const agent = Object.create(AutohandAgent.prototype);
+    agent.runtime = { options: {}, config: {} };
+    agent.handleSlashCommand = vi.fn(async (command: string) => command);
+    agent.persistentInput = { start: vi.fn(), stop: vi.fn(), getCurrentInput: () => '', hasQueued: () => false };
+    agent.installPersistentConsoleBridge = () => () => {};
+    const restoreInput = overrideStreamTTY(process.stdin, true);
+    const restoreOutput = overrideStreamTTY(process.stdout, true);
+    try {
+      for (const command of ['/permissions', '/hooks', '/browser', '/chrome', '/theme', '/model', '/resume', '/feedback', '/status']) {
+        expect(await agent.runSlashCommandWithInput(command, [])).toBe(command);
+      }
+      expect(agent.persistentInput.start).not.toHaveBeenCalled();
+      for (const command of ['/diff', '/help']) {
+        expect(await agent.runSlashCommandWithInput(command, [])).toBe(command);
+      }
+      expect(agent.persistentInput.start).toHaveBeenCalledTimes(2);
+      expect(agent.persistentInput.stop).toHaveBeenCalledTimes(2);
+    } finally {
+      restoreOutput();
+      restoreInput();
+    }
   });
 
   it('does not dispatch slash commands in bare mode', async () => {
@@ -2007,46 +1996,42 @@ describe('agent startup and active input UI', () => {
   });
 
   it('classifies whole-message pleasantries as simple chat', () => {
-    const agent = Object.create(AutohandAgent.prototype) as any;
-    expect((agent as any).isSimpleChat('hello')).toBe(true);
-    expect((agent as any).isSimpleChat('hey!')).toBe(true);
-    expect((agent as any).isSimpleChat('good morning')).toBe(true);
-    expect((agent as any).isSimpleChat('thanks')).toBe(true);
-    expect((agent as any).isSimpleChat('bye')).toBe(true);
-    expect((agent as any).isSimpleChat('how are you?')).toBe(true);
-    expect(agent.isSimpleChat('hello there')).toBe(true);
-    expect(agent.isSimpleChat('tell me a joke')).toBe(true);
-    expect(agent.isSimpleChat('tell me a good joke')).toBe(true);
-    expect(agent.isSimpleChat('cool stuff oyu build here')).toBe(true);
-    expect(agent.isSimpleChat('Cool stuff you built here!')).toBe(true);
+    expect(isSimpleChatInstruction('hello')).toBe(true);
+    expect(isSimpleChatInstruction('hey!')).toBe(true);
+    expect(isSimpleChatInstruction('good morning')).toBe(true);
+    expect(isSimpleChatInstruction('thanks')).toBe(true);
+    expect(isSimpleChatInstruction('bye')).toBe(true);
+    expect(isSimpleChatInstruction('how are you?')).toBe(true);
+    expect(isSimpleChatInstruction('hello there')).toBe(true);
+    expect(isSimpleChatInstruction('tell me a joke')).toBe(true);
+    expect(isSimpleChatInstruction('tell me a good joke')).toBe(true);
+    expect(isSimpleChatInstruction('cool stuff oyu build here')).toBe(true);
+    expect(isSimpleChatInstruction('Cool stuff you built here!')).toBe(true);
   });
 
   it('does not fast-path requests that merely open with a pleasantry', () => {
-    const agent = Object.create(AutohandAgent.prototype) as any;
     // The fast path is anchored: the whole message must be the pleasantry, so
     // a greeting followed by an actual request still goes through the full
     // ReAct loop rather than being answered without tools.
-    expect(agent.isSimpleChat('hello there, fix the tests')).toBe(false);
-    expect(agent.isSimpleChat('tell me a joke and save it')).toBe(false);
-    expect(agent.isSimpleChat('cool stuff, build here')).toBe(false);
-    expect(agent.isSimpleChat('cool stuff you built here. Run tests')).toBe(false);
-    expect((agent as any).isSimpleChat('say something funny')).toBe(false);
-    expect((agent as any).isSimpleChat('hi, can you read config.ts')).toBe(false);
+    expect(isSimpleChatInstruction('hello there, fix the tests')).toBe(false);
+    expect(isSimpleChatInstruction('tell me a joke and save it')).toBe(false);
+    expect(isSimpleChatInstruction('cool stuff, build here')).toBe(false);
+    expect(isSimpleChatInstruction('cool stuff you built here. Run tests')).toBe(false);
+    expect(isSimpleChatInstruction('say something funny')).toBe(false);
+    expect(isSimpleChatInstruction('hi, can you read config.ts')).toBe(false);
   });
 
   it('does not classify time-sensitive requests as simple chat', () => {
-    const agent = Object.create(AutohandAgent.prototype) as any;
-    expect((agent as any).isSimpleChat("what's the weather today in lisbon")).toBe(false);
-    expect((agent as any).isSimpleChat('latest ai news')).toBe(false);
+    expect(isSimpleChatInstruction("what's the weather today in lisbon")).toBe(false);
+    expect(isSimpleChatInstruction('latest ai news')).toBe(false);
   });
 
   it('does not classify coding requests as simple chat', () => {
-    const agent = Object.create(AutohandAgent.prototype) as any;
-    expect((agent as any).isSimpleChat('fix the failing test in parser.ts')).toBe(false);
-    expect((agent as any).isSimpleChat('search for TODO comments')).toBe(false);
+    expect(isSimpleChatInstruction('fix the failing test in parser.ts')).toBe(false);
+    expect(isSimpleChatInstruction('search for TODO comments')).toBe(false);
   });
 
-  it.skip('routes casual prompts through runInstruction in interactive loop', async () => {
+  it('routes casual prompts through runInstruction in interactive loop', async () => {
     const agent = Object.create(AutohandAgent.prototype) as any;
     const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
 
@@ -2074,7 +2059,6 @@ describe('agent startup and active input UI', () => {
     agent.flushMcpStartupSummaryIfPending = vi.fn();
     agent.printUserInstructionToChatLog = vi.fn();
     agent.runInstruction = vi.fn(async () => true);
-    agent.handleSimpleChat = vi.fn(async () => true);
     agent.ensureStdinReady = vi.fn();
     agent.runtime = {
       config: {
@@ -2114,11 +2098,20 @@ describe('agent startup and active input UI', () => {
     };
     agent.activeProvider = 'openai';
     agent.contextPercentLeft = 100;
+    agent.shouldExit = false;
+    agent.parseSlashCommand = vi.fn((input: string) => ({ command: input.trim(), args: [] }));
+    agent.isSlashCommandSupported = vi.fn(() => true);
+    agent.handleSlashCommand = vi.fn(async (cmd: string) => {
+      if (cmd === '/exit') {
+        agent.shouldExit = true;
+        return 'exit';
+      }
+      return null;
+    });
 
     try {
       await (agent as any).runInteractiveLoop();
       expect(agent.runInstruction).toHaveBeenCalledWith('cool work on the ui');
-      expect(agent.handleSimpleChat).not.toHaveBeenCalled();
     } finally {
       logSpy.mockRestore();
     }
@@ -2817,13 +2810,12 @@ describe('agent startup and active input UI', () => {
 
     try {
       await expect((agent as any).runReactLoop(new AbortController()))
-        .rejects
-        .toThrow('Repeated tool-call limit exceeded');
+        .resolves.toEqual({ status: 'incomplete', reason: 'provider_response' });
       expect(executeTools).toHaveBeenCalledTimes(3);
       expect(addSystemNote).toHaveBeenCalledWith(expect.stringContaining('Critical Loop Guard'));
       expect(emitSpy).toHaveBeenCalledWith(expect.objectContaining({
         type: 'message',
-        content: expect.stringContaining('repeated tool calls'),
+        content: expect.stringContaining('Repeated tool calls stopped without progress.'),
       }));
     } finally {
       logSpy.mockRestore();

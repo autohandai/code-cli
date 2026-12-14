@@ -8,45 +8,32 @@ import type {
   LLMResponse,
   ToolCallRequest,
 } from '../../types.js';
-import {
-  classifyResponseCompletion,
-  type ResponseCompletionHook,
-} from './ResponseCompletionClassifier.js';
 
 export type TurnRepairReason =
   | 'empty_no_tool_response'
-  | 'invalid_deferred_action'
+  | 'malformed_tool_call'
   | 'truncated_response';
 
 export type TurnOutcome =
   | {
       type: 'continue_with_tools';
       toolCalls: ToolCallRequest[];
-      thought?: string;
-      saveAssistantMessage: true;
     }
   | {
       type: 'repair';
       reason: TurnRepairReason;
       instruction: string;
-      saveAssistantMessage: false;
-      rejectedResponse?: string;
-      telemetry?: {
-        reason: string;
-        excerpt: string;
-      };
+      partialResponse?: string;
     }
+  | { type: 'refused'; response?: string }
   | {
       type: 'finish';
       response: string;
-      saveAssistantMessage: true;
     };
 
 export interface TurnOutcomeInput {
   completion: LLMResponse;
   payload: AssistantReactPayload;
-  cleanupModelResponse(content: string): string;
-  responseCompletionHooks?: readonly ResponseCompletionHook[];
 }
 
 const EMPTY_NO_TOOL_INSTRUCTION =
@@ -56,34 +43,33 @@ const EMPTY_NO_TOOL_INSTRUCTION =
 
 const TRUNCATED_RESPONSE_INSTRUCTION =
   '[System] Your previous response was truncated due to output length limits. ' +
-  'The partial response is preserved in the immediately preceding assistant message. ' +
+  'Any public fragment is preserved in the conversation. ' +
   'Produce a concise, complete replacement answer rather than only the missing suffix. ' +
   'If an intended tool call was cut off, emit the complete tool call again.';
 
-function extractUsableResponse({
-  completion,
-  payload,
-  cleanupModelResponse,
-}: TurnOutcomeInput): string {
-  const cleanedContent = cleanupModelResponse(completion.content);
-  const rawResponse = payload.finalResponse ??
-    payload.response ??
-    (cleanedContent.startsWith('{') ? '' : cleanedContent);
-
-  return cleanupModelResponse(rawResponse.trim());
-}
-
 export function evaluateAssistantTurn(input: TurnOutcomeInput): TurnOutcome {
-  const { completion, payload, responseCompletionHooks } = input;
+  const { completion, payload } = input;
   const toolCalls = payload.toolCalls ?? [];
-  const response = extractUsableResponse(input);
+  const response = (payload.finalResponse ?? payload.response ?? '').trim();
 
   if (completion.finishReason === 'length') {
     return {
       type: 'repair',
       reason: 'truncated_response',
+      partialResponse: !toolCalls.length && !payload.malformedToolCall ? response || undefined : undefined,
       instruction: TRUNCATED_RESPONSE_INSTRUCTION,
-      saveAssistantMessage: false,
+    };
+  }
+
+  if (completion.finishReason === 'content_filter') {
+    return { type: 'refused', response: response || undefined };
+  }
+
+  if ((completion.finishReason === 'tool_calls' && !toolCalls.length)
+    || payload.malformedToolCall) {
+    return {
+      type: 'repair', reason: 'malformed_tool_call',
+      instruction: 'The provider returned an incomplete tool call. Send a complete call with valid JSON object arguments.',
     };
   }
 
@@ -91,8 +77,6 @@ export function evaluateAssistantTurn(input: TurnOutcomeInput): TurnOutcome {
     return {
       type: 'continue_with_tools',
       toolCalls,
-      thought: payload.thought,
-      saveAssistantMessage: true,
     };
   }
 
@@ -101,37 +85,11 @@ export function evaluateAssistantTurn(input: TurnOutcomeInput): TurnOutcome {
       type: 'repair',
       reason: 'empty_no_tool_response',
       instruction: EMPTY_NO_TOOL_INSTRUCTION,
-      saveAssistantMessage: false,
     };
-  }
-
-  if (responseCompletionHooks?.length) {
-    const completionClassification = classifyResponseCompletion({
-      response,
-      toolCalls,
-    }, responseCompletionHooks);
-
-    if (completionClassification.kind === 'invalid_deferred_action') {
-      return {
-        type: 'repair',
-        reason: 'invalid_deferred_action',
-        instruction:
-          `[System] ERROR: Your previous finalResponse announced an action but emitted no tool calls: "${completionClassification.excerpt}". ` +
-          'Either emit the required tool call now, or explain why no tool is needed and answer directly in finalResponse. ' +
-          'Do not write another progress update, SITREP, or next-step note as the finalResponse.',
-        saveAssistantMessage: false,
-        rejectedResponse: response,
-        telemetry: {
-          reason: completionClassification.reason,
-          excerpt: completionClassification.excerpt,
-        },
-      };
-    }
   }
 
   return {
     type: 'finish',
     response,
-    saveAssistantMessage: true,
   };
 }

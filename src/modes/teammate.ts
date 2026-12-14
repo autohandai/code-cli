@@ -10,6 +10,7 @@ import type { Readable, Writable } from 'node:stream';
 import type { PreToolHookContext, ToolDefinition } from '../core/toolManager.js';
 import type { AgentRuntime, ProviderName } from '../types.js';
 import { MessageRouter } from '../core/teams/MessageRouter.js';
+import { pushBounded } from '../utils/bounded.js';
 import { TeamTaskSchema, type TeamTask } from '../core/teams/types.js';
 import { TeammateThreadBudget } from '../core/teams/TeammateThreadBudget.js';
 import { TeammateAuthorizationBroker, type TeammateAuthorizationResult } from '../core/teams/TeammateAuthorization.js';
@@ -459,8 +460,7 @@ export async function runTeammateModeWithStreams(
         break;
       case 'team.message':
         if (typeof params.from === 'string' && typeof params.content === 'string') {
-          pendingInstructions.push(`Message from ${params.from.slice(0, 200)}:\n${params.content.slice(0, 8_000)}`);
-          if (pendingInstructions.length > 32) pendingInstructions.shift();
+          pushBounded(pendingInstructions, `Message from ${params.from.slice(0, 200)}:\n${params.content.slice(0, 8_000)}`, 32);
         }
         break;
       case 'team.updateContext': {

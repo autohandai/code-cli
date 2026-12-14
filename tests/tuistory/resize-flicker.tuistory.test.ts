@@ -137,8 +137,8 @@ describe('terminal resize frames', () => {
       waitFor: screen => screen.includes('RESIZE_HISTORY retained text') && /RESIZE_STREAM \d+/u.test(screen) });
     session.resize({ cols: 57, rows: 19 });
     const compact = await waitForTerminalScreen(session, { timeout: 5_000,
-      waitFor: screen => screen.includes('preserved draft') && /RESIZE_STREAM \d+/u.test(screen)
-        && !screen.includes('RESIZE_HISTORY retained text') });
+      waitFor: screen => screen.includes('Autohand Code') && screen.includes('preserved draft')
+        && /RESIZE_STREAM \d+/u.test(screen) && !screen.includes('RESIZE_HISTORY retained text') });
     expect(compact.match(/Autohand Code/gu)).toHaveLength(1);
     expect(compact.match(/preserved draft/gu)).toHaveLength(1);
     await session.press('left');

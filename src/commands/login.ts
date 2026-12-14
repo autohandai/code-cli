@@ -7,6 +7,7 @@ import { formatSyncSkippedFiles } from '../sync/skipReport.js';
 import chalk from 'chalk';
 import { t } from '../i18n/index.js';
 import { safePrompt } from '../utils/prompt.js';
+import { formatBytes as formatSize } from '../utils/format.js';
 import type { SlashCommandContext } from '../core/slashCommandTypes.js';
 import { getAuthClient } from '../auth/index.js';
 import { isDurableAuthCredential } from '../auth/credentialType.js';
@@ -509,14 +510,4 @@ async function cancellableOperation<T>(fn: () => Promise<T>): Promise<T | null> 
       resolve(null);
     });
   });
-}
-
-/**
- * Format bytes to human readable size
- */
-function formatSize(bytes: number): string {
-  if (bytes === 0) return '0 B';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }

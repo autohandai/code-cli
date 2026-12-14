@@ -35,6 +35,7 @@ export interface InkUIManagerOptions {
   onDismissAnnouncement?: (id: string) => void;
   onFeedbackSurveyAnswer?: InkRendererOptions['onFeedbackSurveyAnswer'];
   enableQueueInput?: boolean;
+  getAttachedImage?: InkRendererOptions['getAttachedImage'];
   onImageDetected?: (data: Buffer, mimeType: string, filename?: string) => number;
   filesProvider?: () => string[];
   slashCommands?: SlashCommand[];

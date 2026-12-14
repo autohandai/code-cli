@@ -98,6 +98,7 @@ export interface AgentLifecycleHost {
 }
 
 export interface RunAgentCommandModeOptions {
+  onAutomodeCompletion?(): void;
   signal?: AbortSignal;
   keepAlive?: boolean;
   /** --output-schema: the final answer must validate; one repair turn is attempted. */
@@ -1336,6 +1337,7 @@ export async function runAgentCommandMode(
       const executeInstruction = (): Promise<boolean> => awaitLifecycleStep(
         Promise.resolve(host.runInstruction(effectiveInstruction, {
           signal,
+          onAutomodeCompletion: options.onAutomodeCompletion,
           ...(options.review ? { echoInTranscript: false } : {}),
         })),
         signal,
@@ -2104,6 +2106,7 @@ export async function runAgentInteractiveLoop(host: AgentLifecycleHost): Promise
           turnSucceeded,
           qualityRetries,
           qualityFailure,
+          host.getResolvedTodoTitles?.(),
         );
         if (goalContinuation && !hasPendingGoalContinuation(host.pendingInkInstructions, goalContinuation.executionPolicy?.goalId)) {
           host.pendingInkInstructions.push(createQueuedAgentInstruction(goalContinuation));

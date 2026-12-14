@@ -2,19 +2,19 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { z } from 'zod';
 import { atomicWriteFile } from '../../utils/atomicFile.js';
+import { setBounded } from '../../utils/bounded.js';
 import { defineStateMachine, StateMachine } from '../../utils/stateMachine.js';
 import { ActiveAgentRegistry, ACTIVE_AGENT_HEARTBEAT_INTERVAL_MS, type ActiveAgentActivity } from '../ActiveAgentRegistry.js';
 import { PeerDirectory, type PeerListQuery, type PeerListResult, type PeerRoute } from './PeerDirectory.js';
 import { createTransportIdentity } from './PeerIdentity.js';
 import { LocalPeerTransport, type AuthenticatedPeer, type PeerSecurityEvidence } from './LocalPeerTransport.js';
 import { PeerMessageStore, type PeerInboxResult, type PeerMessageSelection } from './PeerMessageStore.js';
-import { isPeerObject, PeerError, type PeerAdvertisement, type PeerCapability, type PeerDescriptor, type PeerEnvelope, type PeerEvent, type PeerMessage, type PeerReceipt, type PeerScope } from './PeerProtocol.js';
+import { isPeerObject, PeerError, peerIdentifierSchema as identifier, type PeerAdvertisement, type PeerCapability, type PeerDescriptor, type PeerEnvelope, type PeerEvent, type PeerMessage, type PeerReceipt, type PeerScope } from './PeerProtocol.js';
 import { assertPeerScope, defaultPeerAlias, peerIdFor, peerScopeIncludes, resolvePeerScope, safePeerLabel, type PeerScopeIdentity } from './PeerScope.js';
 import { resolvePeerCommunicationSettings, type PeerCommunicationSettings, type PeerLimits, type ResolvedPeerCommunicationSettings } from './PeerSettings.js';
 import { ensurePrivatePeerDirectory, readPrivatePeerFile } from './PeerStorage.js';
 
-export type { PeerListQuery, PeerListResult } from './PeerDirectory.js';
-export type { PeerDescriptor, PeerEvent, PeerMessage, PeerReceipt } from './PeerProtocol.js';
+export type { PeerEvent, PeerMessage } from './PeerProtocol.js';
 
 export interface PeerMessagingOptions {
   home: string;
@@ -85,7 +85,6 @@ export const PEER_ENDPOINT_LIFECYCLE = defineStateMachine<PeerEndpointState, Pee
 });
 
 interface LocalPrincipal { descriptor: PeerDescriptor; scope: PeerScope; ended: boolean; }
-const identifier = z.string().min(1).max(256).refine(value => !/[\x00-\x1f\x7f]/.test(value));
 const sendSchema = z.object({ to: identifier, content: z.string().min(1), messageId: identifier.optional(), topic: z.string().max(256).optional(), replyTo: identifier.optional(), expiresAt: z.string().optional() }).strict();
 const wireSendSchema = sendSchema.extend({ version: z.literal(1), messageId: identifier, createdAt: z.string().optional(), senderRunId: identifier.optional(), correlationId: identifier.optional(), automaticDepth: z.number().int().min(0).max(64).optional() }).strict();
 
@@ -419,9 +418,7 @@ export class PeerMessaging implements PeerClient {
     bucket.at = now;
     if (bucket.tokens < 1) throw new PeerError('RATE_LIMITED', 'The sender burst is exhausted; retry after replenishment.');
     bucket.tokens--;
-    this.rates.delete(peerId);
-    this.rates.set(peerId, bucket);
-    while (this.rates.size > 4_096) this.rates.delete(this.rates.keys().next().value!);
+    setBounded(this.rates, peerId, bucket, 4_096);
   }
 
   private async statusFor(principal: LocalPrincipal, messageId: string, to?: string): Promise<PeerReceipt> {
@@ -505,17 +502,16 @@ export class PeerMessaging implements PeerClient {
       if (!envelope) continue;
       if (envelope.senderInstanceId === this.identity.instanceId) {
         await this.store.recordReceipt(envelope.from, envelope.messageId, envelope.to, event.receipt!);
-        this.forwarded.set(key, event.cursor);
+        setBounded(this.forwarded, key, event.cursor, 4_096);
         continue;
       }
       try {
         const ad = await this.directory.advertisement(envelope.senderInstanceId);
         if (!ad) continue;
         await (await this.transport.connect(ad)).request('peer.receipt', { receipt: event.receipt });
-        this.forwarded.set(key, event.cursor);
+        setBounded(this.forwarded, key, event.cursor, 4_096);
       } catch { /* The persisted receipt remains available through peer.status. */ }
     }
-    while (this.forwarded.size > 4_096) this.forwarded.delete(this.forwarded.keys().next().value!);
   }
 
   private async handleRequest(method: string, params: Record<string, unknown>, authenticated: AuthenticatedPeer): Promise<unknown> {

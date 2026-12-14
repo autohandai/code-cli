@@ -1,6 +1,7 @@
 import { constants } from 'node:fs';
 import { lstat, open, readdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
+import { isContainedPath } from '../utils/pathSafety.js';
 import { readSkillPackage, type SkillReference, type SkillResourceDigest } from './SkillRuntime.js';
 import { computeSkillRevision, createSkillRevisionManifest } from './SkillRevisionStore.js';
 
@@ -16,11 +17,6 @@ const code = (error: unknown): string => record(error) ? String(error.code ?? ''
 function identifier(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0 && value.length <= 4096
     && !/[\u0000-\u001f\u007f]/u.test(value) && !value.split(/[\\/]/u).some(part => part === '.' || part === '..');
-}
-
-function contained(root: string, filename: string): boolean {
-  const relative = path.relative(root, filename);
-  return relative !== '' && !path.isAbsolute(relative) && relative !== '..' && !relative.startsWith(`..${path.sep}`);
 }
 
 async function readHostManifest(filename: string): Promise<unknown> {
@@ -102,7 +98,7 @@ export class SkillSnapshotCatalog {
           const declaredDir = path.resolve(row.dir);
           if ((await lstat(declaredDir)).isSymbolicLink()) continue;
           const directory = await realpath(declaredDir);
-          if (!contained(root, directory) || (await lstat(row.path)).isSymbolicLink()) continue;
+          if (!isContainedPath(root, directory, { allowEqual: false }) || (await lstat(row.path)).isSymbolicLink()) continue;
           const reference = referenceFrom(row.reference);
           let scope: string;
           if (row.scope === 'member') scope = `member:${ownerId}`;

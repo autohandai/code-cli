@@ -1,7 +1,9 @@
 import type { Readable, Writable } from 'node:stream';
 import { createPublicKey, randomUUID } from 'node:crypto';
+import { z } from 'zod';
 
-export const PEER_PROTOCOL_VERSION = 1;
+export const peerIdentifierSchema = z.string().min(1).max(256).refine(value => !/[\x00-\x1f\x7f]/.test(value));
+
 export type PeerScope = 'workspace' | 'repository' | 'machine';
 export type PeerCapability = 'message.send' | 'message.receive' | 'message.wait' | 'resource.request' | 'resource.control';
 export type PeerAvailability = 'available' | 'offline' | 'presence_only' | 'unsupported';

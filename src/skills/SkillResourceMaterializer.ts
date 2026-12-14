@@ -3,7 +3,8 @@ import { constants } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import { link, lstat, mkdir, mkdtemp, open, opendir, realpath, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { atomicWriteJson, withFileLock } from '../utils/atomicFile.js';
+import { atomicWriteJson, syncDirectory, withFileLock } from '../utils/atomicFile.js';
+import { getErrorCode as errorCode } from '../utils/errors.js';
 import { createSkillRevisionManifest, computeSkillRevision } from './SkillRevisionStore.js';
 import type { SkillRevisionArchive } from './SkillRevisionStore.js';
 
@@ -24,10 +25,6 @@ interface Snapshot extends SkillRevisionArchive {
 
 function digest(value: string | Uint8Array): string {
   return createHash('sha256').update(value).digest('hex');
-}
-
-function errorCode(error: unknown): string | undefined {
-  return typeof error === 'object' && error !== null && 'code' in error ? String(error.code) : undefined;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -112,13 +109,6 @@ async function writeResource(filename: string, content: Uint8Array): Promise<voi
   const handle = await open(filename, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, fileMode(content));
   try { await handle.writeFile(content); await handle.sync(); }
   finally { await handle.close(); }
-}
-
-async function syncDirectory(directory: string): Promise<void> {
-  const handle = await open(directory, 'r');
-  try { await handle.sync(); } catch (error) {
-    if (!['EINVAL', 'ENOTSUP', 'EISDIR', 'EPERM', 'EBADF'].includes(errorCode(error) ?? '')) throw error;
-  } finally { await handle.close(); }
 }
 
 async function verifyPackage(root: string, snapshot: Snapshot): Promise<void> {

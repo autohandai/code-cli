@@ -208,6 +208,7 @@ Features:
 - Type `$` for skill autocomplete (e.g., `$frontend-design`)
 - Type `!` to run terminal commands (e.g., `! git status`, `! ls -la`)
 - Large command results retain the first and last portions of each output stream, up to 1,048,576 characters, with an omission marker. The same limit applies to individual displayed lines; redirect output to a file when you need the complete result.
+- **Inline image previews**: Paste or drop an image and submit it to see it in the conversation. The CLI also previews embedded images returned by OpenAI-compatible chat providers, image results from tools, and Markdown image links in the current workspace. Ghostty and kitty show native images. Other color terminals show a compact thumbnail.
 - **Smart Paste**: Paste any amount of code (5+ lines shows compact indicator, full content sent to LLM)
 - Press `ESC` to cancel in-flight requests
 - Press `Ctrl+C` twice to exit

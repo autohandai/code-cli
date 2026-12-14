@@ -52,7 +52,8 @@ describe('final reply visibility and search setup', () => {
     }
   }, 90_000);
 
-  it.each([false, true])('holds the candidate until review and preserves rejected or interrupted drafts; cancel=%s', async cancel => {
+  it.each(['approve', 'cancel', 'steer'])('holds the candidate through review and handles %s before delivery', async action => {
+    const cancel = action === 'cancel';
     const changesReview = Promise.withResolvers<void>();
     const approvalReview = Promise.withResolvers<void>();
     const server = await createMockAutohandAINativeSequenceServer([
@@ -61,6 +62,8 @@ describe('final reply visibility and search setup', () => {
       { content: '{"verdict":"changes_requested","feedback":"Verify the version too."}', responseGate: changesReview.promise },
       { content: 'REVIEW_REVISED_ANSWER: package and version checked.' },
       { content: '{"verdict":"approved","feedback":"Verified."}', responseGate: approvalReview.promise },
+      { content: 'STEERED_ANSWER: updated package facts.' },
+      { content: '{"verdict":"approved","feedback":"Verified new facts."}' },
     ]);
     const state = await createTempAutohandHome({ config: {
       provider: 'autohandai', autohandai: { plan: 'cloud', authMode: 'api-key', apiKey: 'fixture', model: 'moa', orchestration: true, baseUrl: server.baseUrl },
@@ -90,9 +93,21 @@ describe('final reply visibility and search setup', () => {
         expect(session.getRawOutput()).toContain('REVIEW_PENDING_ANSWER');
         expect(session.getRawOutput()).not.toContain('REVIEW_REVISED_ANSWER');
         expect(session.getRawOutput()).not.toContain('Completed in');
+        if (action === 'steer') {
+          await session.type('Include the package scripts as well.');
+          await session.press('enter');
+          await session.waitForText('Queue · 1 pending');
+          session.writeRaw('\x13');
+          await session.text({ timeout: 5_000, waitFor: screen => !screen.includes('Queue · 1 pending') });
+        }
         approvalReview.resolve();
         await session.waitForText('REVIEW_REVISED_ANSWER', { timeout: 20_000 });
         await session.waitForText('Completed in', { timeout: 20_000 });
+        if (action === 'steer') {
+          expect(session.getRawOutput()).toContain('STEERED_ANSWER');
+          expect(server.requests).toHaveLength(7);
+          expect(server.requests[5]?.messages).toContainEqual(expect.objectContaining({ role: 'user', content: 'Include the package scripts as well.' }));
+        }
         expect(session.getRawOutput()).toContain('completion review requested changes');
       }
       expect(session.getRawOutput()).toContain('REVIEW_PENDING_ANSWER');

@@ -413,7 +413,7 @@ describe('built native computer control', () => {
     await exitInteractive(session);
   }, 45_000);
 
-  it('hands a computer-control screenshot to the model without rendering or persisting its bytes', async () => {
+  it('previews a computer-control screenshot and hands it to the model without persisting its bytes', async () => {
     const provider = await createMockAutohandAINativeSequenceServer([
       {
         content: 'Inspecting the desktop.',
@@ -465,6 +465,7 @@ process.stdin.on('end', () => require('node:fs').appendFileSync('computer-use-ho
       autohandHome: state.autohandHome,
       cwd: state.workspaceRoot,
       env: {
+        NO_COLOR: undefined, TERM_PROGRAM: 'ghostty', TMUX: undefined, STY: undefined, FORCE_COLOR: '3',
         AUTOHAND_DISABLE_COMPUTER_USE: '0',
         AUTOHAND_CUA_DRIVER_PATH: driver,
         AUTOHAND_COMPUTER_USE_APP_PATH: computerUseHost,
@@ -477,6 +478,7 @@ process.stdin.on('end', () => require('node:fs').appendFileSync('computer-use-ho
     await session.press('enter');
     await session.waitForText('COMPUTER_CONTROL_SCREENSHOT_COMPLETE', { timeout: 30_000 });
 
+    await expect.poll(() => session.getRawOutput().includes('\x1b_Ga=T,f=32,')).toBe(true);
     const screen = session.readAll();
     expect(screen).toContain('Computer Use');
     expect(screen).toContain('Screenshot test');

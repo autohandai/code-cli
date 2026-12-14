@@ -10,6 +10,10 @@ import type { KeybindingProfileId } from './keybindings/profiles.js';
 import type { TeamActivitySnapshot } from './core/teams/types.js';
 import type { GoalCheckpointInput, GoalCompletionEvidence } from './goals/types.js';
 import type { ZitClaimGuard } from './utils/sessionZit.js';
+import type { ImageMimeType } from './utils/imageHeader.js';
+import type { AuthUser } from './auth/types.js';
+
+export type { AuthUser };
 
 // InkRenderer type defined inline to avoid tsx dev mode issues with .tsx imports
 interface InkRendererInterface {
@@ -22,7 +26,6 @@ interface InkRendererInterface {
   addToolCall(tool: string, detail: string): void;
   addToolOutput(tool: string, success: boolean, output: string): void;
   addToolOutputs(outputs: Array<{ tool: string; success: boolean; output: string }>): void;
-  clearToolOutputs(): void;
   setThinking(thought: string | null): void;
   addUserMessage(message: string): void;
   addQueuedInstruction(instruction: string): void;
@@ -357,8 +360,6 @@ export const STATUS_SECTION_IDS = [
   'agents', 'mcp', 'diff', 'research', 'tasks', 'hints',
 ] as const;
 
-export type StatusSectionId = (typeof STATUS_SECTION_IDS)[number];
-
 /** Layout mode for the status bar. */
 export type StatusBarLayout = 'classic' | 'two-line';
 
@@ -644,14 +645,6 @@ export interface NetworkSettings {
 export interface ExternalAgentsConfig {
   enabled?: boolean;
   paths?: string[];
-}
-
-/** Authenticated user information */
-export interface AuthUser {
-  id: string;
-  email: string;
-  name: string;
-  avatar?: string;
 }
 
 /** Auth settings stored in config */
@@ -1695,6 +1688,8 @@ export type TurnUsage =
     };
 
 export interface LLMResponse {
+  /** Embedded assistant output images for the live UI only. */
+  imageUrls?: string[];
   id: string;
   created: number;
   content: string;
@@ -2156,6 +2151,8 @@ export interface ToolCallRequest {
 }
 
 export interface AssistantReactPayload {
+  malformedToolCall?: boolean;
+  automode?: 'complete';
   thought?: string;
   reflection?: string;
   toolCalls?: ToolCallRequest[];
@@ -2177,7 +2174,7 @@ export type ToolFailureKind =
  */
 export type TurnOutcome = 'completed' | 'failed' | 'interrupted' | 'needs_review';
 
-export type ToolImageMimeType = 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';
+export type ToolImageMimeType = ImageMimeType;
 
 export interface ToolImageInput {
   data: string;

@@ -3199,6 +3199,12 @@ const ChatHistoryMessage = memo(function ChatHistoryMessage({
   message: ChatLogMessage;
   index: number;
 }) {
+  if (message.role === 'image') {
+    return <Box flexDirection="column">{(message.preview?.lines ?? [message.content]).map((line, row) =>
+      <Text key={row} wrap="truncate">{line}</Text>
+    )}</Box>;
+  }
+
   if (message.role === 'user') {
     return (
       <UserMessage>

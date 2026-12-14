@@ -1254,22 +1254,6 @@ export class PermissionManager {
     return this.getDenyList();
   }
 
-  async removeFromWhitelist(pattern: string): Promise<boolean> {
-    return this.removeFromAllowList(pattern);
-  }
-
-  async removeFromBlacklist(pattern: string): Promise<boolean> {
-    return this.removeFromDenyList(pattern);
-  }
-
-  addToWhitelist(pattern: string): void {
-    this.addToAllowList(pattern);
-  }
-
-  addToBlacklist(pattern: string): void {
-    this.addToDenyList(pattern);
-  }
-
   getPermissionSnapshot(userConfigPath: string): PermissionSnapshot {
     const effective = this.getMergedSettings();
     const effectiveAllowList = Array.from(new Set([

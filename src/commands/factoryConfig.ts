@@ -118,8 +118,13 @@ async function runLauncher(launcher: string, manifest: string): Promise<FactoryL
   return await new Promise<FactoryLaunchOutcome>((settle) => {
     const child = spawn('node', [launcher, manifest], { stdio: 'inherit' });
     let settled = false;
+    let shuttingDown = false;
 
     const forward = (signal: NodeJS.Signals): void => {
+      if (!shuttingDown) {
+        shuttingDown = true;
+        killAfter(child, LAUNCHER_SHUTDOWN_GRACE_MS, () => child.kill('SIGKILL'));
+      }
       child.kill(signal);
     };
     const finish = (outcome: FactoryLaunchOutcome): void => {
@@ -132,9 +137,6 @@ async function runLauncher(launcher: string, manifest: string): Promise<FactoryL
 
     process.on('SIGTERM', forward);
     process.on('SIGINT', forward);
-    killAfter(child, LAUNCHER_SHUTDOWN_GRACE_MS, () => {
-      child.kill('SIGKILL');
-    });
 
     child.once('error', (error: Error) => {
       finish({ kind: 'rejected', message: `Failed to start the Assembly factory launcher: ${error.message}` });
