@@ -137,17 +137,38 @@ function renderLink(label: string, destination: string, ctx: RenderContext): str
     : `${text} ${ctx.styles.token('mdLinkUrl', `(${destination})`)}`;
 }
 
-/** Image destinations explicitly linked in a reply, excluding code blocks and inline code. */
+/** Workspace image candidates from links, standalone inline paths and labelled output lines. */
 export function markdownImageFiles(markdown: string): string[] {
-  if (!markdown.includes('[') || !/\.(?:png|jpe?g|webp|gif)\b/i.test(markdown)) return [];
+  if (!/\.(?:png|jpe?g|webp|gif)\b/i.test(markdown)) return [];
   const tree = unified().use(remarkParse).use(remarkGfm).parse(markdown) as Root;
   const definitions = collectDefinitions(tree);
   const files = new Set<string>();
   function visit(node: Nodes): void {
     if (files.size >= 4) return;
-    const url = node.type === 'image' || node.type === 'link' ? node.url
-      : node.type === 'imageReference' || node.type === 'linkReference' ? definitions.get(node.identifier.toLowerCase()) : undefined;
-    if (url && /\.(?:png|jpe?g|webp|gif)$/i.test(url)) files.add(url);
+    let url: string | undefined;
+    switch (node.type) {
+      case 'image':
+      case 'link':
+        url = node.url;
+        break;
+      case 'imageReference':
+      case 'linkReference':
+        url = definitions.get(node.identifier.toLowerCase());
+        break;
+      case 'inlineCode':
+        url = node.value;
+        break;
+      case 'text':
+        for (const match of node.value.matchAll(/^(?:File|Image|Output):[ \t]+(.+?\.(?:png|jpe?g|webp|gif))(?=$|[ \t]+[—–(-])/gim)) {
+          if (files.size >= 4) break;
+          files.add(match[1]!);
+        }
+        return;
+    }
+    if (url !== undefined) {
+      if (/\.(?:png|jpe?g|webp|gif)$/i.test(url)) files.add(url);
+      return;
+    }
     if ('children' in node) node.children.forEach(visit);
   }
   visit(tree);

@@ -12,6 +12,16 @@ describe('terminal image sources', () => {
       .toEqual(['some file.png', 'result.webp']);
   });
 
+  it('finds saved image paths in replies and ignores fenced command examples', () => {
+    const file = '.artifacts/eagle-new-zealand.png';
+    expect(markdownImageFiles([
+      'File: `' + file + '` — 1344×768 PNG',
+      'Output: .artifacts/second image.webp — saved',
+      '![same](' + file + ')',
+      '```sh\nFile: example.png\n```',
+    ].join('\n\n'))).toEqual([file, '.artifacts/second image.webp']);
+  });
+
   it('reads a workspace file and refuses remote links, traversal and symlinks leaving the workspace', async () => {
     const home = await mkdtemp(path.join(tmpdir(), 'preview-scope-'));
     try {

@@ -1,4 +1,4 @@
-import { writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { inflateSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
@@ -44,6 +44,35 @@ describe('inline images in the built CLI', () => {
         expect(raw()).not.toContain('\x1b_G');
       }
       expect(JSON.stringify(server.requests)).toContain('data:image/png;base64,');
+      await exitInteractive(session);
+    } finally {
+      session?.close();
+      await server.close();
+      await state.cleanup();
+    }
+  });
+
+  it('previews the generated workspace image named in the final reply without an upload', async () => {
+    const file = '.artifacts/eagle-new-zealand.png';
+    const reply = 'Done — the image is generated and saved.\n\nFile: `' + file + '` — PNG';
+    const server = await createMockOpenRouterSequenceServer([reply]);
+    const state = await createTempAutohandHome({ config: { features: { fullScreenMode: true }, openrouter: { baseUrl: server.baseUrl } } });
+    let session: Session | undefined;
+    try {
+      await mkdir(path.join(state.workspaceRoot, '.artifacts'), { recursive: true });
+      await writeFile(path.join(state.workspaceRoot, file), Buffer.from(generatedPng, 'base64'));
+      session = await launchBuiltAutohand(['--config', state.configPath, '--path', state.workspaceRoot], {
+        cwd: state.workspaceRoot, autohandHome: state.autohandHome,
+        env: { TERM_PROGRAM: 'ghostty', NO_COLOR: undefined, TMUX: undefined, STY: undefined, FORCE_COLOR: '3' },
+      });
+      await session.waitForText('❯');
+      await session.type('Generate an image of an eagle flying in New Zealand');
+      await session.press('enter');
+      await session.waitForText(file);
+      const upload = () => session!.getRawOutput().match(/\x1b_Ga=T,f=32,[^;]+;([A-Za-z0-9+/=]+)\x1b\\/);
+      await expect.poll(() => Boolean(upload())).toBe(true);
+      expect([...inflateSync(Buffer.from(upload()![1]!, 'base64')).subarray(0, 4)]).toEqual([20, 100, 240, 255]);
+      await expect.poll(() => session!.getRawOutput().includes('\u{10eeee}')).toBe(true);
       await exitInteractive(session);
     } finally {
       session?.close();

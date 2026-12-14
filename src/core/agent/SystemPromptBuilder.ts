@@ -483,6 +483,10 @@ export class SystemPromptBuilder {
       ...completionReportSection
     ];
 
+    if (!runtime.isCommandMode && !runtime.isRpcMode) {
+      parts.push('', 'The interactive CLI previews images inline. When a generated image is saved in the workspace, include its actual path as ![description](<relative/path.png>) in the final reply. Open an external viewer only if the user asks.');
+    }
+
     if (runtime.additionalDirs && runtime.additionalDirs.length > 0) {
       parts.push('', '## Pre-Authorized Directories');
       parts.push('The following directories have been pre-authorized for access via --add-dir:');
