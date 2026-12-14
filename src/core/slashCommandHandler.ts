@@ -545,6 +545,11 @@ export class SlashCommandHandler {
           const { usage } = await import('../commands/usage.js');
           return usage(this.ctx, args);
         }
+        case '/credits':
+        case '/resets': {
+          const { credits } = await import('../commands/credits.js');
+          return credits(this.ctx, args);
+        }
         case '/upgrade': {
           const { upgrade } = await import('../commands/upgrade.js');
           return upgrade(this.ctx);

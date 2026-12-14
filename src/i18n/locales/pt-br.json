@@ -477,6 +477,18 @@
     }
   },
   "commands": {
+    "credits": {
+      "title": "Créditos de redefinição",
+      "balance": "Saldo",
+      "remaining": "Redefinições restantes",
+      "cost": "{{cost}} créditos por redefinição",
+      "limits": "A redefinição zera o uso de curto prazo. Os limites mensais e de frequência continuam valendo.",
+      "ineligible": "Esta conta não pode usar redefinições no momento.",
+      "disabled": "Sua equipe desativou as redefinições para membros.",
+      "signIn": "Entre com /login para ver os créditos de redefinição.",
+      "unavailable": "Saldo indisponível. Verifique /account ou tente novamente.",
+      "usage": "Este comando é apenas para consulta. Use /credits ou /resets sem argumentos."
+    },
     "help": {
       "title": "Comandos Disponíveis:",
       "command": "Comando",
@@ -1945,6 +1957,8 @@
     }
   },
   "slashCommands": {
+    "credits": "Ver saldo de créditos de redefinição",
+    "resets": "Ver quantas redefinições restam na sua conta Autohand",
     "quit": "sair do Autohand",
     "exit": "sair do Autohand",
     "model": "escolher modelo e esforço de raciocínio a usar",

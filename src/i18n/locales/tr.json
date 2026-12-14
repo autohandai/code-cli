@@ -97,7 +97,23 @@
       "ctrlC": "Ctrl+C - çıkış"
     }
   },
+  "slashCommands": {
+    "credits": "Sıfırlama kredisi bakiyesini göster",
+    "resets": "Autohand hesabındaki kalan sıfırlamaları göster"
+  },
   "commands": {
+    "credits": {
+      "title": "Sıfırlama kredileri",
+      "balance": "Bakiye",
+      "remaining": "Kalan sıfırlama sayısı",
+      "cost": "Sıfırlama başına {{cost}} kredi",
+      "limits": "Kısa dönem kullanımı sıfırlanır. Aylık sınırlar ve istek hızı sınırları geçerli kalır.",
+      "ineligible": "Bu hesap şu anda sıfırlama kullanamıyor.",
+      "disabled": "Ekibiniz üyelerin sıfırlama yapmasını devre dışı bırakmış.",
+      "signIn": "Kredileri görmek için /login ile oturum açın.",
+      "unavailable": "Bakiye alınamadı. /account komutuyla hesabı kontrol edin veya yeniden deneyin.",
+      "usage": "Bu komut salt okunurdur. /credits veya /resets komutunu bağımsız değişken olmadan kullanın."
+    },
     "help": {
       "title": "Kullanılabilir Komutlar:",
       "command": "Komut",

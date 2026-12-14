@@ -97,7 +97,23 @@
       "ctrlC": "Ctrl+C - ukončit"
     }
   },
+  "slashCommands": {
+    "credits": "Zobrazit zůstatek kreditů na obnovení",
+    "resets": "Zobrazit zbývající obnovení na účtu Autohand"
+  },
   "commands": {
+    "credits": {
+      "title": "Kredity na obnovení",
+      "balance": "Zůstatek",
+      "remaining": "Zbývající obnovení",
+      "cost": "{{cost}} kreditů za obnovení",
+      "limits": "Obnovení vynuluje krátkodobé využití. Měsíční limity a omezení rychlosti požadavků zůstávají v platnosti.",
+      "ineligible": "Tento účet nyní nemůže používat obnovení.",
+      "disabled": "Váš tým zakázal obnovení pro členy.",
+      "signIn": "Pro kontrolu kreditů se přihlaste pomocí /login.",
+      "unavailable": "Zůstatek není dostupný. Zkontrolujte /account nebo to zkuste znovu.",
+      "usage": "Tento příkaz je jen pro čtení. Použijte /credits nebo /resets bez argumentů."
+    },
     "help": {
       "title": "Dostupné příkazy:",
       "command": "Příkaz",

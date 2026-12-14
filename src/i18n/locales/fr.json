@@ -97,7 +97,23 @@
       "ctrlC": "Ctrl+C - quitter"
     }
   },
+  "slashCommands": {
+    "credits": "Afficher le solde de crédits de réinitialisation",
+    "resets": "Afficher les réinitialisations restantes du compte Autohand"
+  },
   "commands": {
+    "credits": {
+      "title": "Crédits de réinitialisation",
+      "balance": "Solde",
+      "remaining": "Réinitialisations restantes",
+      "cost": "{{cost}} crédits par réinitialisation",
+      "limits": "La réinitialisation concerne les périodes courtes. Les limites mensuelles et de débit restent en vigueur.",
+      "ineligible": "Ce compte ne peut pas utiliser les réinitialisations pour le moment.",
+      "disabled": "Votre équipe a désactivé les réinitialisations pour les membres.",
+      "signIn": "Connectez-vous avec /login pour consulter vos crédits.",
+      "unavailable": "Solde indisponible. Vérifiez /account ou réessayez.",
+      "usage": "Cette commande est en lecture seule. Utilisez /credits ou /resets sans argument."
+    },
     "help": {
       "title": "Commandes disponibles:",
       "command": "Commande",

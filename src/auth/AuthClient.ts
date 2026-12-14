@@ -6,6 +6,7 @@
  * Auth API Client for CLI authentication
  */
 import { AUTH_CONFIG } from '../constants.js';
+import { discardResponseBody } from '../utils/responseBody.js';
 import type {
   DeviceAuthInitResponse,
   DeviceAuthPollResponse,
@@ -394,6 +395,34 @@ export interface AccountListing {
   accounts: AccountSummary[];
 }
 
+interface ResetAllowance {
+  creditsPerReset: number;
+  resetsRemaining: number;
+  eligible: boolean;
+}
+
+export type ResetCreditInfo = { accountId: string; accountName: string } & (
+  | { scope: 'disabled' }
+  | ({ scope: 'member' } & ResetAllowance)
+  | ({ scope: 'account'; balance: number } & ResetAllowance)
+);
+
+function parseResetCredits(data: unknown, requestedId?: string): ResetCreditInfo | null {
+  if (!isRecord(data) || data.success !== true || !isSafeText(data.accountId) || !isSafeText(data.accountName)
+    || !data.accountName.trim() || !data.accountId.trim() || (requestedId && requestedId !== data.accountId)) return null;
+  const identity = { accountId: data.accountId, accountName: data.accountName.trim() };
+  if (data.scope === 'disabled') return { ...identity, scope: 'disabled' };
+  const { creditsPerReset, resetsRemaining, eligible, balance } = data;
+  if (typeof eligible !== 'boolean'
+    || typeof creditsPerReset !== 'number' || !Number.isSafeInteger(creditsPerReset) || creditsPerReset <= 0
+    || typeof resetsRemaining !== 'number' || !Number.isSafeInteger(resetsRemaining) || resetsRemaining < 0) return null;
+  const allowance = { ...identity, creditsPerReset, resetsRemaining, eligible };
+  if (data.scope === 'member') return { ...allowance, scope: 'member' };
+  if (data.scope !== 'account' || typeof balance !== 'number' || !Number.isSafeInteger(balance)
+    || Math.floor(Math.max(0, balance) / creditsPerReset) !== resetsRemaining) return null;
+  return { ...allowance, scope: 'account', balance };
+}
+
 export interface AuthClientConfig {
   baseUrl?: string;
   timeout?: number;
@@ -714,6 +743,37 @@ export class AuthClient {
       return undefined;
     } finally {
       clearTimeout(timeoutId);
+    }
+  }
+
+  async fetchResetCredits(
+    token: string,
+    accountId?: string,
+    signal?: AbortSignal,
+  ): Promise<ResetCreditInfo | 'signed-out' | null> {
+    const base = this.getAccountsUrl();
+    if (!base) return null;
+    signal?.throwIfAborted();
+    const timeout = AbortSignal.timeout(this.timeout);
+    try {
+      const response = await fetch(base + '/reset-credits', {
+        method: 'GET',
+        redirect: 'error',
+        cache: 'no-store',
+        headers: {
+          Authorization: 'Bearer ' + token,
+          ...(accountId ? { 'X-Autohand-Account-Id': accountId } : {}),
+        },
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      });
+      if (!response.ok) {
+        discardResponseBody(response);
+        return response.status === 401 ? 'signed-out' : null;
+      }
+      return parseResetCredits(await response.json(), accountId);
+    } catch {
+      signal?.throwIfAborted();
+      return null;
     }
   }
 

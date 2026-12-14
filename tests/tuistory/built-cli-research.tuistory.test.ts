@@ -338,6 +338,40 @@ describe('interactive built CLI Tuistory tests: processes, research, usage, sett
     expect(teardownLines.every((line) => !/[·░▒▓█]/u.test(line)), finalScreen).toBe(true);
   });
 
+  it('shows the selected reset credit balance through both aliases and refreshes it on each request', async () => {
+    const accounts: Array<string | undefined> = [];
+    const authServer = await createMockAuthServer({
+      resetCredits: accountId => {
+        accounts.push(accountId);
+        const balance = accounts.length === 1 ? 500 : 400;
+        return { success: true, scope: 'account', accountId, accountName: 'Lamp Studio',
+          balance, creditsPerReset: 100, resetsRemaining: balance / 100, eligible: true };
+      },
+    });
+    mockAuthServers.push(authServer);
+    const session = await launchInteractive({
+      config: { ui: { promptSuggestions: false }, api: { accountId: 'team_saved' } },
+      env: { AUTOHAND_AUTH_API_URL: authServer.baseUrl + '/api/auth', AUTOHAND_ACCOUNT_ID: 'team_lamp' },
+    });
+    await waitForComposer(session);
+    expect(accounts).toHaveLength(0);
+    for (const [command, balance] of [['/credits', 500], ['/resets', 400]] as const) {
+      await session.type(command);
+      await session.waitForText('Tab to accept');
+      await session.press('enter');
+      const screen = await session.text({
+        timeout: 10_000, waitFor: text => text.includes('Reset credits · Lamp Studio') && text.includes(String(balance)),
+      });
+      const output = stripAnsi(screen).replace(/\s+/gu, ' ');
+      expect(output).toContain('Balance ' + balance);
+      expect(output).toContain('Resets remaining ' + balance / 100);
+      expect(output).toContain('100 credits per reset');
+    }
+    expect(accounts).toEqual(['team_lamp', 'team_lamp']);
+    await exitInteractive(session);
+    expect(session.exitInfo?.exitCode).toBe(0);
+  });
+
   it('shows the signed-in Autohand plan and quota in /usage', async () => {
     const authServer = await createMockAuthServer();
     mockAuthServers.push(authServer);

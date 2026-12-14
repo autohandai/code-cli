@@ -477,6 +477,18 @@
     }
   },
   "commands": {
+    "credits": {
+      "title": "Reset credits",
+      "balance": "Balance",
+      "remaining": "Resets remaining",
+      "cost": "{{cost}} credits per reset",
+      "limits": "Resets clear short usage windows. Monthly limits and rate limits still apply.",
+      "ineligible": "This account is currently ineligible for resets.",
+      "disabled": "Your team has disabled member resets.",
+      "signIn": "Sign in with /login to check reset credits.",
+      "unavailable": "Reset credit balance unavailable. Check /account or try again.",
+      "usage": "This command is read-only. Use /credits or /resets without arguments."
+    },
     "help": {
       "title": "Available Commands:",
       "command": "Command",
@@ -1945,6 +1957,8 @@
     }
   },
   "slashCommands": {
+    "credits": "Show your reset credit balance",
+    "resets": "Show resets remaining on your Autohand account",
     "quit": "exit Autohand",
     "exit": "exit Autohand",
     "model": "choose what model and reasoning effort to use",

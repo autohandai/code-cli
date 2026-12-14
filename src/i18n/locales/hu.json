@@ -97,7 +97,23 @@
       "ctrlC": "Ctrl+C - kilépés"
     }
   },
+  "slashCommands": {
+    "credits": "A visszaállítási kreditegyenleg megjelenítése",
+    "resets": "Az Autohand-fiókban hátralévő visszaállítások megjelenítése"
+  },
   "commands": {
+    "credits": {
+      "title": "Visszaállítási kreditek",
+      "balance": "Egyenleg",
+      "remaining": "Hátralévő visszaállítások",
+      "cost": "Visszaállításonként {{cost}} kredit",
+      "limits": "A visszaállítás nullázza a rövid távú használatot. A havi és a kérésgyakorisági korlátok érvényben maradnak.",
+      "ineligible": "Ez a fiók jelenleg nem jogosult visszaállításra.",
+      "disabled": "A csapat letiltotta a tagok számára a visszaállítást.",
+      "signIn": "A kreditek megtekintéséhez jelentkezz be a /login paranccsal.",
+      "unavailable": "Az egyenleg nem érhető el. Ellenőrizd a fiókot az /account paranccsal, vagy próbáld újra.",
+      "usage": "Ez a parancs csak olvasásra szolgál. Használd a /credits vagy /resets parancsot argumentumok nélkül."
+    },
     "help": {
       "title": "Elérhető Parancsok:",
       "command": "Parancs",

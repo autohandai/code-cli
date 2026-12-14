@@ -30,6 +30,7 @@ import * as completion from '../commands/completion.js';
 import * as exportCmd from '../commands/export.js';
 import * as status from '../commands/status.js';
 import * as usage from '../commands/usage.js';
+import * as credits from '../commands/credits.js';
 import * as upgrade from '../commands/upgrade.js';
 import * as login from '../commands/login.js';
 import * as account from '../commands/account.js';
@@ -154,6 +155,8 @@ export const SLASH_COMMANDS: SlashCommand[] = ([
   exportCmd.metadata,
   status.metadata,
   usage.metadata,
+  credits.metadata,
+  credits.aliasMetadata,
   upgrade.metadata,
   login.metadata,
   account.metadata,

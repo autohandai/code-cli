@@ -477,6 +477,18 @@
     }
   },
   "commands": {
+    "credits": {
+      "title": "Créditos de reinicio",
+      "balance": "Saldo",
+      "remaining": "Reinicios restantes",
+      "cost": "{{cost}} créditos por reinicio",
+      "limits": "Los reinicios restablecen los límites de uso a corto plazo. Se mantienen los límites mensuales y de frecuencia.",
+      "ineligible": "Esta cuenta no admite reinicios en este momento.",
+      "disabled": "Tu equipo ha desactivado los reinicios para miembros.",
+      "signIn": "Inicia sesión con /login para ver los créditos de reinicio.",
+      "unavailable": "Saldo de créditos no disponible. Revisa /account o vuelve a intentarlo.",
+      "usage": "Este comando es de solo lectura. Usa /credits o /resets sin argumentos."
+    },
     "help": {
       "title": "Comandos Disponibles:",
       "command": "Comando",
@@ -1945,6 +1957,8 @@
     }
   },
   "slashCommands": {
+    "credits": "Ver el saldo de créditos de reinicio",
+    "resets": "Ver los reinicios restantes de tu cuenta de Autohand",
     "quit": "salir de Autohand",
     "exit": "salir de Autohand",
     "model": "elegir qué modelo y esfuerzo de razonamiento usar",

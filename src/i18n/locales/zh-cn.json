@@ -97,7 +97,23 @@
       "ctrlC": "Ctrl+C - 退出"
     }
   },
+  "slashCommands": {
+    "credits": "查看重置额度余额",
+    "resets": "查看 Autohand 账户的剩余重置次数"
+  },
   "commands": {
+    "credits": {
+      "title": "重置额度",
+      "balance": "余额",
+      "remaining": "剩余重置次数",
+      "cost": "每次重置消耗 {{cost}} 点额度",
+      "limits": "重置会清零短期用量。每月用量和请求速率仍受限制。",
+      "ineligible": "此账户目前无法使用重置功能。",
+      "disabled": "团队已停用成员重置功能。",
+      "signIn": "请使用 /login 登录以查看重置额度。",
+      "unavailable": "暂时无法获取余额。请检查 /account 或重试。",
+      "usage": "此命令为只读命令。请使用 /credits 或 /resets，不要添加参数。"
+    },
     "help": {
       "title": "可用命令：",
       "command": "命令",

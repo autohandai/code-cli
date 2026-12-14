@@ -3357,6 +3357,12 @@ Account plan and quotas come from the existing authenticated Autohand API. Local
 
 Use `/usage --text`, `/usage weekly --text`, or `/usage monthly --text` for the existing printable report. Non-interactive/RPC/ACP callers continue receiving text.
 
+### Reset credits
+
+Sign in with `/login`, then run `/credits` or `/resets` to check the selected Autohand account. Each command reads the current balance, the cost per reset and the number of resets that balance covers. Use `/account` to switch accounts. The `AUTOHAND_ACCOUNT_ID` environment variable takes precedence over the saved selection.
+
+Team members without billing access see the shared reset count only when their team enables member resets. A reset clears short usage windows. Monthly allowances and request rate limits still apply. Neither command buys credits or uses a reset.
+
 `cli_lanes` is an experimental feature switch (config path `features.cliLanes`, boolean, default off, no restart required) for lanes: named background agents opened by asking "open a new lane and …", listed underneath the composer with state, elapsed time and tokens, and reported back to the main conversation when they finish. Enable it with `autohand experiments enable cli_lanes` and disable it with `autohand experiments disable cli_lanes`. Interactive sessions only. See [cli-lanes.md](./cli-lanes.md).
 
 `usage_v2` is the legacy model, provider, context, and usage-limits dashboard plus the enhanced `/status` Usage tab. Enable it with `autohand experiments enable usage_v2`.

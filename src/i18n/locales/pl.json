@@ -97,7 +97,23 @@
       "ctrlC": "Ctrl+C - wyjdź"
     }
   },
+  "slashCommands": {
+    "credits": "Pokaż saldo kredytów na reset",
+    "resets": "Pokaż liczbę pozostałych resetów na koncie Autohand"
+  },
   "commands": {
+    "credits": {
+      "title": "Kredyty na reset",
+      "balance": "Saldo",
+      "remaining": "Pozostałe resety",
+      "cost": "Koszt jednego resetu w kredytach — {{cost}}",
+      "limits": "Reset zeruje zużycie w krótkich okresach. Nadal obowiązują limity miesięczne i limity częstotliwości zapytań.",
+      "ineligible": "To konto obecnie nie obsługuje resetów.",
+      "disabled": "Twój zespół wyłączył resety dla członków.",
+      "signIn": "Zaloguj się przez /login, aby sprawdzić saldo kredytów.",
+      "unavailable": "Saldo niedostępne. Sprawdź /account lub spróbuj ponownie.",
+      "usage": "To polecenie służy tylko do odczytu. Użyj /credits lub /resets bez argumentów."
+    },
     "help": {
       "title": "Dostępne Polecenia:",
       "command": "Polecenie",

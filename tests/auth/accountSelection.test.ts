@@ -24,6 +24,47 @@ describe('selectedAccountId', () => {
 describe('AuthClient accounts', () => {
   const client = new AuthClient({ baseUrl: 'https://api.test/v1/auth' });
 
+  it('reads reset credits only for the selected account and does not retain extra billing data', async () => {
+    const summary = {
+      scope: 'account', accountName: 'Studio', accountId: 'team_9', balance: 600,
+      resetsRemaining: 6, creditsPerReset: 100, eligible: true,
+    };
+    const request = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ success: true, ...summary, grants: ['private'] }));
+    vi.stubGlobal('fetch', request);
+    expect(await client.fetchResetCredits('device', 'team_9')).toEqual(summary);
+    expect(request).toHaveBeenCalledExactlyOnceWith('https://api.test/v1/accounts/reset-credits', expect.objectContaining({
+      method: 'GET', redirect: 'error', signal: expect.any(AbortSignal),
+    }));
+    const headers = new Headers(request.mock.calls[0]![1]?.headers);
+    expect(headers.get('Authorization')).toBe('Bearer device');
+    expect(headers.get('X-Autohand-Account-Id')).toBe('team_9');
+  });
+
+  it.each([
+    { creditsPerReset: 0 }, { balance: '500' }, { resetsRemaining: -1 }, { resetsRemaining: 1.5 },
+    { resetsRemaining: 2 }, { accountName: '\x1b[Hfake' }, { accountId: 'other' }, { eligible: null }, { success: false },
+  ])('treats invalid or mismatched account credit data as unavailable %j', async override => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      success: true, accountName: 'Studio', accountId: 'team_9', scope: 'account',
+      creditsPerReset: 100, balance: 500, resetsRemaining: 5, eligible: true, ...override,
+    })));
+    expect(await client.fetchResetCredits('device', 'team_9')).toBeNull();
+  });
+
+  it('releases error bodies and honors cancellation', async () => {
+    const response = new Response('internal', { status: 503 });
+    const cancel = vi.spyOn(response.body!, 'cancel');
+    const request = vi.fn<typeof fetch>().mockResolvedValue(response);
+    vi.stubGlobal('fetch', request);
+    expect(await client.fetchResetCredits('device')).toBeNull();
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(new Headers(request.mock.calls[0]![1]?.headers).has('X-Autohand-Account-Id')).toBe(false);
+    const controller = new AbortController();
+    controller.abort();
+    await expect(client.fetchResetCredits('device', undefined, controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    expect(request).toHaveBeenCalledOnce();
+  });
+
   it('lists accounts with the API default and sends the chosen account on every call', async () => {
     const fetchMock = vi.fn(async (url: string) => {
       if (url.endsWith('/v1/accounts')) {

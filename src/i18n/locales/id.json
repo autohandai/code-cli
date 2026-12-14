@@ -56,7 +56,23 @@
       "ctrlC": "Ctrl+C - keluar"
     }
   },
+  "slashCommands": {
+    "credits": "Tampilkan saldo kredit reset",
+    "resets": "Tampilkan sisa reset akun Autohand Anda"
+  },
   "commands": {
+    "credits": {
+      "title": "Kredit reset",
+      "balance": "Saldo",
+      "remaining": "Sisa reset",
+      "cost": "{{cost}} kredit per reset",
+      "limits": "Reset menghapus penggunaan jangka pendek. Batas bulanan dan laju permintaan tetap berlaku.",
+      "ineligible": "Akun ini belum dapat menggunakan reset.",
+      "disabled": "Tim Anda menonaktifkan reset untuk anggota.",
+      "signIn": "Masuk dengan /login untuk memeriksa kredit reset.",
+      "unavailable": "Saldo tidak tersedia. Periksa /account atau coba lagi.",
+      "usage": "Perintah ini hanya untuk melihat informasi. Gunakan /credits atau /resets tanpa argumen."
+    },
     "language": {
       "description": "ubah bahasa tampilan",
       "title": "Pilihan Bahasa",

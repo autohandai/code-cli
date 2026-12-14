@@ -97,7 +97,23 @@
       "ctrlC": "Strg+C - beenden"
     }
   },
+  "slashCommands": {
+    "credits": "Guthaben für Zurücksetzungen anzeigen",
+    "resets": "Verbleibende Zurücksetzungen für dein Autohand-Konto anzeigen"
+  },
   "commands": {
+    "credits": {
+      "title": "Guthaben für Zurücksetzungen",
+      "balance": "Guthaben",
+      "remaining": "Verbleibende Zurücksetzungen",
+      "cost": "{{cost}} Credits pro Zurücksetzung",
+      "limits": "Die Nutzung in kurzen Zeitfenstern wird zurückgesetzt. Monatslimits und Anfrageraten bleiben unverändert.",
+      "ineligible": "Zurücksetzungen sind für dieses Konto derzeit nicht verfügbar.",
+      "disabled": "Dein Team hat Zurücksetzungen durch Mitglieder deaktiviert.",
+      "signIn": "Melde dich mit /login an, um dein Guthaben zu prüfen.",
+      "unavailable": "Guthaben nicht verfügbar. Prüfe /account oder versuche es erneut.",
+      "usage": "Dieser Befehl dient nur zur Anzeige. Verwende /credits oder /resets ohne Argumente."
+    },
     "help": {
       "title": "Verfügbare Befehle:",
       "command": "Befehl",

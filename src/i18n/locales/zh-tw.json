@@ -97,7 +97,23 @@
       "ctrlC": "Ctrl+C - 退出"
     }
   },
+  "slashCommands": {
+    "credits": "查看重設點數餘額",
+    "resets": "查看 Autohand 帳戶的剩餘重設次數"
+  },
   "commands": {
+    "credits": {
+      "title": "重設點數",
+      "balance": "餘額",
+      "remaining": "剩餘重設次數",
+      "cost": "每次重設消耗 {{cost}} 點",
+      "limits": "重設會將短期用量歸零。每月用量與請求速率仍受限制。",
+      "ineligible": "此帳戶目前無法使用重設功能。",
+      "disabled": "團隊已停用成員重設功能。",
+      "signIn": "請使用 /login 登入以查看重設點數。",
+      "unavailable": "暫時無法取得餘額。請檢查 /account 或重試。",
+      "usage": "此指令僅供查詢。請使用 /credits 或 /resets，無須加入參數。"
+    },
     "help": {
       "title": "可用命令：",
       "command": "命令",

@@ -97,7 +97,23 @@
       "ctrlC": "Ctrl+C - esci"
     }
   },
+  "slashCommands": {
+    "credits": "Mostra il saldo dei crediti di ripristino",
+    "resets": "Mostra i ripristini rimanenti per il tuo account Autohand"
+  },
   "commands": {
+    "credits": {
+      "title": "Crediti di ripristino",
+      "balance": "Saldo",
+      "remaining": "Ripristini rimanenti",
+      "cost": "{{cost}} crediti per ripristino",
+      "limits": "Il ripristino azzera il consumo nei periodi brevi. I limiti mensili e di frequenza restano in vigore.",
+      "ineligible": "Questo account al momento non può usare i ripristini.",
+      "disabled": "Il tuo team ha disattivato i ripristini per i membri.",
+      "signIn": "Accedi con /login per controllare i crediti.",
+      "unavailable": "Saldo non disponibile. Controlla /account o riprova.",
+      "usage": "Comando di sola lettura. Usa /credits o /resets senza argomenti."
+    },
     "help": {
       "title": "Comandi disponibili:",
       "command": "Comando",

@@ -88,6 +88,7 @@ export interface MockAuthServer {
 
 export interface MockAuthServerOptions {
   paymentBlocked?: () => boolean;
+  resetCredits?: (accountId: string | undefined) => JsonRecord;
   /** Replaces entitlement.quota in GET /me, read on every request so a test can move usage. */
   quota?: () => unknown;
   authorizeAfterPolls?: number;
@@ -1095,6 +1096,14 @@ export async function createMockAuthServer(
         data: (options.paymentBlocked?.() ? ['fantail'] : ['fantail', 'moa', 'auto'])
           .map(id => ({ id, object: 'model' })),
       } : { error: 'invalid_credential' }));
+      return;
+    }
+
+    if (request.url === '/api/accounts/reset-credits' && request.method === 'GET' && options.resetCredits) {
+      const account = request.headers['x-autohand-account-id'];
+      const authorized = request.headers.authorization === 'Bearer tuistory-test-token';
+      response.writeHead(authorized ? 200 : 401, { 'content-type': 'application/json' });
+      response.end(JSON.stringify(authorized ? options.resetCredits(typeof account === 'string' ? account : undefined) : {}));
       return;
     }
 
