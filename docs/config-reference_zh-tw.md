@@ -556,7 +556,7 @@ cd ~/projects/my-app && autohand
 | `completionReportEnabled` |布林 | `true` |要求模型在完成的操作輪流後包含一份簡明的完成報告 |
 | `showCompletionNotification` |布林 | `true` |任務完成時顯示系統通知 |
 | `showThinking` |布林 | `true` |顯示LLM的推理/思考過程|
-| `terminalBell` |布林 | `true` |任務完成時敲響終端鈴聲（在終端標籤/停靠列上顯示徽章）|
+| `terminalBell` |布林 | `false` |任務完成時敲響終端鈴聲（在終端標籤/停靠列上顯示徽章）|
 | `checkForUpdates` |布林 | `true` |啟動時檢查 CLI 更新 |
 | `updateCheckInterval` |數量 | `24` |更新檢查之間的小時數（使用間隔內的快取結果）|
 
@@ -619,7 +619,7 @@ autohand config set sitrep false
 ```
 ### 航廈鈴聲
 
-啟用 `terminalBell` 時（預設），任務完成時 Autohand 會響起終端鈴聲 (`\x07`)。這會觸發：
+啟用 `terminalBell` 時，任務完成時 Autohand 會響起終端鈴聲 (`\x07`)。這會觸發：
 
 - **終端選項卡上的徽章** - 顯示工作已完成的視覺指示器
 - **Dock 圖示彈跳** - 當終端機處於背景時引起您的注意 (macOS)

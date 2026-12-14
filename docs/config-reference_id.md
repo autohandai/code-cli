@@ -290,7 +290,7 @@ Lihat [Keamanan Workspace](./workspace-safety.md) untuk detail lengkap.
 | `showCompletionNotification` | boolean               | `true`   | Tampilkan notifikasi sistem saat tugas selesai                                                        |
 | `showThinking`               | boolean               | `true`   | Tampilkan proses penalaran/pemikiran LLM                                                              |
 | `useInkRenderer`             | boolean               | `false`  | Gunakan renderer berbasis Ink untuk UI tanpa kedipan (eksperimental)                                  |
-| `terminalBell`               | boolean               | `true`   | Bunyikan bel terminal saat tugas selesai (menampilkan badge di tab/dock terminal)                     |
+| `terminalBell`               | boolean               | `false`   | Bunyikan bel terminal saat tugas selesai (menampilkan badge di tab/dock terminal)                     |
 | `checkForUpdates`            | boolean               | `true`   | Periksa pembaruan CLI saat startup                                                                    |
 | `updateCheckInterval`        | number                | `24`     | Jam antara pemeriksaan pembaruan (gunakan hasil cache dalam interval)                                 |
 
@@ -298,7 +298,7 @@ Catatan: `readFileCharLimit` hanya mempengaruhi tampilan terminal untuk `read_fi
 
 ### Bel Terminal
 
-Ketika `terminalBell` diaktifkan (default), Autohand membunyikan bel terminal (`\x07`) saat tugas selesai. Ini memicu:
+Ketika `terminalBell` diaktifkan, Autohand membunyikan bel terminal (`\x07`) saat tugas selesai. Ini memicu:
 
 - **Badge di tab terminal** - Menampilkan indikator visual bahwa pekerjaan selesai
 - **Pantulan ikon Dock** - Menarik perhatian Anda saat terminal di background (macOS)

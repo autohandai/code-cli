@@ -815,7 +815,7 @@ See [Workspace Safety](./workspace-safety.md) for full details.
 | `mouseComposerCursor`        | boolean | on; in the classic layout, off in iTerm2 | Terminal mouse reporting: click-to-position editing in the composer and, in full screen, wheel scrolling, selection and click-to-expand in the transcript |
 | `resumeDirectory`            | string  | `"ask"`           | Directory a session opened from `/agents` runs in when it was saved in a different one: `"ask"` each time, `"session"` (the session's own directory) or `"current"` (stay where you are). The "Always …" choices in the `/agents` working-directory step write this key |
 | `keybindingProfile`          | string | `"autohand"` | Shortcut profile for the composer: `autohand`, `claude-code`, `codex`, `cursor`, `antigravity`, `devin` or `factory`. See [Keyboard Shortcut Profiles](#keyboard-shortcut-profiles) |
-| `terminalBell`               | boolean | `true`  | Ring terminal bell when task completes (shows badge on terminal tab/dock)                      |
+| `terminalBell`               | boolean | `false`  | Ring terminal bell when task completes (shows badge on terminal tab/dock)                      |
 | `checkForUpdates`            | boolean | `true`  | Check for CLI updates on startup                                                               |
 | `updateCheckInterval`        | number | `24`    | Hours between update checks (uses cached result within interval)                               |
 | `promptForUpdates`           | boolean | `true`  | Offer to install a newer version when an interactive session starts (Update now, Skip, Skip this version). `false` keeps the check and the status-line hint but never asks |
@@ -994,7 +994,7 @@ autohand config set sitrep false
 
 ### Terminal Bell
 
-When `terminalBell` is enabled (default), Autohand rings the terminal bell (`\x07`) when a task completes. This triggers:
+Completed turns restore the plain session title and default tab colour. Turn on `ui.terminalBell` to ring the terminal bell (`\x07`) after a task finishes. The terminal controls any badge or sound.
 
 - **Badge on terminal tab** - Shows a visual indicator that work is done
 - **Dock icon bounce** - Gets your attention when terminal is in background (macOS)

@@ -556,7 +556,7 @@ A részletekért lásd a [Workspace Safety](./workspace-safety.md) részt.
 | `completionReportEnabled` | logikai | `true` | Kérje meg a modellt, hogy a végrehajtott műveleti körök után tartalmazzon egy tömör befejezési jelentést |
 | `showCompletionNotification` | logikai | `true` | Rendszerértesítés megjelenítése a feladat befejezésekor |
 | `showThinking` | logikai | `true` | Az LLM érvelésének/gondolati folyamatának megjelenítése |
-| `terminalBell` | logikai | `true` | Csengessen terminálcsengőt, amikor a feladat befejeződött (jelvényt mutat a terminálfülön/dokkon) |
+| `terminalBell` | logikai | `false` | Csengessen terminálcsengőt, amikor a feladat befejeződött (jelvényt mutat a terminálfülön/dokkon) |
 | `checkForUpdates` | logikai | `true` | CLI frissítések keresése indításkor |
 | `updateCheckInterval` | szám | `24` | Órák a frissítési ellenőrzések között (a gyorsítótárazott eredményt az intervallumon belül használja) |
 
@@ -619,7 +619,7 @@ autohand config set sitrep false
 ```
 ### Terminal Bell
 
-Ha a `terminalBell` engedélyezve van (alapértelmezett), a Autohand megszólal a terminál csengőjén (`\x07`), amikor egy feladat befejeződik. Ez kiváltja:
+Ha a `terminalBell` engedélyezve van, a Autohand megszólal a terminál csengőjén (`\x07`), amikor egy feladat befejeződik. Ez kiváltja:
 
 - **Jelvény a terminál lapon** - Vizuális jelzőt mutat, hogy a munka elkészült
 - **Dokk ikon ugrál** - Felhívja a figyelmet, ha a terminál a háttérben van (macOS)

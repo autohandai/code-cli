@@ -556,7 +556,7 @@ Per i dettagli completi, consulta [Sicurezza sullo spazio di lavoro](./workspace
 | `completionReportEnabled` | booleano | `true` | Chiedi al modello di includere un rapporto conciso sul completamento dopo i turni di azione completati |
 | `showCompletionNotification` | booleano | `true` | Mostra la notifica di sistema al completamento dell'attività |
 | `showThinking` | booleano | `true` | Visualizza il processo di ragionamento/pensiero di LLM |
-| `terminalBell` | booleano | `true` | Suona il campanello del terminale al completamento dell'attività (mostra il badge sulla scheda/dock del terminale) |
+| `terminalBell` | booleano | `false` | Suona il campanello del terminale al completamento dell'attività (mostra il badge sulla scheda/dock del terminale) |
 | `checkForUpdates` | booleano | `true` | Controlla gli aggiornamenti della CLI all'avvio |
 | `updateCheckInterval` | numero | `24` | Ore tra i controlli degli aggiornamenti (utilizza il risultato memorizzato nella cache nell'intervallo) |
 
@@ -619,7 +619,7 @@ autohand config set sitrep false
 ```
 ### Campanello del terminale
 
-Quando `terminalBell` è abilitato (impostazione predefinita), Autohand suona il campanello del terminale (`\x07`) al completamento di un'attività. Ciò innesca:
+Quando `terminalBell` è abilitato, Autohand suona il campanello del terminale (`\x07`) al completamento di un'attività. Ciò innesca:
 
 - **Badge sulla scheda del terminale**: mostra un indicatore visivo che il lavoro è terminato
 - **Rimbalzo dell'icona del Dock** - Attira la tua attenzione quando il terminale è in background (macOS)

@@ -318,7 +318,7 @@ cd ~/projects/my-app && autohand
 | `showCompletionNotification` | boolean               | `true`     | タスク完了時にシステム通知を表示                                            |
 | `showThinking`               | boolean               | `true`     | LLMの推論/思考プロセスを表示                                                |
 | `useInkRenderer`             | boolean               | `false`    | フリッカーフリーUI用のInkベースレンダラーを使用（実験的）                   |
-| `terminalBell`               | boolean               | `true`     | タスク完了時にターミナルベルを鳴らす（ターミナルタブ/ドックにバッジを表示） |
+| `terminalBell`               | boolean               | `false`     | タスク完了時にターミナルベルを鳴らす（ターミナルタブ/ドックにバッジを表示） |
 | `checkForUpdates`            | boolean               | `true`     | 起動時にCLI更新を確認                                                       |
 | `updateCheckInterval`        | number                | `24`       | 更新確認の間隔（時間）（間隔内はキャッシュ結果を使用）                      |
 
@@ -326,7 +326,7 @@ cd ~/projects/my-app && autohand
 
 ### ターミナルベル
 
-`terminalBell` が有効（デフォルト）の場合、Autohandはタスク完了時にターミナルベル（`\x07`）を鳴らします。これによりトリガーされるもの：
+`terminalBell` が有効の場合、Autohandはタスク完了時にターミナルベル（`\x07`）を鳴らします。これによりトリガーされるもの：
 
 - **ターミナルタブのバッジ** - 作業完了を示す視覚的インジケーター
 - **ドックアイコンのバウンス** - ターミナルがバックグラウンドにあるときに注意を引く（macOS）

@@ -146,7 +146,7 @@ export const SETTINGS_REGISTRY: SettingDef[] = [
   { key: 'ui.taskListPosition', labelKey: 'commands.settings.ui.taskListPosition', descriptionKey: 'commands.settings.ui.taskListPositionDesc', category: 'ui', type: 'enum', enumValues: ['up', 'above-composer'], defaultValue: 'above-composer' },
   { key: 'ui.showThinking', labelKey: 'commands.settings.ui.showThinking', descriptionKey: 'commands.settings.ui.showThinkingDesc', category: 'ui', type: 'boolean', defaultValue: false },
   { key: 'ui.renderMarkdown', labelKey: 'commands.settings.ui.renderMarkdown', descriptionKey: 'commands.settings.ui.renderMarkdownDesc', category: 'ui', type: 'boolean', defaultValue: true },
-  { key: 'ui.terminalBell', labelKey: 'commands.settings.ui.terminalBell', descriptionKey: 'commands.settings.ui.terminalBellDesc', category: 'ui', type: 'boolean', defaultValue: true },
+  { key: 'ui.terminalBell', labelKey: 'commands.settings.ui.terminalBell', descriptionKey: 'commands.settings.ui.terminalBellDesc', category: 'ui', type: 'boolean', defaultValue: false },
   { key: 'ui.checkForUpdates', labelKey: 'commands.settings.ui.checkForUpdates', descriptionKey: 'commands.settings.ui.checkForUpdatesDesc', category: 'ui', type: 'boolean', defaultValue: true },
   { key: 'ui.showCompletionNotification', labelKey: 'commands.settings.ui.showCompletionNotification', descriptionKey: 'commands.settings.ui.showCompletionNotificationDesc', category: 'ui', type: 'boolean', defaultValue: true },
   { key: 'ui.completionReportEnabled', labelKey: 'commands.settings.ui.completionReportEnabled', descriptionKey: 'commands.settings.ui.completionReportEnabledDesc', category: 'ui', type: 'boolean', defaultValue: true },

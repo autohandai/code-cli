@@ -574,7 +574,7 @@ cd ~/projects/my-app && autohand
 | `completionReportEnabled` | booleovský | `true` | Požádejte model, aby zahrnul stručnou zprávu o dokončení po otočení dokončené akce |
 | `showCompletionNotification` | booleovský | `true` | Zobrazit systémové upozornění po dokončení úlohy |
 | `showThinking` | booleovský | `true` | Zobrazit proces uvažování/myšlenek LLM |
-| `terminalBell` | booleovský | `true` | Po dokončení úkolu zazvoňte na zvonek terminálu (zobrazí odznak na kartě terminálu/doku) |
+| `terminalBell` | booleovský | `false` | Po dokončení úkolu zazvoňte na zvonek terminálu (zobrazí odznak na kartě terminálu/doku) |
 | `checkForUpdates` | booleovský | `true` | Zkontrolovat aktualizace CLI při spuštění |
 | `updateCheckInterval` | číslo | `24` | Hodiny mezi kontrolami aktualizací (používá výsledky uložené v mezipaměti v rámci intervalu) |
 
@@ -637,7 +637,7 @@ autohand config set sitrep false
 ```
 ### Terminálový zvonek
 
-Když je povoleno `terminalBell` (výchozí), Autohand zazvoní na terminálu (`\x07`) po dokončení úlohy. Toto spouští:
+Když je povoleno `terminalBell`, Autohand zazvoní na terminálu (`\x07`) po dokončení úlohy. Toto spouští:
 
 - **Odznak na záložce terminálu** - Ukazuje vizuální indikátor, že práce je hotová
 - **Dock icon bounce** - Upoutá vaši pozornost, když je terminál na pozadí (macOS)

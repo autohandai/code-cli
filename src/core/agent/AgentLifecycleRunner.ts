@@ -1369,7 +1369,7 @@ export async function runAgentCommandMode(
 
       if (succeeded) {
         if (
-          host.runtime.config.ui?.terminalBell !== false
+          host.runtime.config.ui?.terminalBell === true
           && process.stdout.isTTY
           && !options.review
           && (host.runtime.options.commandOutputFormat ?? 'text') === 'text'
@@ -2142,7 +2142,7 @@ export async function runAgentInteractiveLoop(host: AgentLifecycleHost): Promise
         host.ensureStdinReady();
 
         // Ring terminal bell to notify user (shows badge on terminal tab)
-        if (host.runtime.config.ui?.terminalBell !== false) {
+        if (host.runtime.config.ui?.terminalBell === true) {
           process.stdout.write('\x07');
         }
 

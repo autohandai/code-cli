@@ -319,7 +319,7 @@ Veja [Segurança do Workspace](./workspace-safety.md) para detalhes completos.
 | `showCompletionNotification` | boolean               | `true`   | Mostrar notificação do sistema quando a tarefa terminar                                                 |
 | `showThinking`               | boolean               | `true`   | Exibir o raciocínio/processo de pensamento do LLM                                                       |
 | `useInkRenderer`             | boolean               | `false`  | Usar renderizador baseado em Ink para UI sem flicker (experimental)                                     |
-| `terminalBell`               | boolean               | `true`   | Tocar sineta do terminal quando a tarefa terminar (mostra badge na aba/dock)                            |
+| `terminalBell`               | boolean               | `false`   | Tocar sineta do terminal quando a tarefa terminar (mostra badge na aba/dock)                            |
 | `checkForUpdates`            | boolean               | `true`   | Verificar atualizações da CLI na inicialização                                                          |
 | `updateCheckInterval`        | number                | `24`     | Horas entre verificações de atualização (usa resultado em cache dentro do intervalo)                    |
 
@@ -327,7 +327,7 @@ Nota: `readFileCharLimit` afeta apenas a exibição no terminal para `read_file`
 
 ### Sineta do Terminal
 
-Quando `terminalBell` está habilitado (padrão), o Autohand toca a sineta do terminal (`\x07`) quando uma tarefa é concluída. Isso aciona:
+Quando `terminalBell` está habilitado, o Autohand toca a sineta do terminal (`\x07`) quando uma tarefa é concluída. Isso aciona:
 
 - **Badge na aba do terminal** - Mostra um indicador visual de que o trabalho foi concluído
 - **Bounce do ícone no Dock** - Chama sua atenção quando o terminal está em segundo plano (macOS)

@@ -318,7 +318,7 @@ cd ~/projects/my-app && autohand
 | `showCompletionNotification` | boolean               | `true`   | 任务完成时显示系统通知                                      |
 | `showThinking`               | boolean               | `true`   | 显示 LLM 的推理/思考过程                                    |
 | `useInkRenderer`             | boolean               | `false`  | 使用基于 Ink 的渲染器以获得无闪烁 UI（实验性）              |
-| `terminalBell`               | boolean               | `true`   | 任务完成时响铃（在终端标签/程序坞显示徽章）                 |
+| `terminalBell`               | boolean               | `false`   | 任务完成时响铃（在终端标签/程序坞显示徽章）                 |
 | `checkForUpdates`            | boolean               | `true`   | 启动时检查 CLI 更新                                         |
 | `updateCheckInterval`        | number                | `24`     | 更新检查间隔小时数（在间隔内使用缓存结果）                  |
 
@@ -326,7 +326,7 @@ cd ~/projects/my-app && autohand
 
 ### 终端铃声
 
-当 `terminalBell` 启用时（默认），Autohand 在任务完成时会响铃（`\x07`）。这会触发：
+当 `terminalBell` 启用时，Autohand 在任务完成时会响铃（`\x07`）。这会触发：
 
 - **终端标签徽章** - 显示工作完成的视觉指示器
 - **程序坞图标弹跳** - 当终端在后台时吸引注意力（macOS）

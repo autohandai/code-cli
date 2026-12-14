@@ -317,7 +317,7 @@ Ver [Seguridad del Espacio de Trabajo](./workspace-safety.md) para detalles comp
 | `showCompletionNotification` | boolean               | `true`         | Mostrar notificación del sistema cuando la tarea termine                                                                    |
 | `showThinking`               | boolean               | `true`         | Mostrar el razonamiento/proceso de pensamiento del LLM                                                                      |
 | `useInkRenderer`             | boolean               | `false`        | Usar renderizador basado en Ink para UI sin parpadeo (experimental)                                                         |
-| `terminalBell`               | boolean               | `true`         | Sonar campana del terminal cuando la tarea termine (muestra insignia en pestaña/dock del terminal)                          |
+| `terminalBell`               | boolean               | `false`         | Sonar campana del terminal cuando la tarea termine (muestra insignia en pestaña/dock del terminal)                          |
 | `checkForUpdates`            | boolean               | `true`         | Verificar actualizaciones de CLI al iniciar                                                                                 |
 | `updateCheckInterval`        | number                | `24`           | Horas entre verificaciones de actualización (usa resultado en caché dentro del intervalo)                                   |
 
@@ -325,7 +325,7 @@ Nota: `readFileCharLimit` solo afecta la visualización en terminal para `read_f
 
 ### Campana del Terminal
 
-Cuando `terminalBell` está habilitado (predeterminado), Autohand suena la campana del terminal (`\x07`) cuando una tarea se completa. Esto activa:
+Cuando `terminalBell` está habilitado, Autohand suena la campana del terminal (`\x07`) cuando una tarea se completa. Esto activa:
 
 - **Insignia en pestaña del terminal** - Muestra un indicador visual de que el trabajo está hecho
 - **Rebote del ícono del Dock** - Llama tu atención cuando el terminal está en segundo plano (macOS)

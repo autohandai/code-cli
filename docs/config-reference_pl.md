@@ -619,7 +619,7 @@ autohand config set sitrep false
 ```
 ### Dzwonek terminala
 
-Gdy `terminalBell` jest włączone (domyślnie), Autohand dzwoni dzwonkiem terminala (`\x07`) po zakończeniu zadania. To wyzwala:
+Gdy `terminalBell` jest włączone, Autohand dzwoni dzwonkiem terminala (`\x07`) po zakończeniu zadania. To wyzwala:
 
 - **Znak na karcie terminala** - Pokazuje wizualny wskaźnik zakończenia pracy
 - **Odbicie ikony Docka** - Przyciąga Twoją uwagę, gdy terminal jest w tle (macOS)

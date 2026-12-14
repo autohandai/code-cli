@@ -592,7 +592,7 @@ Siehe [Workspace Safety](./workspace-safety.md) für alle Details.
 | `completionReportEnabled`    | boolean | `true`  | Das Modell bitten, nach abgeschlossenen Action-Turns einen kurzen Abschlussbericht einzuschließen |
 | `showCompletionNotification` | boolean | `true`  | Systembenachrichtigung anzeigen, wenn eine Aufgabe abgeschlossen ist                                                   |
 | `showThinking`               | boolean | `true`  | Reasoning/Gedankenprozess des LLM anzeigen                                                        |
-| `terminalBell`               | boolean | `true`  | Terminalglocke läuten, wenn Aufgabe abgeschlossen ist (zeigt Badge auf Terminal-Tab/Dock)                      |
+| `terminalBell`               | boolean | `false`  | Terminalglocke läuten, wenn Aufgabe abgeschlossen ist (zeigt Badge auf Terminal-Tab/Dock)                      |
 | `checkForUpdates`            | boolean | `true`  | Beim Start auf CLI-Updates prüfen                                                               |
 | `updateCheckInterval`        | number | `24`    | Stunden zwischen Update-Prüfungen (verwendet zwischengespeichertes Ergebnis innerhalb des Intervalls)                               |
 
@@ -665,7 +665,7 @@ autohand config set sitrep false
 
 ### Terminalglocke
 
-Wenn `terminalBell` aktiviert ist (Standard), läutet Autohand die Terminalglocke (`\x07`), wenn eine Aufgabe abgeschlossen ist. Dies löst Folgendes aus:
+Wenn `terminalBell` aktiviert ist, läutet Autohand die Terminalglocke (`\x07`), wenn eine Aufgabe abgeschlossen ist. Dies löst Folgendes aus:
 
 - **Badge auf Terminal-Tab** - Zeigt einen visuellen Indikator, dass die Arbeit erledigt ist
 - **Dock-Icon-Bounce** - Zieht Ihre Aufmerksamkeit auf sich, wenn das Terminal im Hintergrund ist (macOS)

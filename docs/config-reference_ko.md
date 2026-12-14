@@ -318,7 +318,7 @@ cd ~/projects/my-app && autohand
 | `showCompletionNotification` | boolean               | `true`   | 작업 완료 시 시스템 알림 표시                                                  |
 | `showThinking`               | boolean               | `true`   | LLM의 추론/사고 과정 표시                                                      |
 | `useInkRenderer`             | boolean               | `false`  | 깜빡임 없는 UI를 위한 Ink 기반 렌더러 사용 (실험적)                            |
-| `terminalBell`               | boolean               | `true`   | 작업 완료 시 터미널 벨 울림 (터미널 탭/독에 배지 표시)                         |
+| `terminalBell`               | boolean               | `false`   | 작업 완료 시 터미널 벨 울림 (터미널 탭/독에 배지 표시)                         |
 | `checkForUpdates`            | boolean               | `true`   | 시작 시 CLI 업데이트 확인                                                      |
 | `updateCheckInterval`        | number                | `24`     | 업데이트 확인 간격 시간 (간격 내에서 캐시된 결과 사용)                         |
 
@@ -326,7 +326,7 @@ cd ~/projects/my-app && autohand
 
 ### 터미널 벨
 
-`terminalBell`이 활성화되면 (기본값), Autohand는 작업 완료 시 터미널 벨 (`\x07`)을 울립니다. 이것은 다음을 트리거합니다:
+`terminalBell`이 활성화되면, Autohand는 작업 완료 시 터미널 벨 (`\x07`)을 울립니다. 이것은 다음을 트리거합니다:
 
 - **터미널 탭 배지** - 작업 완료를 나타내는 시각적 표시기
 - **독 아이콘 바운스** - 터미널이 백그라운드에 있을 때 주의 끌기 (macOS)

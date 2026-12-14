@@ -400,7 +400,7 @@ export interface UISettings {
   renderMarkdown?: boolean;
   /** Deprecated: Ink 7 + React 19 is now the default interactive UI and this setting is ignored. */
   useInkRenderer?: boolean;
-  /** Ring terminal bell when task completes - shows badge on terminal tab (default: true) */
+  /** Ring terminal bell when task completes - shows badge on terminal tab (default: false) */
   terminalBell?: boolean;
   /** Check for CLI updates on startup (default: true) */
   checkForUpdates?: boolean;

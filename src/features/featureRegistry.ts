@@ -141,7 +141,7 @@ export const FEATURE_REGISTRY: readonly FeatureDefinition[] = [
     description: 'Ring the terminal bell when work completes.',
     stage: 'stable',
     configPath: 'ui.terminalBell',
-    defaultEnabled: true,
+    defaultEnabled: false,
   },
   {
     id: 'tool_selection_cache',

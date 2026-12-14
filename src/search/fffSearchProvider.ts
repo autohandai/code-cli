@@ -4,16 +4,15 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import {
-  type GrepResult,
-  type Result,
-  type SearchResult,
-} from '@ff-labs/fff-bun';
+import type {
+  FileFinderApi,
+  GrepResult,
+  Result,
+  SearchResult,
+} from '@ff-labs/fff-node';
 import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { minimatch } from 'minimatch';
 import { resolveRipgrepCommand } from '../utils/ripgrep.js';
@@ -53,92 +52,21 @@ interface SearchBackend {
   destroy(): void;
 }
 
-interface NativeFinder {
-  waitForScan(timeoutMs: number): Result<boolean>;
-  grep(query: string, options?: {
-    mode?: GrepMode;
-    smartCase?: boolean;
-    beforeContext?: number;
-    afterContext?: number;
-    maxMatchesPerFile?: number;
-  }): Result<GrepResult>;
-  fileSearch(query: string, options?: { pageSize?: number }): Result<SearchResult>;
-  destroy(): void;
-}
-
-interface FFFPackage {
-  FileFinder?: {
-    create?: (options: {
-      basePath: string;
-      aiMode?: boolean;
-    }) => Result<NativeFinder>;
-  };
-}
-
-type NativeHandle = unknown;
-
-interface FfiModule {
-  ffiCreate(
-    basePath: string,
-    frecencyDbPath: string,
-    historyDbPath: string,
-    useUnsafeNoLock: boolean,
-    enableMmapCache: boolean,
-    enableContentIndexing: boolean,
-    watch: boolean,
-    aiMode: boolean,
-    logFilePath: string,
-    logLevel: string,
-    cacheBudgetMaxFiles: bigint,
-    cacheBudgetMaxBytes: bigint,
-    cacheBudgetMaxFileSize: bigint,
-  ): Result<NativeHandle>;
-  ffiDestroy(handle: NativeHandle): void;
-  ffiWaitForScan(handle: NativeHandle, timeoutMs: number): Result<boolean>;
-  ffiSearch(
-    handle: NativeHandle,
-    query: string,
-    currentFile: string,
-    maxThreads: number,
-    pageIndex: number,
-    pageSize: number,
-    comboBoostMultiplier: number,
-    minComboCount: number,
-  ): Result<SearchResult>;
-  ffiLiveGrep(
-    handle: NativeHandle,
-    query: string,
-    mode: string,
-    maxFileSize: number,
-    maxMatchesPerFile: number,
-    smartCase: boolean,
-    fileOffset: number,
-    pageLimit: number,
-    timeBudgetMs: number,
-    beforeContext: number,
-    afterContext: number,
-    classifyDefinitions: boolean,
-  ): Result<GrepResult>;
-}
-
 export class FFFSearchProvider {
-  private backend: SearchBackend;
-
-  private constructor(backend: SearchBackend) {
-    this.backend = backend;
-  }
+  private constructor(
+    private readonly backend: SearchBackend,
+    private readonly fallback: RipgrepSearchBackend,
+  ) {}
 
   static async create(workspaceRoot: string, options: { background?: boolean } = {}): Promise<FFFSearchProvider> {
-    if (options.background === false) return new FFFSearchProvider(new RipgrepSearchBackend(workspaceRoot));
-    const backend =
-      await createNativeClassBackend(workspaceRoot)
-      ?? await createLowLevelFfiBackend(workspaceRoot)
-      ?? new RipgrepSearchBackend(workspaceRoot);
-
-    return new FFFSearchProvider(backend);
+    const fallback = new RipgrepSearchBackend(workspaceRoot);
+    const native = options.background === false ? null : await createNativeClassBackend(workspaceRoot);
+    return new FFFSearchProvider(native ?? fallback, fallback);
   }
 
   async grep(params: GrepParams): Promise<string> {
+    // The native grep API has no per-query ignore list or force-case-sensitive flag.
+    if (params.exclude?.trim() || params.caseSensitive) return this.fallback.grep(params);
     return this.backend.grep(params);
   }
 
@@ -152,115 +80,40 @@ export class FFFSearchProvider {
 }
 
 async function createNativeClassBackend(workspaceRoot: string): Promise<SearchBackend | null> {
+  let finder: FileFinderApi | undefined;
   try {
-    const fffPackage = await import('@ff-labs/fff-bun') as FFFPackage;
-    const create = fffPackage.FileFinder?.create;
-    if (typeof create !== 'function') {
-      return null;
-    }
-
-    const result = create({
-      basePath: workspaceRoot,
-      aiMode: true,
-    });
-
-    if (!result.ok) {
-      throw new Error(`Failed to initialize FFF: ${result.error}`);
-    }
-
-    const finder = result.value;
-    if (
-      typeof finder.waitForScan !== 'function'
-      || typeof finder.grep !== 'function'
-      || typeof finder.fileSearch !== 'function'
-      || typeof finder.destroy !== 'function'
-    ) {
-      finder.destroy?.();
-      return null;
-    }
-
-    const scanResult = finder.waitForScan(10_000);
-    if (!scanResult.ok) {
-      throw new Error(`Failed to scan workspace with FFF: ${scanResult.error}`);
-    }
-
-    return new NativeClassSearchBackend(finder);
+    const { FileFinder } = process.versions.bun
+      ? await import('@ff-labs/fff-bun')
+      : await import('@ff-labs/fff-node');
+    const created: Result<FileFinderApi> = FileFinder.create({ basePath: workspaceRoot, aiMode: true });
+    if (!created.ok) return null;
+    finder = created.value;
+    const scan = await finder.waitForScan(10_000);
+    if (scan.ok && scan.value) return new NativeClassSearchBackend(finder);
   } catch {
-    return null;
+    // The native binding or platform library may be unavailable.
   }
-}
-
-async function createLowLevelFfiBackend(workspaceRoot: string): Promise<SearchBackend | null> {
-  try {
-    const ffi = await importLowLevelFfiModule();
-    if (!ffi) {
-      return null;
-    }
-
-    const result = ffi.ffiCreate(
-      workspaceRoot,
-      '',
-      '',
-      false,
-      true,
-      true,
-      true,
-      true,
-      '',
-      '',
-      0n,
-      0n,
-      0n,
-    );
-    if (!result.ok) {
-      throw new Error(`Failed to initialize FFF: ${result.error}`);
-    }
-
-    const scanResult = ffi.ffiWaitForScan(result.value, 10_000);
-    if (!scanResult.ok) {
-      ffi.ffiDestroy(result.value);
-      throw new Error(`Failed to scan workspace with FFF: ${scanResult.error}`);
-    }
-
-    return new LowLevelFfiSearchBackend(ffi, result.value);
-  } catch {
-    return null;
-  }
-}
-
-async function importLowLevelFfiModule(): Promise<FfiModule | null> {
-  try {
-    const require = createRequire(import.meta.url);
-    const packageJsonPath = require.resolve('@ff-labs/fff-bun/package.json');
-    const ffiPath = path.join(path.dirname(packageJsonPath), 'src', 'ffi.ts');
-    return await import(pathToFileURL(ffiPath).href) as FfiModule;
-  } catch {
-    return null;
-  }
+  finder?.destroy();
+  return null;
 }
 
 class NativeClassSearchBackend implements SearchBackend {
-  constructor(private readonly finder: NativeFinder) {}
+  constructor(private readonly finder: FileFinderApi) {}
 
   async grep(params: GrepParams): Promise<string> {
     const query = buildConstrainedQuery(params);
     const mode = inferGrepMode(params.query);
-    const result = unwrap(this.finder.grep(query, {
-      mode,
+    const options = {
       smartCase: !params.caseSensitive,
       beforeContext: params.beforeContext ?? 2,
       afterContext: params.afterContext ?? 2,
       maxMatchesPerFile: params.limit,
-    }));
-
+      pageSize: params.limit,
+      classifyDefinitions: params.classifyDefinitions ?? true,
+    };
+    const result = unwrap(this.finder.grep(query, { ...options, mode }));
     if (!result.items.length && mode !== 'fuzzy') {
-      return formatGrepResult(unwrap(this.finder.grep(query, {
-        mode: 'fuzzy',
-        smartCase: !params.caseSensitive,
-        beforeContext: params.beforeContext ?? 2,
-        afterContext: params.afterContext ?? 2,
-        maxMatchesPerFile: params.limit,
-      })), params.limit);
+      return formatGrepResult(unwrap(this.finder.grep(query, { ...options, mode: 'fuzzy' })), params.limit);
     }
 
     return formatGrepResult(result, params.limit);
@@ -274,60 +127,6 @@ class NativeClassSearchBackend implements SearchBackend {
 
   destroy(): void {
     this.finder.destroy();
-  }
-}
-
-class LowLevelFfiSearchBackend implements SearchBackend {
-  constructor(
-    private readonly ffi: FfiModule,
-    private readonly handle: NativeHandle,
-  ) {}
-
-  async grep(params: GrepParams): Promise<string> {
-    const query = buildConstrainedQuery(params);
-    const mode = inferGrepMode(params.query);
-    const result = this.grepWithMode(query, mode, params);
-
-    if (!result.items.length && mode !== 'fuzzy') {
-      return formatGrepResult(this.grepWithMode(query, 'fuzzy', params), params.limit);
-    }
-
-    return formatGrepResult(result, params.limit);
-  }
-
-  async fileSearch(params: FindParams): Promise<string> {
-    const result = this.ffi.ffiSearch(
-      this.handle,
-      params.query,
-      '',
-      0,
-      0,
-      params.limit ?? 50,
-      0,
-      0,
-    );
-    return formatSearchResult(unwrap(result));
-  }
-
-  destroy(): void {
-    this.ffi.ffiDestroy(this.handle);
-  }
-
-  private grepWithMode(query: string, mode: GrepMode, params: GrepParams): GrepResult {
-    return unwrap(this.ffi.ffiLiveGrep(
-      this.handle,
-      query,
-      mode,
-      0,
-      0,
-      !params.caseSensitive,
-      0,
-      params.limit ?? 50,
-      0,
-      params.beforeContext ?? 2,
-      params.afterContext ?? 2,
-      params.classifyDefinitions ?? true,
-    ));
   }
 }
 
@@ -423,7 +222,7 @@ class RipgrepSearchBackend implements SearchBackend {
   }
 }
 
-function unwrap<T extends GrepResult | SearchResult | boolean | NativeHandle>(result: Result<T>): T {
+function unwrap<T>(result: Result<T>): T {
   if (!result.ok) {
     throw new Error(result.error);
   }

@@ -556,7 +556,7 @@ Voir [Sécurité de l'espace de travail](./workspace-safety.md) pour plus de dé
 | `completionReportEnabled` | booléen | `true` | Demandez au modèle d'inclure un rapport d'achèvement concis après les tours d'action terminés |
 | `showCompletionNotification` | booléen | `true` | Afficher la notification du système lorsque la tâche est terminée |
 | `showThinking` | booléen | `true` | Afficher le processus de raisonnement/de pensée du LLM |
-| `terminalBell` | booléen | `true` | Faire sonner la cloche du terminal lorsque la tâche est terminée (affiche le badge sur l'onglet/le dock du terminal) |
+| `terminalBell` | booléen | `false` | Faire sonner la cloche du terminal lorsque la tâche est terminée (affiche le badge sur l'onglet/le dock du terminal) |
 | `checkForUpdates` | booléen | `true` | Rechercher les mises à jour CLI au démarrage |
 | `updateCheckInterval` | numéro | `24` | Heures entre les vérifications de mise à jour (utilise le résultat mis en cache dans un intervalle) |
 
@@ -619,7 +619,7 @@ autohand config set sitrep false
 ```
 ### Cloche du terminal
 
-Lorsque `terminalBell` est activé (par défaut), Autohand fait sonner la cloche du terminal (`\x07`) lorsqu'une tâche est terminée. Cela déclenche :
+Lorsque `terminalBell` est activé, Autohand fait sonner la cloche du terminal (`\x07`) lorsqu'une tâche est terminée. Cela déclenche :
 
 - **Badge sur l'onglet du terminal** - Affiche un indicateur visuel indiquant que le travail est terminé
 - **Rebond de l'icône du Dock** - Attire votre attention lorsque le terminal est en arrière-plan (macOS)

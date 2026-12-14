@@ -6,9 +6,10 @@
  * Terminal window/tab title (OSC 0). Shows the session name and a small
  * marker for its state so the tab strip tells them apart: a braille spinner
  * that moves in step with the status-row spinner while a turn runs, ◐ while
- * the turn waits on you, ✓ once it completed, ✗ when it failed. A failure stays until
- * the next turn starts. In iTerm2 the tab itself is also coloured green,
- * orange, or red through its proprietary tab-colour escape; other terminals
+ * the turn waits on you, ✗ when it failed. Completed turns return to the plain
+ * session title and default tab colour. A failure stays until
+ * the next turn starts. In iTerm2 the tab itself is also coloured
+ * orange or red through its proprietary tab-colour escape; other terminals
  * ignore that sequence, so they get the glyph alone.
  */
 
@@ -19,15 +20,13 @@ export const TERMINAL_TITLE_BASE = 'Autohand Code';
 /** Braille "jumping beans", shared with the status-row spinner so both move together. */
 export const WORKING_SPINNER_FRAMES = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'] as const;
 
-const STATE_MARKERS: Record<Exclude<TerminalTitleState, 'working'>, string> = {
-  idle: '✓',
+const STATE_MARKERS: Record<Exclude<TerminalTitleState, 'working' | 'idle'>, string> = {
   waiting: '◐',
   failed: '✗',
 };
 
 type Rgb = readonly [number, number, number];
-const TAB_COLOURS: Record<Exclude<TerminalTitleState, 'working'>, Rgb> = {
-  idle: [52, 199, 89],
+const TAB_COLOURS: Record<Exclude<TerminalTitleState, 'working' | 'idle'>, Rgb> = {
   waiting: [255, 149, 0],
   failed: [255, 59, 48],
 };
@@ -54,11 +53,13 @@ export function shouldWriteTerminalTitle(argv: readonly string[], isTTY: boolean
 }
 
 export function formatTerminalTitle(name: string | undefined, state: TerminalTitleState, frame = 0): string {
+  const label = name?.trim();
+  const title = label ? `${label} · Autohand` : TERMINAL_TITLE_BASE;
+  if (state === 'idle') return title;
   const marker = state === 'working'
     ? WORKING_SPINNER_FRAMES[Math.abs(frame) % WORKING_SPINNER_FRAMES.length]
     : STATE_MARKERS[state];
-  const label = name?.trim();
-  return label ? `${marker} ${label} · Autohand` : `${marker} ${TERMINAL_TITLE_BASE}`;
+  return `${marker} ${title}`;
 }
 
 /** OSC 0 terminated with ST rather than BEL, so no terminal can mistake a title change for a bell. */
@@ -117,7 +118,7 @@ export class TerminalTitleController {
   }
 
   private apply(): void {
-    this.emitColour(this.state === 'working' ? undefined : TAB_COLOURS[this.state]);
+    this.emitColour(this.state === 'waiting' || this.state === 'failed' ? TAB_COLOURS[this.state] : undefined);
     this.emit(this.getTitle());
   }
 

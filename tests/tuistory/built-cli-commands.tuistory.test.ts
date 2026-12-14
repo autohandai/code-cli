@@ -101,19 +101,21 @@ describe('interactive built CLI Tuistory tests: steering, caret, slash commands,
     await exitInteractive(session);
   });
 
-  it('shows the session name and state in the terminal title and restores it on exit', async () => {
+  it.each([undefined, true])('clears completion markers and respects terminalBell=%s', async terminalBell => {
     const openRouterServer = await createMockOpenRouterServer('TITLE_TURN_COMPLETE', 1_500);
     mockServers.push(openRouterServer);
     const session = await launchInteractive({
+      env: { TERM_PROGRAM: 'iTerm.app' },
       config: {
         openrouter: { baseUrl: openRouterServer.baseUrl },
         agent: { autoMemory: false, sessionRetryLimit: 0 },
-        ui: { promptSuggestions: false, showCompletionNotification: false, terminalBell: false },
+        ui: { promptSuggestions: false, showCompletionNotification: false, terminalBell },
       },
     });
     await waitForComposer(session);
     expect(session.getRawOutput()).toContain('\x1b]0;Autohand Code\x1b\\');
 
+    const lastTitle = () => [...session.getRawOutput().matchAll(/\x1b\]0;([^\x1b\x07]*)\x1b\\/gu)].at(-1)?.[1];
     await session.type('fix the caret after startup');
     await session.waitForText('❯ fix the caret after startup');
     await session.press('enter');
@@ -127,16 +129,22 @@ describe('interactive built CLI Tuistory tests: steering, caret, slash commands,
 
     await session.text({ timeout: 15_000, waitFor: (text) => text.includes('TITLE_TURN_COMPLETE') });
     await waitForComposer(session);
-    await session.text({ timeout: 5_000, waitFor: () => session.getRawOutput().includes('\x1b]0;✓ Fix the caret after startup · Autohand\x1b\\') });
+    await session.text({ timeout: 5_000, waitFor: () => lastTitle() === 'Fix the caret after startup · Autohand' });
+
+    const tabColours = session.getRawOutput().match(/\x1b\]6;[^\x1b]*\x1b\\/gu);
+    expect(tabColours?.at(-1)).toBe('\x1b]6;1;bg;*;default\x1b\\');
 
     await session.type('/rename Caret fix');
     await session.press('enter');
     await session.waitForText('Session renamed to "Caret fix".', { timeout: 10_000 });
-    await session.text({ timeout: 5_000, waitFor: () => session.getRawOutput().includes('\x1b]0;✓ Caret fix · Autohand\x1b\\') });
+    await session.text({ timeout: 5_000, waitFor: () => lastTitle() === 'Caret fix · Autohand' });
 
     await exitInteractive(session);
     const raw = session.getRawOutput();
-    expect(raw.lastIndexOf('\x1b]0;Autohand Code\x1b\\')).toBeGreaterThan(raw.lastIndexOf('✓ Caret fix'));
+    expect(lastTitle()).toBe('Autohand Code');
+    // A BEL terminating an OSC command is separate from an audible bell.
+    const outsideOsc = raw.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/gu, '');
+    expect(outsideOsc.includes('\x07')).toBe(terminalBell === true);
   });
 
   it('runs /init as a background repository read and keeps /init --basic instant', async () => {

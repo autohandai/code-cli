@@ -556,7 +556,7 @@ Tüm ayrıntılar için [Çalışma Alanı Güvenliği](./workspace-safety.md) k
 | `completionReportEnabled` | boole | `true` | Tamamlanan eylem dönüşlerinden sonra modelden kısa bir tamamlanma raporu eklemesini isteyin |
 | `showCompletionNotification` | boole | `true` | Görev tamamlandığında sistem bildirimini göster |
 | `showThinking` | boole | `true` | Yüksek Lisans'ın muhakeme/düşünce sürecini görüntüleyin |
-| `terminalBell` | boole | `true` | Görev tamamlandığında terminal zilini çalın (terminal sekmesinde/dock'ta rozeti gösterir) |
+| `terminalBell` | boole | `false` | Görev tamamlandığında terminal zilini çalın (terminal sekmesinde/dock'ta rozeti gösterir) |
 | `checkForUpdates` | boole | `true` | Başlangıçta CLI güncellemelerini kontrol edin |
 | `updateCheckInterval` | sayı | `24` | Güncelleme kontrolleri arasındaki saatler (aralık dahilinde önbelleğe alınan sonucu kullanır) |
 
@@ -619,7 +619,7 @@ autohand config set sitrep false
 ```
 ### Terminal Zili
 
-`terminalBell` etkinleştirildiğinde (varsayılan), bir görev tamamlandığında Autohand terminal zilini (`\x07`) çalar. Bu şunları tetikler:
+`terminalBell` etkinleştirildiğinde, bir görev tamamlandığında Autohand terminal zilini (`\x07`) çalar. Bu şunları tetikler:
 
 - **Terminal sekmesindeki rozet** - İşin tamamlandığını gösteren görsel bir gösterge gösterir
 - **Dock simgesi geri dönüyor** - Terminal arka plandayken dikkatinizi çeker (macOS)
