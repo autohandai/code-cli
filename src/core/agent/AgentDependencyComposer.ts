@@ -861,6 +861,7 @@ export function initializeAgentDependencies(
     });
 
     host.actionExecutor = new ActionExecutor({
+      rendersDiffInTranscript: () => Boolean(host.inkRenderer),
       runtime,
       files,
       resolveWorkspacePath: (relativePath) => host.resolveWorkspacePath(relativePath),

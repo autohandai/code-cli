@@ -3,6 +3,7 @@
  * Copyright 2026 Autohand AI LLC
  * SPDX-License-Identifier: Apache-2.0
  */
+import { isDiffOutput } from './diffPresentation.js';
 import type { FullScreenMessage } from './ink/fullScreenTranscript.js';
 
 /** One call, as the summary line counts it. */
@@ -65,7 +66,8 @@ export function isBlockedResult(message: FullScreenMessage): boolean {
 }
 
 function isGroupable(message: FullScreenMessage): boolean {
-  return message.role === 'tool' && message.toolOrigin !== 'user' && message.tool !== 'computer_use' && message.calls === undefined;
+  return message.role === 'tool' && message.toolOrigin !== 'user' && message.tool !== 'computer_use'
+    && message.tool !== 'workspace_changes' && !isDiffOutput(message.tool, message.content) && message.calls === undefined;
 }
 
 /**

@@ -13,9 +13,9 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import fse from 'fs-extra';
 import { showModal, showInput, type ModalOption } from '../ui/ink/components/Modal.js';
-import { diffLines } from 'diff';
-import { highlightLine, detectLanguage } from '../ui/syntaxHighlight.js';
-import { getTheme, isThemeInitialized, hexToRgb } from '../ui/theme/index.js';
+import { structuredPatch } from 'diff';
+import { formatDiffRows } from '../ui/diffPresentation.js';
+import { getTheme, isThemeInitialized, loadTheme, getDefaultThemeName } from '../ui/theme/index.js';
 import { addDependency, removeDependency } from '../actions/dependencies.js';
 import { runCommand, type BackgroundProcessCompletion } from '../actions/command.js';
 import type { BackgroundProcessRegistry } from './agent/BackgroundProcessRegistry.js';
@@ -159,6 +159,7 @@ export interface PermissionHookResponse {
 }
 
 export interface ActionExecutorOptions {
+  rendersDiffInTranscript?: () => boolean;
   peerMessaging?: () => PeerClient | undefined;
   resourceCoordinator?: () => ResourceCoordinatorClient | undefined;
   resourceWaitTimeoutMs?: number;
@@ -1566,8 +1567,10 @@ export class ActionExecutor {
           return readSafetyFailure;
         }
 
-        console.log(chalk.cyan(`\n🔧 ${action.path}:`));
-        console.log(chalk.gray('Applying patch...'));
+        if (!this.deps.rendersDiffInTranscript?.()) {
+          console.log(chalk.cyan(`\n🔧 ${action.path}:`));
+          console.log(chalk.gray('Applying patch...'));
+        }
 
         const receipt = await this.files.applyPatch(action.path, patch);
         await this.recordSuccessfulMutation(action.path, receipt);
@@ -2273,7 +2276,7 @@ export class ActionExecutor {
           ? (this.resolveWorkspacePath(action.path), diffFile(this.runtime.workspaceRoot, action.path))
           : diffWorkspace(this.runtime.workspaceRoot);
         // Return colorized diff for display
-        return this.colorizeGitDiff(rawDiff);
+        return this.formatGitDiff(rawDiff);
       }
       case 'git_checkout': {
         if (!action.path) {
@@ -2302,7 +2305,7 @@ export class ActionExecutor {
           paths: action.paths
         });
         // Return colorized diff for display
-        return this.colorizeGitDiff(rawDiff);
+        return this.formatGitDiff(rawDiff);
       }
       case 'git_apply_patch': {
         const patch = this.pickText(action.patch, action.diff);
@@ -4207,73 +4210,18 @@ export class ActionExecutor {
     return bestMatch && bestMatch.score >= 2 ? bestMatch.originalLine : null;
   }
 
-  /**
-   * Colorize raw git diff output with green for additions and red for removals
-   */
-  private colorizeGitDiff(diffOutput: string): string {
-    const useTheme = isThemeInitialized();
-    const theme = useTheme ? getTheme() : null;
-
-    if (!diffOutput || diffOutput === 'No diff') {
-      return theme ? theme.fg('muted', 'No changes') : chalk.gray('No changes');
-    }
-
-    const termWidth = process.stdout.columns || 100;
+  private formatGitDiff(diffOutput: string): string {
+    if (!diffOutput || diffOutput === 'No diff') return 'No changes';
     const lines = diffOutput.split('\n');
-    const colorizedLines: string[] = [];
+    const additions = lines.filter(line => line.startsWith('+') && !line.startsWith('+++ ')).length;
+    const deletions = lines.filter(line => line.startsWith('-') && !line.startsWith('--- ')).length;
+    const preview = this.diffSummary(additions, deletions) + '\n' + diffOutput;
+    return this.deps.rendersDiffInTranscript?.() ? preview : this.renderConsoleDiff(preview);
+  }
 
-    // Stats tracking
-    let additions = 0;
-    let deletions = 0;
-
-    // Get theme colors if available
-    const addedColor = theme?.getColor('diffAdded') || '#4caf50';
-    const removedColor = theme?.getColor('diffRemoved') || '#f44336';
-    const contextColor = theme?.getColor('diffContext') || '#9e9e9e';
-    const accentColor = theme?.getColor('accent') || '#00bcd4';
-
-    // Calculate dim background colors from theme
-    const addedRgb = hexToRgb(addedColor);
-    const removedRgb = hexToRgb(removedColor);
-    const addBgR = addedRgb ? Math.floor(addedRgb.r * 0.15) : 30;
-    const addBgG = addedRgb ? Math.floor(addedRgb.g * 0.2) : 50;
-    const addBgB = addedRgb ? Math.floor(addedRgb.b * 0.15) : 30;
-    const remBgR = removedRgb ? Math.floor(removedRgb.r * 0.25) : 60;
-    const remBgG = removedRgb ? Math.floor(removedRgb.g * 0.15) : 30;
-    const remBgB = removedRgb ? Math.floor(removedRgb.b * 0.15) : 30;
-
-    for (const line of lines) {
-      if (line.startsWith('+++') || line.startsWith('---')) {
-        colorizedLines.push(chalk.bold(line));
-      } else if (line.startsWith('@@')) {
-        colorizedLines.push(chalk.hex(accentColor)(line));
-      } else if (line.startsWith('+')) {
-        additions++;
-        const content = line.slice(1);
-        const prefix = chalk.bgHex(addedColor).black(' + ');
-        const lineContent = chalk.bgRgb(addBgR, addBgG, addBgB)(` ${content} `.padEnd(Math.max(termWidth - 5, content.length + 2)));
-        colorizedLines.push(prefix + lineContent);
-      } else if (line.startsWith('-')) {
-        deletions++;
-        const content = line.slice(1);
-        const prefix = chalk.bgHex(removedColor).white(' - ');
-        const lineContent = chalk.bgRgb(remBgR, remBgG, remBgB)(` ${content} `.padEnd(Math.max(termWidth - 5, content.length + 2)));
-        colorizedLines.push(prefix + lineContent);
-      } else if (line.startsWith('diff --git')) {
-        colorizedLines.push(chalk.bold.hex(accentColor)(line));
-      } else if (line.startsWith('index ') || line.startsWith('new file') || line.startsWith('deleted file')) {
-        colorizedLines.push(chalk.hex(contextColor)(line));
-      } else {
-        colorizedLines.push(chalk.hex(contextColor)('   ') + line);
-      }
-    }
-
-    // Add stats header
-    const addText = additions === 1 ? '1 line' : `${additions} lines`;
-    const delText = deletions === 1 ? '1 line' : `${deletions} lines`;
-    const statsLine = chalk.hex(contextColor)(`  Added ${chalk.hex(addedColor)(addText)}, removed ${chalk.hex(removedColor)(delText)}\n`);
-
-    return statsLine + colorizedLines.join('\n');
+  private diffSummary(additions: number, deletions: number): string {
+    const count = (value: number) => value === 1 ? '1 line' : `${value} lines`;
+    return `  Added ${count(additions)}, removed ${count(deletions)}`;
   }
 
   /**
@@ -4313,181 +4261,40 @@ export class ActionExecutor {
   }
 
   private showDiff(oldContent: string, newContent: string, filePath?: string): void {
-    console.log(this.formatDiffPreview(oldContent, newContent, filePath));
+    if (this.deps.rendersDiffInTranscript?.()) return;
+    console.log(this.renderConsoleDiff(this.formatDiffPreview(oldContent, newContent, filePath), filePath));
     console.log();
   }
 
-  private formatDiffPreview(oldContent: string, newContent: string, filePath?: string): string {
-    const diff = diffLines(oldContent, newContent);
-    const contextLines = 3;
+  private renderConsoleDiff(preview: string, filePath?: string): string {
+    const theme = isThemeInitialized() ? getTheme() : loadTheme(getDefaultThemeName());
+    return formatDiffRows(preview, Math.max(1, (process.stdout.columns ?? 100) - 1), theme, filePath).join('\n');
+  }
 
-    // Detect language for syntax highlighting
-    const lang = filePath ? detectLanguage(filePath) : 'text';
-    const shouldHighlight = lang !== 'text';
-
-    // Check if theme is available
-    const useTheme = isThemeInitialized();
-    const theme = useTheme ? getTheme() : null;
-
-    // Calculate stats
+  private formatDiffPreview(oldContent: string, newContent: string, filePath = ''): string {
+    const { hunks } = structuredPatch(filePath, filePath, oldContent, newContent, '', '', { context: 3 });
     let additions = 0;
     let deletions = 0;
-    for (const part of diff) {
-      const lineCount = part.value.split('\n').filter((l, i, a) => i < a.length - 1 || l !== '').length;
-      if (part.added) additions += lineCount;
-      else if (part.removed) deletions += lineCount;
-    }
-
-    const termWidth = process.stdout.columns || 100;
-
-    // Header with stats using theme colors
-    const addText = additions === 1 ? '1 line' : `${additions} lines`;
-    const delText = deletions === 1 ? '1 line' : `${deletions} lines`;
-    const outputLines: string[] = [];
-    if (theme) {
-      outputLines.push(theme.fg('muted', `  Added ${theme.fg('diffAdded', addText)}, removed ${theme.fg('diffRemoved', delText)}`));
-    } else {
-      outputLines.push(chalk.gray(`  Added ${chalk.green(addText)}, removed ${chalk.red(delText)}`));
-    }
-
-    interface DiffHunk {
-      oldStart: number;
-      newStart: number;
-      changes: Array<{ line: string; type: 'add' | 'remove' | 'context'; oldNum?: number; newNum?: number }>;
-    }
-
-    const hunks: DiffHunk[] = [];
-    let currentHunk: DiffHunk | null = null;
-    let oldLineNum = 1;
-    let newLineNum = 1;
-    let contextBuffer: Array<{ line: string; oldNum: number; newNum: number }> = [];
-
-    for (const part of diff) {
-      const lines = part.value.split('\n').filter((line: string, idx: number, arr: string[]) => {
-        return idx < arr.length - 1 || line !== '';
-      });
-
-      if (!part.added && !part.removed) {
-        if (currentHunk) {
-          const trailing = lines.slice(0, contextLines);
-          for (const line of trailing) {
-            currentHunk.changes.push({ line, type: 'context', oldNum: oldLineNum, newNum: newLineNum });
-            oldLineNum++;
-            newLineNum++;
-          }
-
-          if (lines.length > contextLines * 2) {
-            hunks.push(currentHunk);
-            currentHunk = null;
-            const skipped = lines.length - trailing.length;
-            oldLineNum += skipped - contextLines;
-            newLineNum += skipped - contextLines;
-            contextBuffer = lines.slice(-contextLines).map((line, i) => ({
-              line,
-              oldNum: oldLineNum + i,
-              newNum: newLineNum + i
-            }));
-            oldLineNum += contextLines;
-            newLineNum += contextLines;
-          } else {
-            for (let i = contextLines; i < lines.length; i++) {
-              currentHunk.changes.push({ line: lines[i], type: 'context', oldNum: oldLineNum, newNum: newLineNum });
-              oldLineNum++;
-              newLineNum++;
-            }
-          }
-        } else {
-          contextBuffer = lines.slice(-contextLines).map((line, i) => ({
-            line,
-            oldNum: oldLineNum + lines.length - contextLines + i,
-            newNum: newLineNum + lines.length - contextLines + i
-          }));
-          oldLineNum += lines.length;
-          newLineNum += lines.length;
-        }
-      } else {
-        if (!currentHunk) {
-          currentHunk = {
-            oldStart: contextBuffer.length > 0 ? contextBuffer[0].oldNum : oldLineNum,
-            newStart: contextBuffer.length > 0 ? contextBuffer[0].newNum : newLineNum,
-            changes: contextBuffer.map(c => ({ line: c.line, type: 'context' as const, oldNum: c.oldNum, newNum: c.newNum }))
-          };
-          contextBuffer = [];
-        }
-
-        if (part.added) {
-          for (const line of lines) {
-            currentHunk.changes.push({ line, type: 'add', newNum: newLineNum });
-            newLineNum++;
-          }
-        } else {
-          for (const line of lines) {
-            currentHunk.changes.push({ line, type: 'remove', oldNum: oldLineNum });
-            oldLineNum++;
-          }
-        }
-      }
-    }
-
-    if (currentHunk) {
-      hunks.push(currentHunk);
-    }
-
-    // Render hunks with syntax highlighting and background colors
+    const rows: string[] = [];
     for (const hunk of hunks) {
-      for (const change of hunk.changes) {
-        const lineNum = change.type === 'add' ? change.newNum : change.oldNum;
-        const lineNumStr = String(lineNum || 0).padStart(3);
-
-        // Apply syntax highlighting to the line content
-        const highlighted = shouldHighlight ? highlightLine(change.line, lang) : change.line;
-
-        if (theme) {
-          // Use theme colors
-          const addedColor = theme.getColor('diffAdded');
-          const removedColor = theme.getColor('diffRemoved');
-          const contextColor = theme.getColor('diffContext');
-
-          if (change.type === 'add') {
-            // Green prefix + dim green background for content
-            const addedRgb = hexToRgb(addedColor);
-            const bgR = addedRgb ? Math.floor(addedRgb.r * 0.15) : 30;
-            const bgG = addedRgb ? Math.floor(addedRgb.g * 0.2) : 50;
-            const bgB = addedRgb ? Math.floor(addedRgb.b * 0.15) : 30;
-            const prefix = chalk.bgHex(addedColor).black(` ${lineNumStr} + `);
-            const content = chalk.bgRgb(bgR, bgG, bgB)(` ${highlighted} `.padEnd(Math.max(termWidth - 10, change.line.length + 2)));
-            outputLines.push(prefix + content);
-          } else if (change.type === 'remove') {
-            // Red prefix + dim red background for content
-            const removedRgb = hexToRgb(removedColor);
-            const bgR = removedRgb ? Math.floor(removedRgb.r * 0.25) : 60;
-            const bgG = removedRgb ? Math.floor(removedRgb.g * 0.15) : 30;
-            const bgB = removedRgb ? Math.floor(removedRgb.b * 0.15) : 30;
-            const prefix = chalk.bgHex(removedColor).white(` ${lineNumStr} - `);
-            const content = chalk.bgRgb(bgR, bgG, bgB)(` ${highlighted} `.padEnd(Math.max(termWidth - 10, change.line.length + 2)));
-            outputLines.push(prefix + content);
-          } else {
-            // Context lines
-            outputLines.push(chalk.hex(contextColor)(` ${lineNumStr}   `) + ` ${highlighted}`);
-          }
-        } else {
-          // Fallback to hardcoded chalk colors
-          if (change.type === 'add') {
-            const prefix = chalk.bgGreen.black(` ${lineNumStr} + `);
-            const content = chalk.bgRgb(30, 50, 30)(` ${highlighted} `.padEnd(Math.max(termWidth - 10, change.line.length + 2)));
-            outputLines.push(prefix + content);
-          } else if (change.type === 'remove') {
-            const prefix = chalk.bgRed.white(` ${lineNumStr} - `);
-            const content = chalk.bgRgb(60, 30, 30)(` ${highlighted} `.padEnd(Math.max(termWidth - 10, change.line.length + 2)));
-            outputLines.push(prefix + content);
-          } else {
-            outputLines.push(chalk.gray(` ${lineNumStr}   `) + ` ${highlighted}`);
-          }
+      if (rows.length) rows.push('    ⋮');
+      let oldLine = hunk.oldStart;
+      let newLine = hunk.newStart;
+      for (const line of hunk.lines) {
+        const sign = line[0];
+        if (sign === '\\') {
+          rows.push(line);
+          continue;
         }
+        const number = sign === '-' ? oldLine : newLine;
+        rows.push(` ${String(number).padStart(3)} ${sign}  ${line.slice(1)}`);
+        if (sign !== '+') oldLine++;
+        if (sign !== '-') newLine++;
+        if (sign === '+') additions++;
+        if (sign === '-') deletions++;
       }
     }
-
-    return outputLines.join('\n');
+    return [this.diffSummary(additions, deletions), ...rows].join('\n');
   }
 
   private async activateGoal(result: GoalMutationResult): Promise<void> {

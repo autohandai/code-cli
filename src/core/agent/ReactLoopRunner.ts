@@ -1531,7 +1531,7 @@ export async function runAgentReactLoop(
               visibleWorkspaceChanges?.files.map((file) => normalizeWorkspaceChangePath(file.path)) ?? []
             );
             for (const deferred of deferredDiffResults) {
-              const filePath = getToolCallFilePath(deferred.call);
+              const filePath = getToolCallFilePath(deferred.call, host.runtime.workspaceRoot);
               if (!filePath || !changedPaths.has(filePath)) {
                 renderToolResult(deferred.result, deferred.call, deferred.thought, false);
               }

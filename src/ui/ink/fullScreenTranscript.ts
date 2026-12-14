@@ -1,4 +1,6 @@
 /** @license Apache-2.0 */
+import { formatDiffRows, formatWorkspaceChanges, isDiffOutput } from '../diffPresentation.js';
+import type { Theme } from '../theme/Theme.js';
 import type { Key } from 'ink';
 import { isComputerUseStep } from '../../computer/computerUseOutput.js';
 import stripAnsi from 'strip-ansi';
@@ -140,7 +142,15 @@ function formatToolGroup(group: FullScreenMessage, open: boolean, hints: readonl
   return { lines: [...lines, ''], rowDetails: [...rowDetails, undefined] };
 }
 
-function formatMessage(message: FullScreenMessage, width: number, hint?: DetailsHint): string[] {
+function formatMessage(message: FullScreenMessage, width: number, theme: Theme, hint?: DetailsHint): string[] {
+  if (message.role === 'tool' && message.success !== false) {
+    const diff = message.tool === 'workspace_changes' ? formatWorkspaceChanges(message.content, width, theme, Boolean(hint) && !message.expanded)
+      : isDiffOutput(message.tool, message.content) ? formatDiffRows(message.content, width, theme) : null;
+    if (diff) {
+      const header = message.tool === 'workspace_changes' ? [] : [statusMark(message) + ' ' + toolDisplayLabel(message.tool, 'done')];
+      return [...header, ...withHint(diff, hint), ''];
+    }
+  }
   if (message.role === 'image') return [...(message.preview?.lines ?? [message.content]), ''];
   let text = message.content;
   if (message.role === 'tool' && message.tool === 'computer_use') {
@@ -163,7 +173,9 @@ function formatMessage(message: FullScreenMessage, width: number, hint?: Details
       blocked: isBlockedResult({ role: 'tool', tool: item.tool, success: item.success, content: item.detail ?? item.label }),
     })));
     const rows = items.map(item => `${item.success ? '' : '× '}${item.label}${item.detail ? ` · ${item.detail}` : ''}`);
-    return [...wrapAnsi(summary, width, { hard: true, trim: false }).split('\n'), ...rows.flatMap(row => treeLines([row], width)), ''];
+    return [...wrapAnsi(summary, width, { hard: true, trim: false }).split('\n'), ...items.flatMap((item, index) => item.detail && item.success && isDiffOutput(item.tool, item.detail)
+      ? [...treeLines([item.label], width), ...formatDiffRows(item.detail, width, theme)]
+      : treeLines([rows[index]!], width)), ''];
   }
   else if (message.role === 'thinking') text = `Thinking · ${text}`;
   const lines = [...wrapAnsi(text, width, { hard: true, trim: false }).split('\n'), ''];
@@ -176,6 +188,7 @@ export class FullScreenTranscript {
   private entries: Entry[] = [];
   private cache = new WeakMap<ChatLogMessage, FormattedMessage>();
   private width = 0;
+  private theme?: Theme;
   private offset = 0;
   private following = true;
   private newActivity = false;
@@ -211,7 +224,7 @@ export class FullScreenTranscript {
     const groupId = located?.entry.message.groupId;
     if (!located || groupId === undefined || located.row !== 0) return false;
     if (!this.openGroups.delete(groupId)) this.openGroups.add(groupId);
-    this.update(this.lastMessages, this.width);
+    if (this.theme) this.update(this.lastMessages, this.width, this.theme);
     return true;
   }
 
@@ -312,7 +325,7 @@ export class FullScreenTranscript {
     return false;
   }
 
-  update(messages: readonly FullScreenMessage[], width: number): void {
+  update(messages: readonly FullScreenMessage[], width: number, theme: Theme): void {
     width = Math.max(1, width);
     const oldIndex = this.entries.findIndex(entry => entry.end > this.offset);
     const previousEnd = oldIndex > 0 ? this.entries[oldIndex - 1].end : 0;
@@ -324,6 +337,10 @@ export class FullScreenTranscript {
       (previousLast && nextLast && previousLast.content !== nextLast.content))) this.newActivity = true;
     const first = this.entries[0]?.message;
     if (first && (!messages[0] || first.role !== messages[0].role || !messages[0].content.startsWith(first.content))) this.follow();
+    if (theme !== this.theme) {
+      this.cache = new WeakMap();
+      this.theme = theme;
+    }
     if (width !== this.width) {
       this.cache = new WeakMap();
       this.width = width;
@@ -345,7 +362,7 @@ export class FullScreenTranscript {
       let formatted = this.cache.get(message);
       if (!formatted || formatted.signature !== signature) {
         const group = hints ? formatToolGroup(message, open, hints, width) : undefined;
-        const lines = group?.lines ?? formatMessage(message, width, hint);
+        const lines = group?.lines ?? formatMessage(message, width, theme, hint);
         const plainLines = lines.map(line => stripAnsi(line).toLocaleLowerCase());
         let rowEnd = 0;
         formatted = {

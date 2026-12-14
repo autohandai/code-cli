@@ -62,7 +62,9 @@ export type DerivedColorToken =
   | 'composerBorder'
   | 'selectionText'
   | 'selectionBg'
-  | 'commandAccent';
+  | 'commandAccent'
+  | 'diffAddedBg'
+  | 'diffRemovedBg';
 
 /** Every token a resolved theme provides. */
 export type ColorToken = CoreColorToken | DerivedColorToken;
@@ -128,6 +130,8 @@ export interface ThemeColors {
   // Optional (fall back per DERIVED_COLOR_TOKENS)
   /** Composer top and bottom rules. Defaults to borderAccent. */
   composerBorder?: ColorValue;
+  diffAddedBg?: ColorValue;
+  diffRemovedBg?: ColorValue;
   /** Text of the selected row in pickers and dropdowns. Defaults to accent. */
   selectionText?: ColorValue;
   /** Background of the selected row. Defaults to none (no fill). */
@@ -227,6 +231,8 @@ export const COLOR_TOKENS: readonly CoreColorToken[] = [
  */
 export const DERIVED_COLOR_TOKENS: Readonly<Record<DerivedColorToken, CoreColorToken | null>> = {
   composerBorder: 'borderAccent',
+  diffAddedBg: 'toolSuccessBg',
+  diffRemovedBg: 'toolErrorBg',
   selectionText: 'accent',
   selectionBg: null,
   commandAccent: null,

@@ -33,6 +33,7 @@ import {
   type ContextTokenDisplay,
 } from './AgentUI.js';
 import type { GoalEditRequest } from './GoalPanel.js';
+import { hasWorkspaceDiffDetails } from '../diffPresentation.js';
 import type { LiveCommandEntry, ToolOutputEntry, ToolOutputBatchEntry, ToolOutputItem, BatchToolItem } from './ToolOutput.js';
 import type { SlashCommand } from '../../core/slashCommandTypes.js';
 import type { ResolvedKeybindings } from '../../keybindings/profiles.js';
@@ -1155,7 +1156,9 @@ export class InkRenderer {
   }
 
   addWorkspaceChanges(changeSet: WorkspaceChangeSet): void {
-    this.addToolOutput('workspace_changes', true, serializeWorkspaceChangeSet(changeSet));
+    const output = serializeWorkspaceChangeSet(changeSet);
+    const expandable = hasWorkspaceDiffDetails(changeSet, (process.stdout.columns ?? 80) - 1);
+    this.addToolOutput('workspace_changes', true, output, undefined, expandable ? output : undefined);
   }
 
   /**

@@ -1,3 +1,5 @@
+import path from 'node:path';
+import { extractPatchTarget } from '../../utils/patchValidator.js';
 import { TODO_ACTIVITY_STATE_PATH } from './TurnTodos.js';
 import type { AgentAction, ToolCallRequest, ToolExecutionResult } from '../../types.js';
 import { stripAnsiCodes } from '../../ui/displayUtils.js';
@@ -176,9 +178,10 @@ export function excludeInternalTaskStateChanges(changeSet: WorkspaceChangeSet): 
   return files.length === changeSet.files.length ? changeSet : { ...changeSet, files };
 }
 
-export function getToolCallFilePath(call: ToolCallRequest | undefined): string | null {
-  const pathValue = getStringArg(call?.args, 'path') ?? getStringArg(call?.args, 'file_path');
-  if (pathValue) return normalizeWorkspaceChangePath(pathValue);
+export function getToolCallFilePath(call: ToolCallRequest | undefined, workspaceRoot: string): string | null {
+  const pathValue = getStringArg(call?.args, 'path') ?? getStringArg(call?.args, 'file_path')
+    ?? (call?.tool === 'apply_patch' && typeof call.args?.patch === 'string' ? extractPatchTarget(call.args.patch) : undefined);
+  if (pathValue) return normalizeWorkspaceChangePath(path.relative(workspaceRoot, path.resolve(workspaceRoot, pathValue)));
   if (call?.tool === 'add_dependency' || call?.tool === 'remove_dependency') return 'package.json';
   return null;
 }

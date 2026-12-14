@@ -5,15 +5,12 @@
  */
 import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Text, measureElement, useBoxMetrics, useStdout, useInput, type DOMElement } from 'ink';
-import { parsePatch } from 'diff';
 import wrapAnsi from 'wrap-ansi';
 import { useTheme } from '../theme/ThemeContext.js';
-import type { ResolvedColors } from '../theme/types.js';
-import { hexToRgb } from '../theme/Theme.js';
+import { formatDiffRows, formatWorkspaceChanges, isDiffOutput } from '../diffPresentation.js';
 import { renderTerminalMarkdown } from '../../core/immediateCommandRouter.js';
 import { stripAnsiCodes } from '../displayUtils.js';
 import { hiddenLineCount } from '../toolOutput.js';
-import { parseWorkspaceChangeSet } from '../../core/agent/WorkspaceChangeCapture.js';
 import { TodoListOutput } from './TodoListOutput.js';
 import { TeamTaskListOutput } from './TeamTaskListOutput.js';
 import { ComputerUseProgress } from './ComputerUseProgress.js';
@@ -36,7 +33,7 @@ const TEAM_TASK_TOOLS = new Set([
  * Shared by the live and <Static> renderers so a tool only has to be routed once.
  * Returns null when the tool has no dedicated panel.
  */
-function specialToolRenderer(tool: string, output: string, success: boolean): React.ReactElement | null {
+function specialToolRenderer(tool: string, output: string, success: boolean, expandable: boolean): React.ReactElement | null {
   if (tool === 'computer_use') {
     try {
       const steps: unknown = JSON.parse(output);
@@ -44,7 +41,7 @@ function specialToolRenderer(tool: string, output: string, success: boolean): Re
     } catch { return null; }
   }
   if (tool === 'workspace_changes') {
-    return <WorkspaceChangesOutput output={output} />;
+    return <WorkspaceChangesOutput output={output} compact={expandable} />;
   }
   if (tool === 'todo_write') {
     return <TodoListOutput output={output} />;
@@ -105,308 +102,21 @@ function getLines(text: string): string[] {
   return normalized ? normalized.split('\n') : [];
 }
 
-function isDiffTool(tool: string): boolean {
-  return tool === 'git_diff' || tool === 'git_diff_range' || tool === 'apply_patch';
-}
-
-function getNumberedDiffMarker(line: string): '+' | '-' | null {
-  const marker = line.trimStart().match(/^\d+\s+([+-])\s/u)?.[1];
-  return marker === '+' || marker === '-' ? marker : null;
-}
-
-function getDiffLineColor(
-  line: string,
-  colors: ResolvedColors
-): string {
-  const trimmed = line.trimStart();
-  const numberedMarker = getNumberedDiffMarker(line);
-
-  if ((trimmed.startsWith('+') && !trimmed.startsWith('+++')) || numberedMarker === '+') {
-    return colors.diffAdded;
-  }
-  if ((trimmed.startsWith('-') && !trimmed.startsWith('---')) || numberedMarker === '-') {
-    return colors.diffRemoved;
-  }
-  if (
-    trimmed.startsWith('@@') ||
-    trimmed.startsWith('diff --git') ||
-    trimmed.startsWith('index ') ||
-    trimmed.startsWith('---') ||
-    trimmed.startsWith('+++')
-  ) {
-    return colors.accent;
-  }
-  return colors.diffContext;
-}
-
-function foregroundAnsi(color: string): string {
-  if (!color) {
-    return '';
-  }
-
-  const rgb = color.startsWith('#') ? hexToRgb(color) : null;
-  if (rgb) {
-    return `\x1b[38;2;${rgb.r};${rgb.g};${rgb.b}m`;
-  }
-
-  const index = Number(color);
-  if (Number.isInteger(index) && index >= 0 && index <= 255) {
-    return `\x1b[38;5;${index}m`;
-  }
-
-  return '';
-}
-
-function backgroundAnsi(color: string): string {
-  if (!color) return '';
-  const rgb = color.startsWith('#') ? hexToRgb(color) : null;
-  if (rgb) {
-    return `\x1b[48;2;${rgb.r};${rgb.g};${rgb.b}m`;
-  }
-  const index = Number(color);
-  return Number.isInteger(index) && index >= 0 && index <= 255
-    ? `\x1b[48;5;${index}m`
-    : '';
-}
-
-function applyForeground(color: string, text: string): string {
-  const ansi = foregroundAnsi(color);
-  return ansi ? `${ansi}${text}\x1b[39m` : text;
-}
-
-function applyDiffBackground(
-  background: string,
-  text: string,
-  foreground?: 'black' | 'white'
-): string {
-  const backgroundCode = backgroundAnsi(background);
-  if (!backgroundCode) return text;
-  const foregroundCode = foreground === 'black'
-    ? '\x1b[30m'
-    : foreground === 'white'
-      ? '\x1b[37m'
-      : '';
-  return `${backgroundCode}${foregroundCode}${text}\x1b[39m\x1b[49m`;
-}
-
-function renderDiffStatsLine(line: string, colors: ResolvedColors): string | null {
-  const match = line.trim().match(/^Added (.+), removed (.+)$/);
-  if (!match) {
-    return null;
-  }
-
-  return [
-    applyForeground(colors.diffContext, '  Added '),
-    applyForeground(colors.diffAdded, match[1]),
-    applyForeground(colors.diffContext, ', removed '),
-    applyForeground(colors.diffRemoved, match[2]),
-  ].join('');
-}
-
-function renderDiffGutter(
-  marker: string,
-  line: string,
-  color: string
-): string {
-  return applyForeground(color, `  ${marker} ${line || ' '}`);
-}
-
-function renderThemedDiffLine(line: string, colors: ResolvedColors): string {
-  const statsLine = renderDiffStatsLine(line, colors);
-  if (statsLine) {
-    return statsLine;
-  }
-
-  const trimmed = line.trimStart();
-  const numberedMarker = getNumberedDiffMarker(line);
-
-  if (trimmed.startsWith('diff --git')) {
-    return renderDiffGutter('┌', line, colors.accent);
-  }
-  if (trimmed.startsWith('@@')) {
-    return renderDiffGutter('├', line, colors.accent);
-  }
-  if (
-    trimmed.startsWith('index ') ||
-    trimmed.startsWith('new file') ||
-    trimmed.startsWith('deleted file') ||
-    trimmed.startsWith('---') ||
-    trimmed.startsWith('+++')
-  ) {
-    return renderDiffGutter('│', line, colors.accent);
-  }
-  if ((trimmed.startsWith('+') && !trimmed.startsWith('+++')) || numberedMarker === '+') {
-    return renderDiffGutter('│', line, colors.diffAdded);
-  }
-  if ((trimmed.startsWith('-') && !trimmed.startsWith('---')) || numberedMarker === '-') {
-    return renderDiffGutter('│', line, colors.diffRemoved);
-  }
-
-  return renderDiffGutter('│', line, getDiffLineColor(line, colors));
-}
-
-export function ThemedDiffOutput({ output }: { output: string }) {
-  const { colors } = useTheme();
-  const plainLines = getLines(stripAnsiCodes(output));
-
-  return (
-    <Box flexDirection="column">
-      {plainLines.map((line, index) => (
-        <Text key={`${index}-${line}`}>{renderThemedDiffLine(line, colors)}</Text>
-      ))}
-    </Box>
-  );
-}
-
-function workspaceChangeLabel(kind: 'added' | 'modified' | 'deleted'): string {
-  switch (kind) {
-    case 'added':
-      return 'Added';
-    case 'deleted':
-      return 'Deleted';
-    case 'modified':
-      return 'Edited';
-  }
-}
-
-interface NumberedDiffRow {
-  type: 'add' | 'remove' | 'context' | 'separator';
-  content: string;
-  lineNumber?: number;
-}
-
-function parseNumberedDiffRows(patch: string): NumberedDiffRow[] | null {
-  try {
-    const parsed = parsePatch(patch);
-    const rows: NumberedDiffRow[] = [];
-    let renderedHunks = 0;
-
-    for (const file of parsed) {
-      for (const hunk of file.hunks) {
-        if (renderedHunks > 0) {
-          rows.push({ type: 'separator', content: '' });
-        }
-        renderedHunks += 1;
-        let oldLine = hunk.oldStart;
-        let newLine = hunk.newStart;
-
-        for (const line of hunk.lines) {
-          const marker = line[0];
-          const content = line.slice(1);
-          if (marker === '+') {
-            rows.push({ type: 'add', content, lineNumber: newLine });
-            newLine += 1;
-          } else if (marker === '-') {
-            rows.push({ type: 'remove', content, lineNumber: oldLine });
-            oldLine += 1;
-          } else if (marker === ' ') {
-            rows.push({ type: 'context', content, lineNumber: newLine });
-            oldLine += 1;
-            newLine += 1;
-          }
-        }
-      }
-    }
-
-    return rows.length > 0 ? rows : null;
-  } catch {
-    return null;
-  }
-}
-
-function dimDiffBackground(color: string, type: 'add' | 'remove'): string {
-  const rgb = color.startsWith('#') ? hexToRgb(color) : null;
-  if (!rgb) return type === 'add' ? '#1e321e' : '#3c1e1e';
-  const factors = type === 'add'
-    ? { red: 0.15, green: 0.2, blue: 0.15 }
-    : { red: 0.25, green: 0.15, blue: 0.15 };
-  const toHex = (value: number) => Math.floor(value).toString(16).padStart(2, '0');
-  return `#${toHex(rgb.r * factors.red)}${toHex(rgb.g * factors.green)}${toHex(rgb.b * factors.blue)}`;
-}
-
-function NumberedWorkspaceDiff({ patch }: { patch: string }) {
-  const { colors } = useTheme();
+export function ThemedDiffOutput({ output, inset = 0 }: { output: string; inset?: number }) {
+  const { theme } = useTheme();
   const { stdout } = useStdout();
-  const rows = useMemo(() => parseNumberedDiffRows(patch), [patch]);
-
-  if (!rows) {
-    return <ThemedDiffOutput output={patch} />;
-  }
-
-  const lineNumberWidth = Math.max(
-    3,
-    ...rows.map((row) => String(row.lineNumber ?? '').length)
-  );
-  const columns = stdout?.columns ?? process.stdout.columns ?? 100;
-  const contentWidth = Math.max(20, columns - lineNumberWidth - 6);
-  const addedBackground = dimDiffBackground(colors.diffAdded, 'add');
-  const removedBackground = dimDiffBackground(colors.diffRemoved, 'remove');
-
-  return (
-    <Box flexDirection="column">
-      {rows.map((row, index) => {
-        if (row.type === 'separator') {
-          return <Text key={`separator-${index}`} color={colors.muted}>  {'⋮'.padStart(lineNumberWidth)}</Text>;
-        }
-
-        const lineNumber = String(row.lineNumber ?? '').padStart(lineNumberWidth);
-        if (row.type === 'context') {
-          return (
-            <Box key={`context-${index}`}>
-              <Text color={colors.diffContext}>{` ${lineNumber}   `}</Text>
-              <Text wrap="truncate"> {row.content}</Text>
-            </Box>
-          );
-        }
-
-        const isAdded = row.type === 'add';
-        const marker = isAdded ? '+' : '-';
-        const markerBackground = isAdded ? colors.diffAdded : colors.diffRemoved;
-        const contentBackground = isAdded ? addedBackground : removedBackground;
-        const content = ` ${row.content} `.padEnd(contentWidth);
-        return (
-          <Box key={`${row.type}-${index}`}>
-            <Text>{applyDiffBackground(markerBackground, ` ${lineNumber} ${marker} `, isAdded ? 'black' : 'white')}</Text>
-            <Text wrap="truncate">{applyDiffBackground(contentBackground, content)}</Text>
-          </Box>
-        );
-      })}
-    </Box>
-  );
+  const width = Math.max(1, (stdout.columns ?? 80) - inset - 1);
+  return <Text>{formatDiffRows(output, width, theme).join('\n')}</Text>;
 }
 
-export function WorkspaceChangesOutput({ output }: { output: string }) {
-  const { colors } = useTheme();
-  const changeSet = parseWorkspaceChangeSet(output);
-
-  if (!changeSet) {
-    return <Text color={colors.toolOutput}>{renderTerminalMarkdown(output)}</Text>;
-  }
-
-  return (
-    <Box flexDirection="column" marginBottom={1}>
-      {changeSet.files.map((file) => (
-        <Box key={`${file.kind}-${file.path}`} flexDirection="column" marginBottom={1}>
-          <Box>
-            <Text color={colors.muted}>• </Text>
-            <Text bold>{workspaceChangeLabel(file.kind)} {file.path}</Text>
-            {file.binary ? (
-              <Text color={colors.muted}> (binary)</Text>
-            ) : (
-              <>
-                <Text color={colors.diffAdded}> (+{file.additions ?? 0}</Text>
-                <Text color={colors.diffRemoved}> -{file.deletions ?? 0})</Text>
-              </>
-            )}
-          </Box>
-          {file.patch ? <NumberedWorkspaceDiff patch={file.patch} /> : null}
-        </Box>
-      ))}
-      {changeSet.omittedFiles > 0 ? (
-        <Text color={colors.muted}>  +{changeSet.omittedFiles} more changed files</Text>
-      ) : null}
-    </Box>
-  );
+export function WorkspaceChangesOutput({ output, compact = false }: { output: string; compact?: boolean }) {
+  const { theme } = useTheme();
+  const { stdout } = useStdout();
+  const rows = formatWorkspaceChanges(output, Math.max(1, (stdout.columns ?? 80) - 1), theme, compact);
+  return <Box flexDirection="column" marginBottom={1}>
+    <Text>{rows?.join('\n') ?? renderTerminalMarkdown(output)}</Text>
+    {compact && <Text>{theme.fg('muted', 'Ctrl+O expand')}</Text>}
+  </Box>;
 }
 
 function getCollapsedLiveCommandViews(
@@ -490,7 +200,7 @@ function ToolOutputComponent({ entry }: ToolOutputProps) {
 
   const renderedOutput = output ? renderTerminalMarkdown(output) : '';
 
-  const special = specialToolRenderer(tool, output, success);
+  const special = specialToolRenderer(tool, output, success, Boolean(entry.expandedOutput));
   if (special) {
     return special;
   }
@@ -505,7 +215,7 @@ function ToolOutputComponent({ entry }: ToolOutputProps) {
       </Box>
       {output && (
         success ? (
-          isDiffTool(tool)
+          isDiffOutput(tool, output)
             ? <ThemedDiffOutput output={output} />
             : <Text color={colors.toolOutput}>{renderedOutput}</Text>
         ) : (
@@ -529,16 +239,19 @@ export interface ExpandedToolOutputProps extends ToolOutputProps {
 }
 
 export function ExpandedToolOutput({ entry, terminalRows = 24, terminalColumns = 80 }: ExpandedToolOutputProps) {
-  const { colors } = useTheme();
+  const { colors, theme } = useTheme();
   const [offset, setOffset] = useState(0);
   const pageSize = Math.max(1, Math.min(40, Math.floor(terminalRows / 2) - 3, terminalRows - 16));
   const lines = useMemo(() => {
     const plain = stripAnsiCodes(entry.expandedOutput ?? '');
-    const styled = isDiffTool(entry.tool)
-      ? getLines(plain).map(line => renderThemedDiffLine(line, colors)).join('\n')
-      : plain;
-    return wrapAnsi(styled, Math.max(1, terminalColumns - 1), { hard: true, trim: false }).split('\n');
-  }, [entry.expandedOutput, entry.tool, colors, terminalColumns]);
+    const width = Math.max(1, terminalColumns - 1);
+    if (entry.tool === 'workspace_changes') {
+      const rows = formatWorkspaceChanges(plain, width, theme);
+      if (rows) return rows;
+    }
+    return isDiffOutput(entry.tool, plain) ? formatDiffRows(plain, width, theme)
+      : wrapAnsi(plain, width, { hard: true, trim: false }).split('\n');
+  }, [entry.expandedOutput, entry.tool, theme, terminalColumns]);
   const lastPageOffset = Math.floor((lines.length - 1) / pageSize) * pageSize;
   const start = Math.min(Math.floor(offset / pageSize) * pageSize, lastPageOffset);
 
@@ -598,7 +311,7 @@ function ToolOutputBatchStaticComponent({ entry }: { entry: ToolOutputBatchEntry
         return (
           <Box key={`${group.tool}-${gi}`} flexDirection="column">
             {visible.map((item, ii) => {
-              const shouldRenderDiffDetail = item.detail && isDiffTool(item.tool);
+              const shouldRenderDiffDetail = item.detail && isDiffOutput(item.tool, item.detail);
               return (
                 <Box key={`${item.label}-${ii}`} flexDirection="column">
                   <Box>
@@ -613,7 +326,7 @@ function ToolOutputBatchStaticComponent({ entry }: { entry: ToolOutputBatchEntry
                   </Box>
                   {shouldRenderDiffDetail && (
                     <Box marginLeft={4}>
-                      <ThemedDiffOutput output={item.detail ?? ''} />
+                      <ThemedDiffOutput inset={4} output={item.detail ?? ''} />
                     </Box>
                   )}
                 </Box>

@@ -180,7 +180,10 @@ export function validateAndMergeTheme(partial: Partial<ThemeDefinition>, themeNa
   return {
     name,
     vars: { ...darkTheme.vars, ...partial.vars },
-    colors: { ...darkTheme.colors, ...partial.colors } as ThemeColors,
+    colors: {
+      ...Object.fromEntries(COLOR_TOKENS.map(token => [token, darkTheme.colors[token]])),
+      ...partial.colors,
+    } as ThemeColors,
   };
 }
 

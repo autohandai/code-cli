@@ -8,6 +8,7 @@
  */
 import chalk from 'chalk';
 import path from 'node:path';
+import type { Theme } from './theme/Theme.js';
 import { getTheme, isThemeInitialized } from './theme/index.js';
 
 // Language detection by file extension
@@ -232,10 +233,9 @@ function tokenize(code: string, language: string): Token[] {
 /**
  * Apply colors to tokens using theme colors
  */
-function colorToken(token: Token): string {
+function colorToken(token: Token, theme?: Theme): string {
   // Use theme colors if available, otherwise fall back to chalk
-  if (isThemeInitialized()) {
-    const theme = getTheme();
+  if (theme) {
     switch (token.type) {
       case 'keyword':
         return theme.fg('syntaxKeyword', token.value);
@@ -254,7 +254,7 @@ function colorToken(token: Token): string {
       case 'punctuation':
         return theme.fg('syntaxPunctuation', token.value);
       default:
-        return token.value;
+        return theme.fg('text', token.value);
     }
   }
 
@@ -284,9 +284,9 @@ function colorToken(token: Token): string {
 /**
  * Highlight a single line of code
  */
-export function highlightLine(line: string, language: string): string {
+export function highlightLine(line: string, language: string, theme = isThemeInitialized() ? getTheme() : undefined): string {
   const tokens = tokenize(line, language);
-  return tokens.map(colorToken).join('');
+  return tokens.map(token => colorToken(token, theme)).join('');
 }
 
 /**

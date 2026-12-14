@@ -108,7 +108,7 @@ export function FullScreenFrame({ model, messages, footer, workspaceRoot, rows, 
   const directory = workspaceRoot ?? process.cwd();
   const home = os.homedir();
   const displayDirectory = directory === home ? '~' : directory.startsWith(home + path.sep) ? `~${directory.slice(home.length)}` : directory;
-  useMemo(() => model.update(messages, width), [model, messages, width]);
+  useMemo(() => model.update(messages, width, theme), [model, messages, width, theme]);
   model.focusDetails(detailsId);
   const view = model.view(Math.max(1, bodyHeight));
   // Until the footer is measured the body height is a guess, not rows the footer gave back.
