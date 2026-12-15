@@ -3,10 +3,11 @@
  * @license Apache-2.0
  */
 
+import type { ClientSurface } from '../clientSurface.js';
 import type { SessionUsageMetadata } from '../session/types.js';
 
 /** Client type identifier for telemetry events */
-export type ClientType = 'cli' | 'vscode' | 'zed' | 'unknown';
+export type ClientType = 'cli' | ClientSurface | 'unknown';
 
 export type TelemetryEventType =
   | 'session_start'
