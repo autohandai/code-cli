@@ -1,0 +1,7 @@
+{
+  "name": "shop",
+  "private": true,
+  "workspaces": ["packages/*"],
+  "engines": { "node": ">=22" },
+  "devDependencies": { "turbo": "^2.0.0" }
+}

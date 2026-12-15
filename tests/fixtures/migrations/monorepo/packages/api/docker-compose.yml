@@ -1,0 +1,7 @@
+services:
+  api:
+    build: .
+  db:
+    image: postgres:15
+  cache:
+    image: redis:7

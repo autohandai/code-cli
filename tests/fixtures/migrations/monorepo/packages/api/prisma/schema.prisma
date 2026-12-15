@@ -1,0 +1,22 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Customer {
+  id     Int     @id @default(autoincrement())
+  email  String  @unique
+  name   String?
+  orders Order[]
+
+  @@map("customers")
+}
+
+model Order {
+  id         Int      @id @default(autoincrement())
+  customerId Int
+  total      Decimal
+  customer   Customer @relation(fields: [customerId], references: [id])
+
+  @@index([customerId])
+}
