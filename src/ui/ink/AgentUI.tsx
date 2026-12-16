@@ -436,10 +436,182 @@ const BRACKETED_PASTE_END = '\x1b[201~';
 const INK_HOME_KEY_INPUTS = new Set(['\x1b[H', '\x1bOH', '\x1b[1~', '\x1b[7~']);
 const INK_END_KEY_INPUTS = new Set(['\x1b[F', '\x1bOF', '\x1b[4~', '\x1b[8~']);
 
-interface ChatHistoryItem {
+export interface ChatHistoryItem {
   index: number;
   key: string;
   message: ChatLogMessage;
+}
+
+export interface FullScreenHistory {
+  messages: FullScreenMessage[];
+  detailsIndexById: Map<string, number>;
+}
+
+export interface FullScreenTailInput {
+  liveCommandItems: readonly LiveCommandEntry[];
+  thinking: string | null;
+  isWorking: boolean;
+  streamingResponse?: string | null;
+  chatIncludesFinalResponse: boolean;
+  finalResponse: string | null;
+  computerUseSteps?: readonly ComputerUseStep[];
+  notifications: readonly string[];
+}
+
+const EMPTY_FULL_SCREEN_DETAILS_IDS = new Map<string, string>();
+const EMPTY_FULL_SCREEN_MESSAGES: FullScreenMessage[] = [];
+const EMPTY_FULL_SCREEN_HISTORY: FullScreenHistory = {
+  messages: EMPTY_FULL_SCREEN_MESSAGES,
+  detailsIndexById: new Map<string, number>(),
+};
+
+export function buildFullScreenDetailsIds(
+  toolOutputItems: readonly ToolOutputItem[],
+): Map<string, string> {
+  const detailsIds = new Map<string, string>();
+  for (const item of toolOutputItems) {
+    if (item.type !== 'batch' && item.expandedOutput) {
+      detailsIds.set(`${item.tool}\u0000${item.expandedOutput}`, item.id);
+    }
+  }
+  return detailsIds;
+}
+
+export function buildFullScreenHistory(params: {
+  chatHistoryItems: readonly ChatHistoryItem[];
+  chatIncludesToolOutput: boolean;
+  toolOutputItems: readonly ToolOutputItem[];
+  detailsIds: ReadonlyMap<string, string>;
+  expandableChatMessages: WeakMap<ChatLogMessage, FullScreenMessage>;
+}): FullScreenHistory {
+  const {
+    chatHistoryItems,
+    chatIncludesToolOutput,
+    toolOutputItems,
+    detailsIds,
+    expandableChatMessages,
+  } = params;
+  const messages: FullScreenMessage[] = [];
+  const detailsIndexById = new Map<string, number>();
+
+  for (const { message } of chatHistoryItems) {
+    const detailsId = message.role === 'tool' && message.expandedOutput
+      ? detailsIds.get(`${message.tool}\u0000${message.expandedOutput}`)
+      : undefined;
+    let entry: FullScreenMessage;
+    if (!detailsId) {
+      entry = message;
+    } else {
+      const known = expandableChatMessages.get(message);
+      if (known?.detailsId === detailsId) {
+        entry = known;
+      } else {
+        entry = { ...message, detailsId };
+        expandableChatMessages.set(message, entry);
+      }
+    }
+    const index = messages.length;
+    messages.push(entry);
+    if (entry.detailsId !== undefined) {
+      detailsIndexById.set(entry.detailsId, index);
+    }
+  }
+
+  if (!chatIncludesToolOutput) {
+    for (const item of toolOutputItems) {
+      const entry: FullScreenMessage = item.type === 'batch'
+        ? { role: 'tool_batch', content: '', groups: item.groups, success: item.allSuccess }
+        : {
+            role: 'tool',
+            tool: item.tool,
+            content: item.output,
+            success: item.success,
+            ...(item.interrupted ? { interrupted: true } : {}),
+            ...(item.expandedOutput ? { detailsId: item.id } : {}),
+          };
+      const index = messages.length;
+      messages.push(entry);
+      if (entry.detailsId !== undefined) {
+        detailsIndexById.set(entry.detailsId, index);
+      }
+    }
+  }
+
+  return { messages, detailsIndexById };
+}
+
+export function buildFullScreenTail(input: FullScreenTailInput): FullScreenMessage[] {
+  const messages: FullScreenMessage[] = [];
+  for (const item of input.liveCommandItems) {
+    const { stdoutView, stderrView } = getLiveCommandViews(item);
+    const output = [...stdoutView.lines, ...(stderrView.lines.length > 0 ? ['stderr', ...stderrView.lines] : [])];
+    const hint = item.isExpanded ? 'Ctrl+O collapse' : 'Ctrl+O expand';
+    messages.push({
+      role: 'tool_call',
+      tool: `Running ${item.command}`,
+      detailsId: item.id,
+      content: [hint, ...(output.length > 0 ? output : ['No output yet'])].join('\n'),
+    });
+  }
+  if (input.thinking) {
+    messages.push({ role: 'thinking', content: input.thinking });
+  }
+  if (input.isWorking && input.streamingResponse) {
+    messages.push({ role: 'assistant', content: input.streamingResponse });
+  }
+  if (!input.chatIncludesFinalResponse && !input.isWorking && input.finalResponse) {
+    messages.push({ role: 'assistant', content: input.finalResponse });
+  }
+  if (input.computerUseSteps?.length) {
+    messages.push({ role: 'tool', tool: 'computer_use', content: JSON.stringify(input.computerUseSteps) });
+  }
+  for (const notification of input.notifications) {
+    messages.push({ role: 'notification', content: notification });
+  }
+  return messages;
+}
+
+export function assembleFullScreenMessages(
+  history: FullScreenHistory,
+  tail: readonly FullScreenMessage[],
+  expandedDetailsMessage: FullScreenMessage | undefined,
+): FullScreenMessage[] {
+  if (tail.length === 0 && !expandedDetailsMessage) {
+    return history.messages;
+  }
+  const messages = tail.length > 0
+    ? [...history.messages, ...tail]
+    : [...history.messages];
+  if (expandedDetailsMessage) {
+    // Details take the place of the result they belong to, so opening and closing them leaves
+    // the rest of the transcript where the reader had it.
+    const targetId = expandedDetailsMessage.detailsId;
+    let index = -1;
+    if (targetId !== undefined) {
+      for (let i = tail.length - 1; i >= 0; i--) {
+        if (tail[i]?.detailsId === targetId) {
+          index = history.messages.length + i;
+          break;
+        }
+      }
+      if (index < 0) {
+        index = history.detailsIndexById.get(targetId) ?? -1;
+      }
+    } else {
+      for (let i = messages.length - 1; i >= 0; i--) {
+        if (messages[i]?.detailsId === undefined) {
+          index = i;
+          break;
+        }
+      }
+    }
+    if (index >= 0) {
+      messages[index] = expandedDetailsMessage;
+    } else {
+      messages.push(expandedDetailsMessage);
+    }
+  }
+  return messages;
 }
 
 interface MarkdownDiffSegment {
@@ -3041,49 +3213,53 @@ export function AgentUI({
     expanded: true,
     content: expandedToolOutput.expandedOutput,
   } : undefined, [expandedToolOutput]);
-  const fullScreenMessages = useMemo(() => {
-    if (!fullScreenTranscript) return [];
-    const detailsIds = new Map<string, string>();
-    for (const item of toolOutputItems) {
-      if (item.type !== 'batch' && item.expandedOutput) detailsIds.set(`${item.tool}\u0000${item.expandedOutput}`, item.id);
-    }
-    const messages: FullScreenMessage[] = chatHistoryItems.map(({ message }) => {
-      const detailsId = message.role === 'tool' && message.expandedOutput
-        ? detailsIds.get(`${message.tool}\u0000${message.expandedOutput}`)
-        : undefined;
-      if (!detailsId) return message;
-      const known = expandableChatMessages.current.get(message);
-      if (known?.detailsId === detailsId) return known;
-      const expandable = { ...message, detailsId };
-      expandableChatMessages.current.set(message, expandable);
-      return expandable;
-    });
-    if (!chatIncludesToolOutput) for (const item of toolOutputItems) {
-      messages.push(item.type === 'batch'
-        ? { role: 'tool_batch', content: '', groups: item.groups, success: item.allSuccess }
-        : { role: 'tool', tool: item.tool, content: item.output, success: item.success, ...(item.interrupted ? { interrupted: true } : {}), ...(item.expandedOutput ? { detailsId: item.id } : {}) });
-    }
-    for (const item of liveCommandItems) {
-      const { stdoutView, stderrView } = getLiveCommandViews(item);
-      const output = [...stdoutView.lines, ...(stderrView.lines.length > 0 ? ['stderr', ...stderrView.lines] : [])];
-      const hint = item.isExpanded ? 'Ctrl+O collapse' : 'Ctrl+O expand';
-      messages.push({ role: 'tool_call', tool: `Running ${item.command}`, detailsId: item.id,
-        content: [hint, ...(output.length > 0 ? output : ['No output yet'])].join('\n') });
-    }
-    if (state.thinking) messages.push({ role: 'thinking', content: state.thinking });
-    if (state.isWorking && state.streamingResponse) messages.push({ role: 'assistant', content: state.streamingResponse });
-    if (!chatIncludesFinalResponse && !state.isWorking && state.finalResponse) messages.push({ role: 'assistant', content: state.finalResponse });
-    if (state.computerUseSteps?.length) messages.push({ role: 'tool', tool: 'computer_use', content: JSON.stringify(state.computerUseSteps) });
-    for (const notification of state.notifications) messages.push({ role: 'notification', content: notification });
-    if (expandedDetailsMessage) {
-      // Details take the place of the result they belong to, so opening and closing them leaves
-      // the rest of the transcript where the reader had it.
-      const index = messages.map(message => message.detailsId).lastIndexOf(expandedDetailsMessage.detailsId);
-      if (index >= 0) messages[index] = expandedDetailsMessage;
-      else messages.push(expandedDetailsMessage);
-    }
-    return messages;
-  }, [expandedDetailsMessage, fullScreenTranscript, chatHistoryItems, chatIncludesToolOutput, toolOutputItems, liveCommandItems, state.thinking, state.isWorking, state.streamingResponse, chatIncludesFinalResponse, state.finalResponse, state.computerUseSteps, state.notifications]);
+  const fullScreenDetailsIds = useMemo(
+    () => (fullScreenTranscript ? buildFullScreenDetailsIds(toolOutputItems) : EMPTY_FULL_SCREEN_DETAILS_IDS),
+    [fullScreenTranscript, toolOutputItems],
+  );
+  const fullScreenHistory = useMemo(
+    () => (fullScreenTranscript
+      ? buildFullScreenHistory({
+          chatHistoryItems,
+          chatIncludesToolOutput,
+          toolOutputItems,
+          detailsIds: fullScreenDetailsIds,
+          expandableChatMessages: expandableChatMessages.current,
+        })
+      : EMPTY_FULL_SCREEN_HISTORY),
+    [fullScreenTranscript, fullScreenDetailsIds, chatHistoryItems, chatIncludesToolOutput, toolOutputItems],
+  );
+  const fullScreenTail = useMemo(
+    () => (fullScreenTranscript
+      ? buildFullScreenTail({
+          liveCommandItems,
+          thinking: state.thinking,
+          isWorking: state.isWorking,
+          streamingResponse: state.streamingResponse,
+          chatIncludesFinalResponse,
+          finalResponse: state.finalResponse,
+          computerUseSteps: state.computerUseSteps,
+          notifications: state.notifications,
+        })
+      : EMPTY_FULL_SCREEN_MESSAGES),
+    [
+      fullScreenTranscript,
+      liveCommandItems,
+      state.thinking,
+      state.isWorking,
+      state.streamingResponse,
+      chatIncludesFinalResponse,
+      state.finalResponse,
+      state.computerUseSteps,
+      state.notifications,
+    ],
+  );
+  const fullScreenMessages = useMemo(
+    () => (fullScreenTranscript
+      ? assembleFullScreenMessages(fullScreenHistory, fullScreenTail, expandedDetailsMessage)
+      : EMPTY_FULL_SCREEN_MESSAGES),
+    [fullScreenTranscript, fullScreenHistory, fullScreenTail, expandedDetailsMessage],
+  );
 
   // In full-screen mode these views sit behind the frame's left gutter and get that much less room.
   const panelColumns = fullScreenTranscript && windowSize.columns !== undefined ? windowSize.columns - FULL_SCREEN_GUTTER : windowSize.columns;
