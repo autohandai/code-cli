@@ -596,18 +596,7 @@ function mapInkKeyToTextBufferKey(input: string, key: InkKey): TextBufferKeyInfo
 }
 
 export function getTextBufferCursorOffset(buffer: TextBuffer): number {
-  const lines = buffer.getLines();
-  const row = buffer.getCursorRow();
-  const col = buffer.getCursorCol();
-  let offset = 0;
-
-  for (let i = 0; i < row; i++) {
-    offset += lines[i]?.length ?? 0;
-    offset += 1;
-  }
-
-  const cursorLine = lines[row] ?? '';
-  return offset + Array.from(cursorLine).slice(0, col).join('').length;
+  return buffer.getCursorOffset();
 }
 
 const COMPOSER_TRIGGER_CHARS = new Set(['/', '@', '$', '!', '#', ':']);

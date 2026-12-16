@@ -56,6 +56,12 @@ export class TextBuffer {
   private layoutDirty = true;
   /** Visual row offset for viewport scrolling. */
   private scrollRow = 0;
+  /** Monotonic revision incremented on cursor or content changes. */
+  private revision = 0;
+  /** Cached UTF-16 cursor offset within `getText()` for the current revision. */
+  private cachedCursorOffset: number | null = null;
+  /** Cached joined text for the current content revision. */
+  private cachedText: string | null = null;
 
   constructor(viewportWidth: number, viewportHeight: number, initialText?: string) {
     this.viewportWidth = viewportWidth;
@@ -100,12 +106,40 @@ export class TextBuffer {
     return this.lines.length;
   }
 
+  /** Returns the monotonic revision number incremented on cursor or content changes. */
+  getRevision(): number {
+    return this.revision;
+  }
+
+  /**
+   * Returns the cursor's UTF-16 code-unit offset within `getText()`.
+   * Cached for the current buffer revision.
+   */
+  getCursorOffset(): number {
+    if (this.cachedCursorOffset !== null) {
+      return this.cachedCursorOffset;
+    }
+
+    let offset = 0;
+    for (let i = 0; i < this.cursorRow; i++) {
+      offset += this.lines[i]!.length + 1;
+    }
+    offset += cpToStrIndex(this.lines[this.cursorRow]!, this.cursorCol);
+
+    this.cachedCursorOffset = offset;
+    return offset;
+  }
+
   /** Returns all lines joined with `\n`. Empty single-line buffer returns `''`. */
   getText(): string {
-    if (this.lines.length === 1 && this.lines[0] === '') {
-      return '';
+    if (this.cachedText !== null) {
+      return this.cachedText;
     }
-    return this.lines.join('\n');
+    this.cachedText =
+      this.lines.length === 1 && this.lines[0] === ''
+        ? ''
+        : this.lines.join('\n');
+    return this.cachedText;
   }
 
   /** Returns `true` when the buffer holds no text (single empty line). */
@@ -128,8 +162,11 @@ export class TextBuffer {
     const lineLen = cpLen(this.lines[row]!);
     col = Math.max(0, Math.min(col, lineLen));
 
-    this.cursorRow = row;
-    this.cursorCol = col;
+    if (this.cursorRow !== row || this.cursorCol !== col) {
+      this.cursorRow = row;
+      this.cursorCol = col;
+      this.markStateChanged(false);
+    }
     this.ensureCursorVisible();
   }
 
@@ -142,9 +179,11 @@ export class TextBuffer {
     this.preferredCol = null;
     if (this.cursorCol > 0) {
       this.cursorCol--;
+      this.markStateChanged(false);
     } else if (this.cursorRow > 0) {
       this.cursorRow--;
       this.cursorCol = cpLen(this.lines[this.cursorRow]!);
+      this.markStateChanged(false);
     }
   }
 
@@ -154,9 +193,11 @@ export class TextBuffer {
     const lineLen = cpLen(this.lines[this.cursorRow]!);
     if (this.cursorCol < lineLen) {
       this.cursorCol++;
+      this.markStateChanged(false);
     } else if (this.cursorRow < this.lines.length - 1) {
       this.cursorRow++;
       this.cursorCol = 0;
+      this.markStateChanged(false);
     }
   }
 
@@ -180,8 +221,12 @@ export class TextBuffer {
     const clampedVisCol = Math.min(this.preferredCol, stringWidth(targetVisLine));
 
     const [logRow, logStrCol] = visualToLogical(layout, targetVisRow, clampedVisCol);
-    this.cursorRow = logRow;
-    this.cursorCol = strToCpIndex(this.lines[logRow]!, logStrCol);
+    const nextCol = strToCpIndex(this.lines[logRow]!, logStrCol);
+    if (this.cursorRow !== logRow || this.cursorCol !== nextCol) {
+      this.cursorRow = logRow;
+      this.cursorCol = nextCol;
+      this.markStateChanged(false);
+    }
     this.ensureCursorVisible();
   }
 
@@ -205,8 +250,12 @@ export class TextBuffer {
     const clampedVisCol = Math.min(this.preferredCol, stringWidth(targetVisLine));
 
     const [logRow, logStrCol] = visualToLogical(layout, targetVisRow, clampedVisCol);
-    this.cursorRow = logRow;
-    this.cursorCol = strToCpIndex(this.lines[logRow]!, logStrCol);
+    const nextCol = strToCpIndex(this.lines[logRow]!, logStrCol);
+    if (this.cursorRow !== logRow || this.cursorCol !== nextCol) {
+      this.cursorRow = logRow;
+      this.cursorCol = nextCol;
+      this.markStateChanged(false);
+    }
     this.ensureCursorVisible();
   }
 
@@ -223,14 +272,14 @@ export class TextBuffer {
       if (this.cursorRow > 0) {
         this.cursorRow--;
         this.cursorCol = cpLen(this.lines[this.cursorRow]!);
+        this.markStateChanged(false);
       }
       return;
     }
 
     const line = this.lines[this.cursorRow]!;
-    const codePoints = Array.from(line);
     // Convert code-point cursor to string index for segmenter
-    const strCursor = codePoints.slice(0, this.cursorCol).join('').length;
+    const strCursor = cpToStrIndex(line, this.cursorCol);
 
     const segmenter = new Intl.Segmenter(undefined, { granularity: 'word' });
     const segments = Array.from(segmenter.segment(line));
@@ -243,11 +292,10 @@ export class TextBuffer {
       }
     }
 
-    if (target !== null) {
-      // Convert string index back to code-point index
-      this.cursorCol = strToCpIndex(line, target.index);
-    } else {
-      this.cursorCol = 0;
+    const nextCol = target !== null ? strToCpIndex(line, target.index) : 0;
+    if (this.cursorCol !== nextCol) {
+      this.cursorCol = nextCol;
+      this.markStateChanged(false);
     }
 
     this.ensureCursorVisible();
@@ -269,13 +317,13 @@ export class TextBuffer {
       if (this.cursorRow < this.lines.length - 1) {
         this.cursorRow++;
         this.cursorCol = 0;
+        this.markStateChanged(false);
       }
       return;
     }
 
-    const codePoints = Array.from(line);
     // Convert code-point cursor to string index for segmenter
-    const strCursor = codePoints.slice(0, this.cursorCol).join('').length;
+    const strCursor = cpToStrIndex(line, this.cursorCol);
 
     const segmenter = new Intl.Segmenter(undefined, { granularity: 'word' });
     const segments = Array.from(segmenter.segment(line));
@@ -284,27 +332,41 @@ export class TextBuffer {
     for (const seg of segments) {
       const segEnd = seg.index + seg.segment.length;
       if (seg.isWordLike && segEnd > strCursor) {
-        this.cursorCol = strToCpIndex(line, segEnd);
+        const nextCol = strToCpIndex(line, segEnd);
+        if (this.cursorCol !== nextCol) {
+          this.cursorCol = nextCol;
+          this.markStateChanged(false);
+        }
         this.ensureCursorVisible();
         return;
       }
     }
 
     // No word found after cursor — move to end of line
-    this.cursorCol = lineLen;
+    if (this.cursorCol !== lineLen) {
+      this.cursorCol = lineLen;
+      this.markStateChanged(false);
+    }
     this.ensureCursorVisible();
   }
 
   /** Moves cursor to the start of the current line. */
   moveHome(): void {
     this.preferredCol = null;
-    this.cursorCol = 0;
+    if (this.cursorCol !== 0) {
+      this.cursorCol = 0;
+      this.markStateChanged(false);
+    }
   }
 
   /** Moves cursor to the end of the current line. */
   moveEnd(): void {
     this.preferredCol = null;
-    this.cursorCol = cpLen(this.lines[this.cursorRow]!);
+    const lineLen = cpLen(this.lines[this.cursorRow]!);
+    if (this.cursorCol !== lineLen) {
+      this.cursorCol = lineLen;
+      this.markStateChanged(false);
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -354,6 +416,7 @@ export class TextBuffer {
       this.cursorCol = cpLen(insertLines[insertLines.length - 1]!);
     }
 
+    this.markStateChanged(true);
     this.ensureCursorVisible();
   }
 
@@ -371,6 +434,7 @@ export class TextBuffer {
       const line = this.lines[this.cursorRow]!;
       this.lines[this.cursorRow] = cpSlice(line, 0, this.cursorCol - 1) + cpSlice(line, this.cursorCol);
       this.cursorCol--;
+      this.markStateChanged(true);
     } else if (this.cursorRow > 0) {
       // Merge current line with previous line
       const prevLine = this.lines[this.cursorRow - 1]!;
@@ -379,6 +443,7 @@ export class TextBuffer {
       this.lines.splice(this.cursorRow, 1);
       this.cursorRow--;
       this.cursorCol = prevLen;
+      this.markStateChanged(true);
     }
 
     this.ensureCursorVisible();
@@ -399,10 +464,12 @@ export class TextBuffer {
     if (this.cursorCol < lineLen) {
       // Delete one code point at cursor
       this.lines[this.cursorRow] = cpSlice(line, 0, this.cursorCol) + cpSlice(line, this.cursorCol + 1);
+      this.markStateChanged(true);
     } else if (this.cursorRow < this.lines.length - 1) {
       // Merge next line into current line
       this.lines[this.cursorRow] = line + this.lines[this.cursorRow + 1]!;
       this.lines.splice(this.cursorRow + 1, 1);
+      this.markStateChanged(true);
     }
 
     this.ensureCursorVisible();
@@ -421,10 +488,12 @@ export class TextBuffer {
     if (this.cursorCol < lineLen) {
       // Delete from cursor to end of line
       this.lines[this.cursorRow] = cpSlice(line, 0, this.cursorCol);
+      this.markStateChanged(true);
     } else if (this.cursorRow < this.lines.length - 1) {
       // At end of line — merge with next line
       this.lines[this.cursorRow] = line + this.lines[this.cursorRow + 1]!;
       this.lines.splice(this.cursorRow + 1, 1);
+      this.markStateChanged(true);
     }
 
     this.ensureCursorVisible();
@@ -442,6 +511,7 @@ export class TextBuffer {
     if (this.cursorCol > 0) {
       this.lines[this.cursorRow] = cpSlice(line, this.cursorCol);
       this.cursorCol = 0;
+      this.markStateChanged(true);
     }
 
     this.ensureCursorVisible();
@@ -477,6 +547,7 @@ export class TextBuffer {
     this.lines[this.cursorRow] = chars.slice(0, i).join('') + after;
     this.cursorCol = i;
 
+    this.markStateChanged(true);
     this.ensureCursorVisible();
   }
 
@@ -491,8 +562,11 @@ export class TextBuffer {
     const lineLen = cpLen(this.lines[row]!);
     col = Math.max(0, Math.min(col, lineLen));
 
-    this.cursorRow = row;
-    this.cursorCol = col;
+    if (this.cursorRow !== row || this.cursorCol !== col) {
+      this.cursorRow = row;
+      this.cursorCol = col;
+      this.markStateChanged(false);
+    }
     this.preferredCol = null;
     this.ensureCursorVisible();
   }
@@ -513,6 +587,7 @@ export class TextBuffer {
       this.cursorCol = cpLen(this.lines[this.cursorRow]!);
     }
 
+    this.markStateChanged(true);
     this.ensureCursorVisible();
   }
 
@@ -578,8 +653,16 @@ export class TextBuffer {
   }
 
   // ---------------------------------------------------------------------------
-  // Private: scroll management
+  // Private: state revision & scroll management
   // ---------------------------------------------------------------------------
+
+  private markStateChanged(contentChanged: boolean): void {
+    this.revision++;
+    this.cachedCursorOffset = null;
+    if (contentChanged) {
+      this.cachedText = null;
+    }
+  }
 
   /**
    * Adjusts `scrollRow` so the visual cursor is within the visible viewport.
@@ -613,9 +696,21 @@ function normalizeNewlines(text: string): string {
  * string-index-based column tracking.
  */
 function cpToStrIndex(s: string, cpCol: number): number {
-  const codePoints = Array.from(s);
-  const clamped = Math.min(cpCol, codePoints.length);
-  return codePoints.slice(0, clamped).join('').length;
+  if (cpCol <= 0) return 0;
+  let idx = 0;
+  let cp = 0;
+  const len = s.length;
+  while (idx < len && cp < cpCol) {
+    const code = s.charCodeAt(idx);
+    if (code >= 0xd800 && code <= 0xdbff && idx + 1 < len) {
+      const next = s.charCodeAt(idx + 1);
+      idx += next >= 0xdc00 && next <= 0xdfff ? 2 : 1;
+    } else {
+      idx += 1;
+    }
+    cp++;
+  }
+  return idx;
 }
 
 /**

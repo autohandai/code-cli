@@ -68,11 +68,13 @@ describe('AgentUI syncInputFromBuffer reuse in immediate mention detection', () 
     await wait(30);
 
     let postInsertGetTextCalls = 0;
+    let postInsertGetCursorOffsetCalls = 0;
     let postInsertGetLinesCalls = 0;
     let trackingPostInsert = false;
 
     const origInsert = TextBuffer.prototype.insert;
     const origGetText = TextBuffer.prototype.getText;
+    const origGetCursorOffset = TextBuffer.prototype.getCursorOffset;
     const origGetLines = TextBuffer.prototype.getLines;
 
     vi.spyOn(TextBuffer.prototype, 'insert').mockImplementation(function (this: TextBuffer, text: string) {
@@ -88,6 +90,13 @@ describe('AgentUI syncInputFromBuffer reuse in immediate mention detection', () 
       return origGetText.call(this);
     });
 
+    vi.spyOn(TextBuffer.prototype, 'getCursorOffset').mockImplementation(function (this: TextBuffer) {
+      if (trackingPostInsert) {
+        postInsertGetCursorOffsetCalls += 1;
+      }
+      return origGetCursorOffset.call(this);
+    });
+
     vi.spyOn(TextBuffer.prototype, 'getLines').mockImplementation(function (this: TextBuffer) {
       if (trackingPostInsert) {
         postInsertGetLinesCalls += 1;
@@ -98,16 +107,19 @@ describe('AgentUI syncInputFromBuffer reuse in immediate mention detection', () 
     // Single character edit triggering immediate mention detection
     stdin.write('@');
     expect(postInsertGetTextCalls).toBe(1);
-    expect(postInsertGetLinesCalls).toBe(1);
+    expect(postInsertGetCursorOffsetCalls).toBe(1);
+    expect(postInsertGetLinesCalls).toBe(0);
 
     // Second character edit continuing the mention query
     trackingPostInsert = false;
     postInsertGetTextCalls = 0;
+    postInsertGetCursorOffsetCalls = 0;
     postInsertGetLinesCalls = 0;
 
     stdin.write('a');
     expect(postInsertGetTextCalls).toBe(1);
-    expect(postInsertGetLinesCalls).toBe(1);
+    expect(postInsertGetCursorOffsetCalls).toBe(1);
+    expect(postInsertGetLinesCalls).toBe(0);
   });
 
   it('reuses exact UTF-16 offset after emoji for immediate mention detection and Tab acceptance', async () => {
@@ -151,11 +163,13 @@ describe('AgentUI syncInputFromBuffer reuse in immediate mention detection', () 
     await wait(20);
 
     let postInsertGetTextCalls = 0;
+    let postInsertGetCursorOffsetCalls = 0;
     let postInsertGetLinesCalls = 0;
     let trackingPostInsert = false;
 
     const origInsert = TextBuffer.prototype.insert;
     const origGetText = TextBuffer.prototype.getText;
+    const origGetCursorOffset = TextBuffer.prototype.getCursorOffset;
     const origGetLines = TextBuffer.prototype.getLines;
 
     vi.spyOn(TextBuffer.prototype, 'insert').mockImplementation(function (this: TextBuffer, text: string) {
@@ -167,6 +181,10 @@ describe('AgentUI syncInputFromBuffer reuse in immediate mention detection', () 
       if (trackingPostInsert) postInsertGetTextCalls += 1;
       return origGetText.call(this);
     });
+    vi.spyOn(TextBuffer.prototype, 'getCursorOffset').mockImplementation(function (this: TextBuffer) {
+      if (trackingPostInsert) postInsertGetCursorOffsetCalls += 1;
+      return origGetCursorOffset.call(this);
+    });
     vi.spyOn(TextBuffer.prototype, 'getLines').mockImplementation(function (this: TextBuffer) {
       if (trackingPostInsert) postInsertGetLinesCalls += 1;
       return origGetLines.call(this);
@@ -174,7 +192,8 @@ describe('AgentUI syncInputFromBuffer reuse in immediate mention detection', () 
 
     stdin.write('@ind');
     expect(postInsertGetTextCalls).toBe(1);
-    expect(postInsertGetLinesCalls).toBe(1);
+    expect(postInsertGetCursorOffsetCalls).toBe(1);
+    expect(postInsertGetLinesCalls).toBe(0);
 
     vi.restoreAllMocks();
 
