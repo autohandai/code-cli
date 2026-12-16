@@ -8,9 +8,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'fs-extra';
 import os from 'node:os';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import { execFile, type ChildProcess } from 'node:child_process';
 import { promisify } from 'node:util';
-import { WorkspaceFileCollector } from '../../../src/core/agent/WorkspaceFileCollector.js';
+import {
+  GIT_LS_FILES_BATCH_SIZE,
+  GitFileListStreamParser,
+  WorkspaceFileCollector,
+} from '../../../src/core/agent/WorkspaceFileCollector.js';
 import type { GitIgnoreParser } from '../../../src/utils/gitIgnore.js';
 
 const execFileAsync = promisify(execFile);
@@ -23,6 +28,7 @@ interface Deferred<T> {
 }
 
 interface CollectorInternals {
+  spawnGitLsFiles: (workspaceRoot: string) => ChildProcess;
   gitLsFiles: (
     workspaceRoot: string,
     ignoreFilter: GitIgnoreParser,
@@ -43,6 +49,24 @@ interface CollectorInternals {
   ) => Promise<string[]>;
 }
 
+interface FakeGitProcess {
+  proc: ChildProcess;
+  emitter: EventEmitter;
+  stdout: EventEmitter;
+  kill: ReturnType<typeof vi.fn>;
+}
+
+function createFakeGitProcess(): FakeGitProcess {
+  const emitter = new EventEmitter();
+  const stdout = new EventEmitter();
+  const kill = vi.fn().mockReturnValue(true);
+  const proc = Object.assign(emitter, {
+    stdout,
+    kill,
+  }) as unknown as ChildProcess;
+  return { proc, emitter, stdout, kill };
+}
+
 function createDeferred<T>(): Deferred<T> {
   let resolve!: (value: T) => void;
   let reject!: (reason?: unknown) => void;
@@ -53,9 +77,11 @@ function createDeferred<T>(): Deferred<T> {
   return { promise, resolve, reject };
 }
 
-function createIgnoreFilter(): GitIgnoreParser {
+function createIgnoreFilter(
+  predicate: (file: string) => boolean = () => false,
+): GitIgnoreParser {
   return {
-    isIgnored: () => false,
+    isIgnored: predicate,
   } as unknown as GitIgnoreParser;
 }
 
@@ -71,6 +97,7 @@ async function createGitWorkspace(prefix: string): Promise<string> {
 }
 
 afterEach(async () => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   await Promise.all([...new Set(tempRoots.splice(0))].map((root) => fs.remove(root)));
 });
@@ -280,5 +307,226 @@ describe('WorkspaceFileCollector', () => {
 
     expect(await collector.collectWorkspaceFiles()).toEqual(['after-rejection.ts']);
     expect(runSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('decodes multi-byte UTF-8 filenames split across stdout chunk boundaries', async () => {
+    const collector = new WorkspaceFileCollector('/repo-utf8', createIgnoreFilter());
+    const fake = createFakeGitProcess();
+    vi.spyOn(asInternals(collector), 'spawnGitLsFiles').mockReturnValue(fake.proc);
+
+    const pending = asInternals(collector).gitLsFiles(
+      '/repo-utf8',
+      createIgnoreFilter(),
+      Date.now() + 5_000,
+    );
+
+    const payload = Buffer.from(
+      'src/café.ts\nsrc/日本語/モジュール.ts\nsrc/🚀-launch.ts\nsrc/final-ünicode.ts',
+      'utf8',
+    );
+    // Split directly inside multi-byte UTF-8 code points (2-byte, 3-byte, and 4-byte).
+    const splitPoints = [
+      Buffer.from('src/caf', 'utf8').length + 1, // mid 'é' (2 bytes)
+      Buffer.from('src/café.ts\nsrc/日', 'utf8').length + 1, // mid '本' (3 bytes)
+      Buffer.from('src/café.ts\nsrc/日本語/モジュール.ts\nsrc/', 'utf8').length + 2, // mid '🚀' (4 bytes)
+      Buffer.from('src/café.ts\nsrc/日本語/モジュール.ts\nsrc/🚀-launch.ts\nsrc/final-', 'utf8').length + 1, // mid 'ü' at EOF without trailing newline
+    ];
+
+    let offset = 0;
+    for (const end of splitPoints) {
+      fake.stdout.emit('data', payload.subarray(offset, end));
+      offset = end;
+    }
+    fake.stdout.emit('data', payload.subarray(offset));
+    fake.emitter.emit('close', 0);
+
+    await expect(pending).resolves.toEqual([
+      'src/café.ts',
+      'src/日本語/モジュール.ts',
+      'src/🚀-launch.ts',
+      'src/final-ünicode.ts',
+    ]);
+    expect(fake.stdout.listenerCount('data')).toBe(0);
+    expect(fake.emitter.listenerCount('close')).toBe(0);
+    // Only killAfter's once('error') release listener remains after a clean close.
+    expect(fake.emitter.listenerCount('error')).toBeLessThanOrEqual(1);
+  });
+
+  it('handles CRLF and LF line endings split across chunk boundaries and trims blank lines', async () => {
+    const collector = new WorkspaceFileCollector('/repo-crlf', createIgnoreFilter());
+    const fake = createFakeGitProcess();
+    vi.spyOn(asInternals(collector), 'spawnGitLsFiles').mockReturnValue(fake.proc);
+
+    const pending = asInternals(collector).gitLsFiles(
+      '/repo-crlf',
+      createIgnoreFilter(),
+      Date.now() + 5_000,
+    );
+
+    fake.stdout.emit('data', Buffer.from('  src/first.ts  \r', 'utf8'));
+    fake.stdout.emit('data', Buffer.from('\n\r\n   \nsrc/second.ts\r', 'utf8'));
+    fake.stdout.emit('data', Buffer.from('\nsrc/third.ts\nsrc/fourth.ts\r', 'utf8'));
+    fake.emitter.emit('close', 0);
+
+    await expect(pending).resolves.toEqual([
+      'src/first.ts',
+      'src/second.ts',
+      'src/third.ts',
+      'src/fourth.ts',
+    ]);
+  });
+
+  it('preserves exact ordering and ignore filtering across bounded batches', async () => {
+    const ignored = new Set<string>();
+    const expected: string[] = [];
+    const lines: string[] = [];
+    const totalFiles = GIT_LS_FILES_BATCH_SIZE * 2 + 17;
+
+    for (let i = 0; i < totalFiles; i += 1) {
+      const file = `src/dir-${String(i % 7)}/file-${String(i).padStart(4, '0')}.ts`;
+      lines.push(file);
+      if (i % 5 === 0) {
+        ignored.add(file);
+      } else {
+        expected.push(file);
+      }
+    }
+
+    const filter = createIgnoreFilter((file) => ignored.has(file));
+    const collector = new WorkspaceFileCollector('/repo-batch', filter);
+    const fake = createFakeGitProcess();
+    vi.spyOn(asInternals(collector), 'spawnGitLsFiles').mockReturnValue(fake.proc);
+
+    const pending = asInternals(collector).gitLsFiles(
+      '/repo-batch',
+      filter,
+      Date.now() + 5_000,
+    );
+
+    // Emit all lines in one large chunk to exercise multiple bounded batch flushes inside a single data event.
+    fake.stdout.emit('data', Buffer.from(`${lines.join('\n')}\n`, 'utf8'));
+    fake.emitter.emit('close', 0);
+
+    await expect(pending).resolves.toEqual(expected);
+
+    // Also verify small explicit batchSize on GitFileListStreamParser directly.
+    const seenOrder: string[] = [];
+    const smallBatchParser = new GitFileListStreamParser(
+      createIgnoreFilter((file) => {
+        seenOrder.push(file);
+        return file.endsWith('.ignore');
+      }),
+      2,
+    );
+    smallBatchParser.push(Buffer.from('a.ts\nb.ignore\nc.ts\nd.ts\ne.ignore\nf.ts', 'utf8'));
+    expect(smallBatchParser.finish()).toEqual(['a.ts', 'c.ts', 'd.ts', 'f.ts']);
+    expect(seenOrder).toEqual(['a.ts', 'b.ignore', 'c.ts', 'd.ts', 'e.ignore', 'f.ts']);
+  });
+
+  it('keeps only complete lines on timeout, kills git, and detaches listeners', async () => {
+    vi.useFakeTimers();
+    const filter = createIgnoreFilter((file) => file === 'ignored.ts');
+    const collector = new WorkspaceFileCollector('/repo-timeout', filter);
+    const fake = createFakeGitProcess();
+    vi.spyOn(asInternals(collector), 'spawnGitLsFiles').mockReturnValue(fake.proc);
+
+    const pending = asInternals(collector).gitLsFiles(
+      '/repo-timeout',
+      filter,
+      Date.now() + 100,
+    );
+
+    // Emit complete lines followed by an unterminated line ending with CR and an incomplete UTF-8 sequence.
+    fake.stdout.emit('data', Buffer.from('a.ts\r\nignored.ts\nb.ts\npartial-cr.ts\r', 'utf8'));
+    // Note: partial-cr.ts has no \n yet, so it must NOT be published on timeout.
+    vi.advanceTimersByTime(100);
+
+    const result = await pending;
+    expect(result).toEqual(['a.ts', 'b.ts']);
+    expect(fake.kill).toHaveBeenCalledWith('SIGKILL');
+    expect(fake.stdout.listenerCount('data')).toBe(0);
+    // gitLsFiles detached its own close/error listeners; only killAfter's once() listeners remain.
+    expect(fake.emitter.listenerCount('close')).toBeLessThanOrEqual(1);
+    expect(fake.emitter.listenerCount('error')).toBeLessThanOrEqual(1);
+
+    // Late chunks and close after timeout must not mutate the resolved list.
+    fake.stdout.emit('data', Buffer.from('\nlate.ts\n', 'utf8'));
+    fake.emitter.emit('close', 0);
+    expect(result).toEqual(['a.ts', 'b.ts']);
+    expect(fake.emitter.listenerCount('close')).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('drops incomplete UTF-8 trailing bytes on timeout without corrupting complete lines', async () => {
+    vi.useFakeTimers();
+    const collector = new WorkspaceFileCollector('/repo-utf8-timeout', createIgnoreFilter());
+    const fake = createFakeGitProcess();
+    vi.spyOn(asInternals(collector), 'spawnGitLsFiles').mockReturnValue(fake.proc);
+
+    const pending = asInternals(collector).gitLsFiles(
+      '/repo-utf8-timeout',
+      createIgnoreFilter(),
+      Date.now() + 50,
+    );
+
+    const validPrefix = Buffer.from('ok-café.ts\npartial-', 'utf8');
+    const truncatedEmoji = Buffer.from([0xf0, 0x9f]); // first 2 bytes of 🚀
+    fake.stdout.emit('data', Buffer.concat([validPrefix, truncatedEmoji]));
+
+    vi.advanceTimersByTime(50);
+
+    await expect(pending).resolves.toEqual(['ok-café.ts']);
+    expect(fake.kill).toHaveBeenCalledWith('SIGKILL');
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('returns empty and falls back to walkWorkspace on non-zero exit even after partial stdout', async () => {
+    vi.useFakeTimers();
+    const filter = createIgnoreFilter();
+    const collector = new WorkspaceFileCollector('/repo-fail', filter);
+    const fake = createFakeGitProcess();
+    vi.spyOn(asInternals(collector), 'spawnGitLsFiles').mockReturnValue(fake.proc);
+    const walkSpy = vi
+      .spyOn(asInternals(collector), 'walkWorkspace')
+      .mockImplementation(async (_root, _cur, _ignore, acc) => {
+        acc.push('walked-fallback.ts');
+      });
+
+    const collectionPromise = collector.collectWorkspaceFiles();
+
+    fake.stdout.emit('data', Buffer.from('partial-before-failure.ts\n', 'utf8'));
+    fake.emitter.emit('close', 128);
+
+    await expect(collectionPromise).resolves.toEqual(['walked-fallback.ts']);
+    expect(walkSpy).toHaveBeenCalledTimes(1);
+    expect(fake.stdout.listenerCount('data')).toBe(0);
+    expect(fake.emitter.listenerCount('close')).toBe(0);
+    expect(fake.emitter.listenerCount('error')).toBeLessThanOrEqual(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('returns empty, releases watchdog timer, and falls back to walkWorkspace on spawn error', async () => {
+    vi.useFakeTimers();
+    const filter = createIgnoreFilter();
+    const collector = new WorkspaceFileCollector('/repo-error', filter);
+    const fake = createFakeGitProcess();
+    vi.spyOn(asInternals(collector), 'spawnGitLsFiles').mockReturnValue(fake.proc);
+    const walkSpy = vi
+      .spyOn(asInternals(collector), 'walkWorkspace')
+      .mockImplementation(async (_root, _cur, _ignore, acc) => {
+        acc.push('walked-after-error.ts');
+      });
+
+    const collectionPromise = collector.collectWorkspaceFiles();
+
+    fake.stdout.emit('data', Buffer.from('partial-before-error.ts\n', 'utf8'));
+    fake.emitter.emit('error', new Error('spawn git ENOENT'));
+
+    await expect(collectionPromise).resolves.toEqual(['walked-after-error.ts']);
+    expect(walkSpy).toHaveBeenCalledTimes(1);
+    expect(fake.stdout.listenerCount('data')).toBe(0);
+    expect(fake.emitter.listenerCount('close')).toBeLessThanOrEqual(1);
+    expect(fake.emitter.listenerCount('error')).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

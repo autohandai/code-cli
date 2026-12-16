@@ -6,7 +6,8 @@
 
 import fs from 'fs-extra';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { StringDecoder } from 'node:string_decoder';
 import type { GitIgnoreParser } from '../../utils/gitIgnore.js';
 import { killAfter } from '../../utils/processTimeout.js';
 
@@ -24,6 +25,7 @@ const WORKSPACE_FILES_CACHE_TTL = 30000; // 30 seconds
  * or slow tree yields a partial list instead of holding the first turn.
  */
 const DEFAULT_WORKSPACE_SCAN_BUDGET_MS = 5_000;
+export const GIT_LS_FILES_BATCH_SIZE = 256;
 const MAX_MOBILE_QUERY_RESULTS = 20;
 const MAX_MOBILE_QUERY_CANDIDATES = 50_000;
 const MAX_MOBILE_QUERY_TIMEOUT_MS = 2_000;
@@ -64,6 +66,86 @@ export interface MobileWorkspaceFileQueryOptions {
 
 export interface WorkspaceFileCollectorOptions {
   scanBudgetMs?: number;
+}
+
+export class GitFileListStreamParser {
+  private readonly decoder = new StringDecoder('utf8');
+  private readonly batchSize: number;
+  private pendingLine = '';
+  private readonly batch: string[] = [];
+  private readonly files: string[] = [];
+
+  constructor(
+    private readonly ignoreFilter: GitIgnoreParser,
+    batchSize: number = GIT_LS_FILES_BATCH_SIZE,
+  ) {
+    this.batchSize = Math.max(1, Math.trunc(batchSize));
+  }
+
+  push(chunk: Buffer | Uint8Array | string): void {
+    const text = typeof chunk === 'string'
+      ? chunk
+      : this.decoder.write(
+          Buffer.isBuffer(chunk)
+            ? chunk
+            : Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength),
+        );
+    if (text.length === 0) {
+      return;
+    }
+    this.consumeText(text);
+  }
+
+  finish(): string[] {
+    const trailing = this.decoder.end();
+    if (trailing.length > 0) {
+      this.consumeText(trailing);
+    }
+    if (this.pendingLine.length > 0) {
+      this.batch.push(this.pendingLine);
+      this.pendingLine = '';
+    }
+    this.flushBatch();
+    return this.files;
+  }
+
+  getCompleteFiles(): string[] {
+    this.flushBatch();
+    return this.files;
+  }
+
+  private consumeText(text: string): void {
+    let start = 0;
+    let newlineIndex = text.indexOf('\n', start);
+    while (newlineIndex !== -1) {
+      const segment = text.slice(start, newlineIndex);
+      const line = this.pendingLine.length > 0 ? this.pendingLine + segment : segment;
+      this.pendingLine = '';
+      this.batch.push(line);
+      if (this.batch.length >= this.batchSize) {
+        this.flushBatch();
+      }
+      start = newlineIndex + 1;
+      newlineIndex = text.indexOf('\n', start);
+    }
+    if (start < text.length) {
+      this.pendingLine += text.slice(start);
+    }
+    this.flushBatch();
+  }
+
+  private flushBatch(): void {
+    if (this.batch.length === 0) {
+      return;
+    }
+    for (let i = 0; i < this.batch.length; i += 1) {
+      const file = this.batch[i].trim();
+      if (file.length > 0 && !this.ignoreFilter.isIgnored(file)) {
+        this.files.push(file);
+      }
+    }
+    this.batch.length = 0;
+  }
 }
 
 interface InFlightWorkspaceCollection {
@@ -360,6 +442,12 @@ export class WorkspaceFileCollector {
     }
   }
 
+  private spawnGitLsFiles(workspaceRoot: string): ChildProcess {
+    return spawn('git', ['ls-files', '--cached', '--others', '--exclude-standard'], {
+      cwd: workspaceRoot,
+    });
+  }
+
   /**
    * Use git ls-files to get tracked and untracked files (respecting .gitignore)
    */
@@ -369,55 +457,54 @@ export class WorkspaceFileCollector {
     deadline: number,
   ): Promise<string[]> {
     return new Promise((resolve) => {
-      const files: string[] = [];
+      const proc = this.spawnGitLsFiles(workspaceRoot);
+      const parser = new GitFileListStreamParser(ignoreFilter);
 
-      const proc = spawn('git', ['ls-files', '--cached', '--others', '--exclude-standard'], {
-        cwd: workspaceRoot
-      });
-
-      let stdout = '';
       let settled = false;
-      const settle = (): void => {
+
+      const onData = (chunk: Buffer | Uint8Array | string): void => {
+        if (settled) return;
+        parser.push(chunk);
+      };
+
+      const onClose = (code: number | null): void => {
+        if (code === 0) {
+          settle(parser.finish());
+          return;
+        }
+        settle([]);
+      };
+
+      const onError = (): void => {
+        settle([]);
+      };
+
+      const cleanupListeners = (): void => {
+        proc.stdout?.off('data', onData);
+        proc.off('close', onClose);
+        proc.off('error', onError);
+      };
+
+      const settle = (result: string[]): void => {
         if (settled) return;
         settled = true;
-        resolve(files);
-      };
-      const collect = (text: string): void => {
-        text
-          .split(/\r?\n/)
-          .map((file) => file.trim())
-          .filter(Boolean)
-          .forEach((file) => {
-            if (!ignoreFilter.isIgnored(file)) {
-              files.push(file);
-            }
-          });
+        cleanupListeners();
+        resolve(result);
       };
 
       // Settle on the budget rather than on 'close': a killed git may leave a
       // grandchild holding the stdout pipe, and 'close' would wait for it.
       // killAfter releases the watchdog itself once the child closes or errors.
       killAfter(proc, Math.max(0, deadline - Date.now()), () => {
+        if (settled) return;
         proc.kill('SIGKILL');
         // Keep only complete lines; the kill may have landed mid-entry.
-        collect(stdout.endsWith('\n') ? stdout : stdout.slice(0, stdout.lastIndexOf('\n') + 1));
-        settle();
+        settle(parser.getCompleteFiles());
       });
 
-      proc.stdout?.on('data', (chunk) => {
-        stdout += chunk.toString();
-      });
-
-      proc.on('close', (code) => {
-        if (code === 0 && stdout) {
-          collect(stdout);
-        }
-        settle();
-      });
-
-      proc.on('error', () => {
-        settle();
-      });
+      proc.stdout?.on('data', onData);
+      proc.on('close', onClose);
+      proc.on('error', onError);
     });
   }
 
