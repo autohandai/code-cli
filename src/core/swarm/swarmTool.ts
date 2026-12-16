@@ -13,13 +13,13 @@ export type SwarmToolName = (typeof SWARM_TOOL_NAMES)[number];
 export const SWARM_TOOL_DEFINITION: ToolDefinition = {
   name: 'swarm' as unknown as ToolDefinition['name'],
   description:
-    'Coordinate a multi-agent message-board swarm. Actions: status (list roster & board count), models (list selectable models), add (spawn one worker, n homogeneous copies, or sharded tasks with optional model/fork/workspace including inherit/share/branch/zit and public @mention brief), model (switch waiting/stopped worker, <name>-<k> group, all managed workers, or self while preserving history), kill (permanently end a worker and remove its isolated worktree or zit workspace), title (set swarm title, coordinator only), plan (set structured swarm plan with goal, tasks, and threads, coordinator only).',
+    'Coordinate a multi-agent message-board swarm. Actions: status (list roster & board count), models (list selectable models), add (spawn one worker, n homogeneous copies, or sharded tasks with optional model/fork/workspace including inherit/share/branch/zit and public @mention brief), model (switch waiting/stopped worker, <name>-<k> group, all managed workers, or self while preserving history), kill (permanently end a worker and remove its isolated worktree or zit workspace), title (set swarm title, coordinator only), plan (set structured swarm plan with goal, tasks, and threads, coordinator only), shutdown (cleanly end the swarm and clean up all workers and isolated workspaces once verified results are synthesized, coordinator only).',
   parameters: {
     type: 'object',
     properties: {
       action: {
         type: 'string',
-        enum: ['status', 'models', 'add', 'model', 'kill', 'title', 'plan'],
+        enum: ['status', 'models', 'add', 'model', 'kill', 'title', 'plan', 'shutdown'],
         description: 'Swarm action to perform.',
       },
       name: {

@@ -209,12 +209,16 @@ describe('DreamEngine', () => {
       ),
     );
 
+    let gatherCount = 0;
     const engine = new DreamEngine({
       config: createConfig({ idleTimeoutMinutes: 2 }),
       workspaceRoot: '/repo',
       llm: { complete },
       memoryManager: memory.manager,
-      gatherContext: vi.fn(async () => createContext('last-change')),
+      gatherContext: vi.fn(async () => ({
+        ...createContext('last-change'),
+        headSha: `sha-${++gatherCount}`,
+      })),
     });
 
     engine.start();
@@ -277,12 +281,16 @@ describe('DreamEngine', () => {
       ),
     );
 
+    let gatherCount = 0;
     const engine = new DreamEngine({
       config: createConfig({ idleTimeoutMinutes: 2 }),
       workspaceRoot: '/repo',
       llm: { complete },
       memoryManager: memory.manager,
-      gatherContext: vi.fn(async () => createContext('last-change')),
+      gatherContext: vi.fn(async () => ({
+        ...createContext('last-change'),
+        headSha: `sha-${++gatherCount}`,
+      })),
     });
 
     engine.start();

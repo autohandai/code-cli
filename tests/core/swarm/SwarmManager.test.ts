@@ -312,6 +312,7 @@ describe('SwarmManager', () => {
       workspaceRoot: '/workspace',
       coordinatorProvider: 'anthropic',
       coordinatorModel: 'claude-sonnet-4-5',
+      coordinatorCoalesceMs: 0,
       workerExecutor,
       onCoordinatorNotification: (post) => {
         coordinatorNotes.push(post);

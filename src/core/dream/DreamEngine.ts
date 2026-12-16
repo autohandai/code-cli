@@ -87,8 +87,10 @@ export interface DreamEngineOptions {
 interface ActiveDreamCycle {
   controller: AbortController;
   startedAt: string;
+  forced: boolean;
   focus: DreamFocus;
   headSha?: string;
+  fingerprint?: string;
   streamBuffer: string;
   ndjsonLineBuffer: string;
   parsedInsights: DreamInsight[] | null;
@@ -142,6 +144,20 @@ function getLocalDateKey(timestampMs: number): string {
 
 export function normalizeInsightFingerprint(content: string): string {
   return content.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+function computeDreamContextFingerprint(context: DreamContext): string {
+  return `${context.headSha ?? ''}|${context.gitStatus ?? ''}|${context.gitDiffStat ?? ''}|${context.recentSessionErrors?.length ?? 0}`;
+}
+
+function hasDreamSignal(context: DreamContext): boolean {
+  return Boolean(
+    context.gitStatus?.trim()
+    || context.gitDiff?.trim()
+    || context.recentCommits?.trim()
+    || (context.todoHotspots && context.todoHotspots.length > 0)
+    || (context.recentSessionErrors && context.recentSessionErrors.length > 0),
+  );
 }
 
 function isAbortError(error: unknown): boolean {
@@ -817,6 +833,7 @@ export class DreamEngine {
   private disposed = false;
   private lastActivityAt: number;
   private lastDream?: DreamCycleSummary;
+  private lastDreamFingerprint: string | null = null;
   private totalSavedInSession = 0;
   private dreamsTodayDate: string;
   private dreamsToday = 0;
@@ -825,6 +842,7 @@ export class DreamEngine {
   private dismissedLoaded = false;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private activeCycle: ActiveDreamCycle | null = null;
+  private readonly listeners = new Set<(snapshot: DreamSnapshot) => void>();
 
   constructor(options: DreamEngineOptions) {
     this.config = {
@@ -865,7 +883,14 @@ export class DreamEngine {
       totalSavedInSession: this.totalSavedInSession,
       dreamsToday: this.dreamsToday,
       maxDreamsPerDay: this.getMaxDreamsPerDay(),
-      unreviewedCount: this.unreviewedCount,
+      unreviewedCount: this.config.enabled ? this.unreviewedCount : 0,
+    };
+  }
+
+  subscribe(listener: (snapshot: DreamSnapshot) => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
     };
   }
 
@@ -978,6 +1003,10 @@ export class DreamEngine {
   }
 
   async triggerNow(): Promise<DreamCycleSummary | null> {
+    return this.startCycle(true);
+  }
+
+  private async startCycle(forced: boolean): Promise<DreamCycleSummary | null> {
     if (this.disposed) {
       return null;
     }
@@ -996,6 +1025,7 @@ export class DreamEngine {
     const cycle: ActiveDreamCycle = {
       controller: new AbortController(),
       startedAt: new Date(this.now()).toISOString(),
+      forced,
       focus: 'repository',
       streamBuffer: '',
       ndjsonLineBuffer: '',
@@ -1187,6 +1217,7 @@ export class DreamEngine {
 
     this.onStateChange = undefined;
     this.onInsightsSaved = undefined;
+    this.listeners.clear();
     this.state = 'disabled';
   }
 
@@ -1243,7 +1274,7 @@ export class DreamEngine {
       return;
     }
 
-    void this.triggerNow();
+    void this.startCycle(false);
   }
 
   private getDismissedFilePath(): string {
@@ -1478,6 +1509,19 @@ export class DreamEngine {
         cycle.dismissedSet.add(fp);
       }
 
+      const fingerprint = computeDreamContextFingerprint(context);
+      cycle.fingerprint = fingerprint;
+
+      if (!cycle.forced) {
+        const noSignal = !hasDreamSignal(context);
+        const unchangedRepo =
+          this.lastDreamFingerprint !== null && fingerprint === this.lastDreamFingerprint;
+        if (noSignal || unchangedRepo) {
+          this.finalizeSkippedCycle(cycle);
+          return;
+        }
+      }
+
       this.transitionTo('reflecting');
 
       const llmClient = this.resolveLlm?.(this.config) ?? this.llm;
@@ -1571,6 +1615,9 @@ export class DreamEngine {
         this.syncDailyCounter();
         if (!summary.interrupted && !summary.error) {
           this.dreamsToday += 1;
+          if (cycle.fingerprint !== undefined) {
+            this.lastDreamFingerprint = cycle.fingerprint;
+          }
         }
         this.totalSavedInSession += savedIds.length;
         this.unreviewedCount += savedIds.length;
@@ -1598,6 +1645,29 @@ export class DreamEngine {
     return cycle.finalizePromise;
   }
 
+  private finalizeSkippedCycle(cycle: ActiveDreamCycle): void {
+    const summary: DreamCycleSummary = {
+      startedAt: cycle.startedAt,
+      finishedAt: new Date(this.now()).toISOString(),
+      interrupted: false,
+      savedCount: 0,
+      savedIds: [],
+      focus: cycle.focus,
+    };
+
+    if (this.activeCycle === cycle) {
+      this.activeCycle = null;
+    }
+
+    if (!this.disposed) {
+      this.lastDream = summary;
+      this.clearTimer();
+      this.transitionTo(this.config.enabled ? 'cooldown' : 'disabled');
+    }
+
+    cycle.resolveCompletion(summary);
+  }
+
   private transitionTo(nextState: DreamState): void {
     const changed = this.state !== nextState;
     this.state = nextState;
@@ -1607,8 +1677,16 @@ export class DreamEngine {
   }
 
   private emitStateChange(): void {
-    if (!this.disposed && this.onStateChange) {
-      this.onStateChange(this.getSnapshot());
+    if (this.disposed) {
+      return;
+    }
+    if (!this.onStateChange && this.listeners.size === 0) {
+      return;
+    }
+    const snapshot = this.getSnapshot();
+    this.onStateChange?.(snapshot);
+    for (const listener of this.listeners) {
+      listener(snapshot);
     }
   }
 }

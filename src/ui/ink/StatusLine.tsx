@@ -120,6 +120,11 @@ export function buildSwarmActivitySegment(
   if (!snapshot?.active) return { busy: false };
   const working = snapshot.members.filter((member) => member.state === 'working').length;
   const waiting = snapshot.members.filter((member) => member.state === 'waiting').length;
+  const stopped = snapshot.members.filter((member) => member.state === 'stopped').length;
+  // Once workers were spawned and every single one has been killed, hide the finished badge.
+  if (snapshot.members.length > 0 && working === 0 && waiting === 0 && stopped === 0) {
+    return { busy: false };
+  }
   const busy = working > 0;
   const parts = [
     `swarm: ${snapshot.title}`,

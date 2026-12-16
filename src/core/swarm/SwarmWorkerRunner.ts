@@ -46,6 +46,7 @@ const VALID_SWARM_ACTIONS = new Set<SwarmActionName>([
   'kill',
   'title',
   'plan',
+  'shutdown',
 ]);
 
 const VALID_WORKSPACE_MODES = new Set<SwarmWorkspaceMode>([

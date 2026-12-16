@@ -555,6 +555,7 @@ describe('DreamEngine v2 upgrades', () => {
       return undefined;
     });
 
+    let gatherCount = 0;
     const engine = new DreamEngine({
       config: createConfig({
         idleTimeoutMinutes: 2,
@@ -567,7 +568,7 @@ describe('DreamEngine v2 upgrades', () => {
       llm: { complete: defaultComplete },
       resolveLlm,
       memoryManager: memory.manager,
-      gatherContext: vi.fn(async () => createContext()),
+      gatherContext: vi.fn(async () => createContext({ headSha: `sha-${++gatherCount}` })),
     });
 
     engine.start();

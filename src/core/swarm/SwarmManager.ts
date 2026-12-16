@@ -58,6 +58,11 @@ const MAX_WORKER_HISTORY_MESSAGES = 200;
 const DEFAULT_WATCHDOG_STALL_TIMEOUT_MS = 120_000;
 const DEFAULT_WATCHDOG_DEADLOCK_TIMEOUT_MS = 180_000;
 const DEFAULT_WATCHDOG_CHECK_INTERVAL_MS = 15_000;
+const DEFAULT_MAX_TURNS_PER_WORKER = 6;
+const DEFAULT_COORDINATOR_COALESCE_MS = 150;
+const DEFAULT_MAX_COORDINATOR_WAKEUPS = 8;
+const SWARM_CONVERGENCE_FOOTER =
+  '[Swarm converged: all workers are now waiting (0 working). Synthesize the verified results and conclude — do not re-ping finished workers unless a specific fix is still required. Call swarm(action: "shutdown") when done.]';
 
 export interface SwarmWorkspaceProvisionInput {
   name: string;
@@ -101,6 +106,9 @@ export interface SwarmManagerOptions {
   watchdog?: SwarmWatchdogConfig;
   fallbackModel?: SwarmFallbackModelConfig;
   budget?: SwarmBudgetConfig;
+  maxTurnsPerWorker?: number;
+  coordinatorCoalesceMs?: number;
+  maxCoordinatorWakeups?: number;
   estimateCostUsd?: (provider: string, model: string, tokens: number) => number;
   agentRunStore?: Pick<
     AgentRunStore,
@@ -253,6 +261,14 @@ export class SwarmManager {
   private readonly activeTurns = new Set<Promise<void>>();
   private readonly runCleanups = new Map<string, Array<() => void>>();
   private readonly nudgedStalledWorkers = new Map<string, number>();
+  private readonly workerTurnCapBaseline = new Map<string, number>();
+  private readonly turnLimitNoticedWorkers = new Set<string>();
+  private readonly pendingCoordinatorPosts: SwarmBoardPost[] = [];
+  private coordinatorCoalesceTimer: ReturnType<typeof setTimeout> | null = null;
+  private coordinatorWakeups = 0;
+  private readonly maxTurnsPerWorker: number;
+  private readonly coordinatorCoalesceMs: number;
+  private readonly maxCoordinatorWakeups: number;
   private watchdogTimer: ReturnType<typeof setInterval> | null = null;
   private readonly now: () => number;
   private readonly store: SwarmStore | undefined;
@@ -284,6 +300,18 @@ export class SwarmManager {
     this.provisionZitWorkspace = options.provisionZitWorkspace ?? defaultProvisionZitWorkspace;
     this.finishZitWorkspace = options.finishZitWorkspace ?? finishSessionZit;
     this.estimateCostUsd = options.estimateCostUsd ?? defaultEstimateCostUsd;
+    this.maxTurnsPerWorker =
+      options.maxTurnsPerWorker !== undefined && Number.isFinite(options.maxTurnsPerWorker)
+        ? Math.max(1, Math.floor(options.maxTurnsPerWorker))
+        : DEFAULT_MAX_TURNS_PER_WORKER;
+    this.coordinatorCoalesceMs =
+      options.coordinatorCoalesceMs !== undefined && Number.isFinite(options.coordinatorCoalesceMs)
+        ? Math.max(0, Math.floor(options.coordinatorCoalesceMs))
+        : DEFAULT_COORDINATOR_COALESCE_MS;
+    this.maxCoordinatorWakeups =
+      options.maxCoordinatorWakeups !== undefined && Number.isFinite(options.maxCoordinatorWakeups)
+        ? Math.max(1, Math.floor(options.maxCoordinatorWakeups))
+        : DEFAULT_MAX_COORDINATOR_WAKEUPS;
   }
 
   public isActive(): boolean {
@@ -312,6 +340,10 @@ export class SwarmManager {
     this.lastNonSystemBoardSeq = 0;
     this.lastDeadlockNudgeSeq = -1;
     this.nudgedStalledWorkers.clear();
+    this.workerTurnCapBaseline.clear();
+    this.turnLimitNoticedWorkers.clear();
+    this.coordinatorWakeups = 0;
+    this.clearCoordinatorCoalesce();
     void this.store?.clear();
     this.persistRoster();
     this.maybeStartWatchdog();
@@ -362,6 +394,10 @@ export class SwarmManager {
     this.lastNonSystemBoardSeq = lastNonSystem?.seq ?? 0;
     this.lastDeadlockNudgeSeq = -1;
     this.nudgedStalledWorkers.clear();
+    this.workerTurnCapBaseline.clear();
+    this.turnLimitNoticedWorkers.clear();
+    this.coordinatorWakeups = 0;
+    this.clearCoordinatorCoalesce();
     this.maybeStartWatchdog();
     this.notify();
     return true;
@@ -369,6 +405,7 @@ export class SwarmManager {
 
   public async shutdown(): Promise<void> {
     this.stopWatchdog();
+    this.clearCoordinatorCoalesce();
 
     if (!this.active && this.members.size === 0) {
       this.listeners.clear();
@@ -424,6 +461,10 @@ export class SwarmManager {
     this.boardSeq = 0;
     this.plan = undefined;
     this.nudgedStalledWorkers.clear();
+    this.workerTurnCapBaseline.clear();
+    this.turnLimitNoticedWorkers.clear();
+    this.coordinatorWakeups = 0;
+    this.clearCoordinatorCoalesce();
     this.notify();
     this.listeners.clear();
   }
@@ -772,9 +813,13 @@ export class SwarmManager {
       return post;
     }
 
+    if (author === 'user') {
+      this.coordinatorWakeups = 0;
+    }
+
     if (kind === 'system') {
       if (mentions.includes('coordinator')) {
-        this.options.onCoordinatorNotification?.(post);
+        this.deliverCoordinatorNotification(post);
       }
       return post;
     }
@@ -796,6 +841,14 @@ export class SwarmManager {
     }
 
     for (const target of targets) {
+      if (author === 'user') {
+        this.workerTurnCapBaseline.set(target.name, target.turnsCompleted);
+        this.turnLimitNoticedWorkers.delete(target.name);
+      } else if (this.isWorkerTurnLimitReached(target)) {
+        this.notifyWorkerTurnLimitReached(target);
+        continue;
+      }
+
       pushBounded(target.pendingMentions, post, MAX_PENDING_MENTIONS);
       if (target.state === 'waiting' || target.state === 'stopped') {
         this.wakeWorker(target);
@@ -806,7 +859,7 @@ export class SwarmManager {
       author !== 'coordinator'
       && (mentions.includes('coordinator') || mentions.includes('all'))
     ) {
-      this.options.onCoordinatorNotification?.(post);
+      this.enqueueCoordinatorNotification(post);
     }
 
     return post;
@@ -839,6 +892,8 @@ export class SwarmManager {
         return this.handleTitle(input, caller);
       case 'plan':
         return this.handlePlan(input, caller);
+      case 'shutdown':
+        return this.handleShutdown(caller);
       default:
         return {
           ok: false,
@@ -1269,9 +1324,25 @@ export class SwarmManager {
     }
 
     this.nudgedStalledWorkers.delete(member.name);
+    this.workerTurnCapBaseline.delete(member.name);
+    this.turnLimitNoticedWorkers.delete(member.name);
     this.finishAgentRun(member.runId, 'cancelled', `Killed by ${caller}`);
+
+    const allWorkersKilled =
+      this.members.size > 0
+      && [...this.members.values()].every((entry) => entry.state === 'killed');
+    if (allWorkersKilled) {
+      this.stopWatchdog();
+      this.clearCoordinatorCoalesce();
+      this.active = false;
+    }
+
     this.persistRoster();
     this.post('system', `Worker ${member.name} was killed by ${caller}.`, 'system');
+
+    if (this.active && this.pendingCoordinatorPosts.length > 0 && this.hasSwarmConverged()) {
+      this.flushCoordinatorNotifications();
+    }
 
     return {
       ok: true,
@@ -1341,6 +1412,26 @@ export class SwarmManager {
       action: 'plan',
       summary: `Updated swarm plan "${this.plan!.goal.title}" (${taskCount} task(s), ${threadCount} thread(s)).`,
       data: { plan: this.plan },
+    };
+  }
+
+  private async handleShutdown(caller: string): Promise<SwarmActionResult> {
+    if (caller !== 'coordinator') {
+      return {
+        ok: false,
+        action: 'shutdown',
+        summary: 'Permission denied: only the coordinator can shut down the swarm.',
+      };
+    }
+
+    const title = this.title;
+    const memberCount = this.members.size;
+    await this.shutdown();
+    return {
+      ok: true,
+      action: 'shutdown',
+      summary: `Shut down swarm "${title}" (${memberCount} member(s) cleaned up).`,
+      data: { title, memberCount },
     };
   }
 
@@ -1422,6 +1513,11 @@ export class SwarmManager {
       return;
     }
 
+    if (this.enforceTurnLimitForWorker(member)) {
+      member.pendingMentions.length = 0;
+      return;
+    }
+
     if (this.enforceBudgetForWorker(member)) {
       return;
     }
@@ -1438,6 +1534,11 @@ export class SwarmManager {
       && member.state !== 'killed'
       && member.pendingMentions.length > 0
     ) {
+      if (this.enforceTurnLimitForWorker(member)) {
+        member.pendingMentions.length = 0;
+        break;
+      }
+
       if (this.enforceBudgetForWorker(member)) {
         break;
       }
@@ -1564,6 +1665,135 @@ export class SwarmManager {
         this.notify();
       }
     }
+
+    if (this.active && this.pendingCoordinatorPosts.length > 0 && this.hasSwarmConverged()) {
+      this.flushCoordinatorNotifications();
+    }
+  }
+
+  private isWorkerTurnLimitReached(member: SwarmWorkerRecord): boolean {
+    const baseline = this.workerTurnCapBaseline.get(member.name) ?? 0;
+    return member.turnsCompleted - baseline >= this.maxTurnsPerWorker;
+  }
+
+  private enforceTurnLimitForWorker(member: SwarmWorkerRecord): boolean {
+    if (member.pendingMentions.some((post) => post.author === 'user')) {
+      this.workerTurnCapBaseline.set(member.name, member.turnsCompleted);
+      this.turnLimitNoticedWorkers.delete(member.name);
+      return false;
+    }
+    if (!this.isWorkerTurnLimitReached(member)) {
+      return false;
+    }
+    this.notifyWorkerTurnLimitReached(member);
+    return true;
+  }
+
+  private notifyWorkerTurnLimitReached(member: SwarmWorkerRecord): void {
+    if (this.turnLimitNoticedWorkers.has(member.name)) {
+      return;
+    }
+    this.turnLimitNoticedWorkers.add(member.name);
+    this.post(
+      'system',
+      `@coordinator Worker ${member.name} reached its turn limit (${this.maxTurnsPerWorker} turns). Please synthesize results or kill ${member.name}.`,
+      'system',
+    );
+  }
+
+  private hasSwarmConverged(): boolean {
+    let working = 0;
+    let totalPendingMentions = 0;
+    for (const member of this.members.values()) {
+      if (member.state === 'killed') continue;
+      if (member.state === 'working') {
+        working += 1;
+      }
+      totalPendingMentions += member.pendingMentions.length;
+    }
+    return working === 0 && totalPendingMentions === 0;
+  }
+
+  private enqueueCoordinatorNotification(post: SwarmBoardPost): void {
+    this.pendingCoordinatorPosts.push(post);
+    if (this.coordinatorCoalesceMs <= 0 || this.hasSwarmConverged()) {
+      this.flushCoordinatorNotifications();
+      return;
+    }
+    if (this.coordinatorCoalesceTimer === null) {
+      this.coordinatorCoalesceTimer = setTimeout(() => {
+        this.coordinatorCoalesceTimer = null;
+        this.flushCoordinatorNotifications();
+      }, this.coordinatorCoalesceMs);
+      this.coordinatorCoalesceTimer.unref?.();
+    }
+  }
+
+  private flushCoordinatorNotifications(): void {
+    if (this.coordinatorCoalesceTimer !== null) {
+      clearTimeout(this.coordinatorCoalesceTimer);
+      this.coordinatorCoalesceTimer = null;
+    }
+    if (this.pendingCoordinatorPosts.length === 0) {
+      return;
+    }
+    const posts = this.pendingCoordinatorPosts.splice(0);
+    if (!this.active || !this.options.onCoordinatorNotification) {
+      return;
+    }
+
+    const converged = this.hasSwarmConverged();
+    let payload: SwarmBoardPost;
+    if (posts.length === 1) {
+      const single = posts[0]!;
+      payload = {
+        ...single,
+        mentions: [...single.mentions],
+        body: converged ? `${single.body}\n\n${SWARM_CONVERGENCE_FOOTER}` : single.body,
+      };
+    } else {
+      const last = posts[posts.length - 1]!;
+      const uniqueAuthors: string[] = [];
+      for (const item of posts) {
+        if (!uniqueAuthors.includes(item.author)) {
+          uniqueAuthors.push(item.author);
+        }
+      }
+      const combinedMentions = [...new Set(posts.flatMap((item) => item.mentions))];
+      const combinedBody = posts
+        .map((item) => `[${item.author}] ${item.body}`)
+        .join('\n\n');
+      payload = {
+        id: last.id,
+        seq: last.seq,
+        author: uniqueAuthors.join(', '),
+        mentions: combinedMentions,
+        body: converged ? `${combinedBody}\n\n${SWARM_CONVERGENCE_FOOTER}` : combinedBody,
+        timestamp: last.timestamp,
+        kind: last.kind,
+      };
+    }
+
+    this.deliverCoordinatorNotification(payload);
+  }
+
+  private deliverCoordinatorNotification(post: SwarmBoardPost): void {
+    if (!this.active || !this.options.onCoordinatorNotification) {
+      return;
+    }
+    if (this.coordinatorWakeups >= this.maxCoordinatorWakeups) {
+      return;
+    }
+    this.coordinatorWakeups += 1;
+    this.options.onCoordinatorNotification(post);
+  }
+
+  private clearCoordinatorCoalesce(): void {
+    if (this.coordinatorCoalesceTimer !== null) {
+      clearTimeout(this.coordinatorCoalesceTimer);
+      this.coordinatorCoalesceTimer = null;
+    }
+    this.pendingCoordinatorPosts.length = 0;
   }
 
   private tryApplyFallbackModel(member: SwarmWorkerRecord): boolean {

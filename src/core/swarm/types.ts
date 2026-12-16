@@ -12,7 +12,15 @@ export type SwarmMemberState = 'waiting' | 'working' | 'stopped' | 'killed';
 
 export type SwarmWorkspaceMode = 'inherit' | 'share' | 'branch' | 'zit';
 
-export type SwarmActionName = 'status' | 'models' | 'add' | 'model' | 'kill' | 'title' | 'plan';
+export type SwarmActionName =
+  | 'status'
+  | 'models'
+  | 'add'
+  | 'model'
+  | 'kill'
+  | 'title'
+  | 'plan'
+  | 'shutdown';
 
 export type SwarmBoardPostKind = 'brief' | 'post' | 'system' | 'status';
 
