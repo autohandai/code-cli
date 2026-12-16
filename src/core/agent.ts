@@ -443,6 +443,7 @@ export class AutohandAgent {
   private mcpReady: Promise<void> | null = null;
   private activeAbortController: AbortController | null = null;
   private workspaceFileCollector!: WorkspaceFileCollector;
+  private workspaceFilesUnsubscribe: (() => void) | null = null;
   private backgroundProcessRegistry!: BackgroundProcessRegistry;
   private mentionResolver!: MentionResolver;
   private providerConfigManager!: ProviderConfigManager;

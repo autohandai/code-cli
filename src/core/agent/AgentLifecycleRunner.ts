@@ -604,6 +604,7 @@ export async function runAgentInteractive(host: AgentLifecycleHost, initialInstr
     host.mcpStartupCoordinator.prepareForInteractiveStartup();
 
     await initializeInteractiveComposer(host);
+    void host.workspaceFileCollector?.collectWorkspaceFiles?.().catch(() => {});
 
     // Start ALL initialization in background so prompt appears instantly.
     // The user can start typing while managers initialize.
@@ -803,6 +804,9 @@ export async function shutdownAgentRuntimeResources(host: AgentLifecycleHost): P
       host.teamActivityUnsubscribe = null;
       callResourceCleanupSync(host.goalActivityUnsubscribe ?? undefined);
       host.goalActivityUnsubscribe = null;
+      callResourceCleanupSync(host.workspaceFilesUnsubscribe ?? undefined);
+      host.workspaceFilesUnsubscribe = null;
+      callResourceCleanupSync(() => host.workspaceFileCollector?.dispose?.());
 
       callResourceCleanupSync(() => host.repeatManager?.shutdown());
       callResourceCleanupSync(() => stopMobileRelay());
@@ -877,12 +881,6 @@ export async function initializeAgentManagers(host: AgentLifecycleHost): Promise
       await runWithConcurrency([
         { label: 'session_manager', run: async () => host.sessionManager.initialize() },
         { label: 'skills_registry', run: async () => host.skillsRegistry.initialize() },
-        {
-          label: 'workspace_files',
-          run: async () => {
-            await host.workspaceFileCollector.collectWorkspaceFiles();
-          },
-        },
       ], host.getParallelismLimit());
       return;
     }
@@ -893,12 +891,6 @@ export async function initializeAgentManagers(host: AgentLifecycleHost): Promise
       { label: 'memory_manager', run: async () => host.memoryManager.initialize() },
       { label: 'skills_registry', run: async () => host.skillsRegistry.initialize() },
       { label: 'hook_manager', run: async () => host.hookManager.initialize() },
-      {
-        label: 'workspace_files',
-        run: async () => {
-          await host.workspaceFileCollector.collectWorkspaceFiles();
-        },
-      },
     ], host.getParallelismLimit());
   }
 
@@ -912,7 +904,7 @@ export async function performAgentBackgroundInit(
       if (isRuntimeResourceShutdownStarted(host)) return;
       await host.extensionReloadController?.start();
       if (isRuntimeResourceShutdownStarted(host)) return;
-      startupTimeline.mark('managers ready (sessions, memory, skills, hooks, workspace files)');
+      startupTimeline.mark('managers ready (sessions, memory, skills, hooks)');
 
       // Fire MCP connections in background (non-blocking, like Claude Code).
       // Servers connect asynchronously; tools become available once ready.
@@ -1734,6 +1726,7 @@ export async function resumeAgentSession(host: AgentLifecycleHost, sessionId: st
 
       await host.initializeManagers();
       if (host.shouldExit || isRuntimeResourceShutdownStarted(host)) return;
+      void host.workspaceFileCollector?.collectWorkspaceFiles?.().catch(() => {});
 
       // Prepare MCP startup coordinator so auto-connect servers are identified
       // before the interactive loop begins (mirrors runAgentInteractive).

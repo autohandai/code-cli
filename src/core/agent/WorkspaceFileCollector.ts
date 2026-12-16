@@ -153,6 +153,7 @@ interface InFlightWorkspaceCollection {
   workspaceRoot: string;
   ignoreFilter: GitIgnoreParser;
   generation: number;
+  abortController: AbortController;
   promise: Promise<string[]>;
 }
 
@@ -223,6 +224,7 @@ export class WorkspaceFileCollector {
   private workspaceFilesCachedAt = 0;
   private refreshGeneration = 0;
   private inFlightCollection: InFlightWorkspaceCollection | null = null;
+  private readonly listeners = new Set<() => void>();
 
   constructor(
     private workspaceRoot: string,
@@ -230,13 +232,41 @@ export class WorkspaceFileCollector {
     private readonly options: WorkspaceFileCollectorOptions = {},
   ) {}
 
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  dispose(): void {
+    this.refreshGeneration += 1;
+    const previous = this.inFlightCollection;
+    this.inFlightCollection = null;
+    previous?.abortController.abort();
+    this.listeners.clear();
+  }
+
+  private notifyListeners(): void {
+    for (const listener of this.listeners) {
+      try {
+        listener();
+      } catch {
+        // Listener errors must never disrupt workspace file collection.
+      }
+    }
+  }
+
   setWorkspace(workspaceRoot: string, ignoreFilter: GitIgnoreParser): void {
     this.workspaceRoot = workspaceRoot;
     this.ignoreFilter = ignoreFilter;
     this.workspaceFiles = [];
     this.workspaceFilesCachedAt = 0;
     this.refreshGeneration += 1;
+    const previous = this.inFlightCollection;
     this.inFlightCollection = null;
+    previous?.abortController.abort();
+    this.notifyListeners();
   }
 
   /**
@@ -279,14 +309,22 @@ export class WorkspaceFileCollector {
       return this.inFlightCollection.promise;
     }
 
+    const abortController = new AbortController();
     const entry: InFlightWorkspaceCollection = {
       workspaceRoot,
       ignoreFilter,
       generation,
+      abortController,
       promise: Promise.resolve([]),
     };
 
-    const promise = this.runWorkspaceCollection(workspaceRoot, ignoreFilter, generation, now)
+    const promise = this.runWorkspaceCollection(
+      workspaceRoot,
+      ignoreFilter,
+      generation,
+      now,
+      abortController.signal,
+    )
       .finally(() => {
         if (this.inFlightCollection === entry) {
           this.inFlightCollection = null;
@@ -315,32 +353,38 @@ export class WorkspaceFileCollector {
     ignoreFilter: GitIgnoreParser,
     generation: number,
     startedAt: number,
+    signal?: AbortSignal,
   ): Promise<string[]> {
     // Load files silently without spinner to avoid blocking startup
     // The 30-second cache ensures this is fast on subsequent calls
     const deadline = startedAt + (this.options.scanBudgetMs ?? DEFAULT_WORKSPACE_SCAN_BUDGET_MS);
     try {
-      const files = await this.gitLsFiles(workspaceRoot, ignoreFilter, deadline);
-      if (!this.isCurrentCollection(workspaceRoot, ignoreFilter, generation)) {
+      if (signal?.aborted) {
+        return [];
+      }
+      const files = await this.gitLsFiles(workspaceRoot, ignoreFilter, deadline, signal);
+      if (signal?.aborted || !this.isCurrentCollection(workspaceRoot, ignoreFilter, generation)) {
         return files;
       }
       if (files.length > 0) {
         this.workspaceFiles = files;
         this.workspaceFilesCachedAt = startedAt;
+        this.notifyListeners();
         return files;
       }
 
       // Fallback to filesystem walk if git fails
       const walkedFiles: string[] = [];
-      await this.walkWorkspace(workspaceRoot, workspaceRoot, ignoreFilter, walkedFiles, deadline);
-      if (!this.isCurrentCollection(workspaceRoot, ignoreFilter, generation)) {
+      await this.walkWorkspace(workspaceRoot, workspaceRoot, ignoreFilter, walkedFiles, deadline, signal);
+      if (signal?.aborted || !this.isCurrentCollection(workspaceRoot, ignoreFilter, generation)) {
         return walkedFiles;
       }
       this.workspaceFiles = walkedFiles;
       this.workspaceFilesCachedAt = startedAt;
+      this.notifyListeners();
       return walkedFiles;
     } catch {
-      if (!this.isCurrentCollection(workspaceRoot, ignoreFilter, generation)) {
+      if (signal?.aborted || !this.isCurrentCollection(workspaceRoot, ignoreFilter, generation)) {
         return [];
       }
       // Return cached files if available, otherwise empty array
@@ -456,7 +500,11 @@ export class WorkspaceFileCollector {
     workspaceRoot: string,
     ignoreFilter: GitIgnoreParser,
     deadline: number,
+    signal?: AbortSignal,
   ): Promise<string[]> {
+    if (signal?.aborted) {
+      return [];
+    }
     return new Promise((resolve) => {
       const proc = this.spawnGitLsFiles(workspaceRoot);
       const parser = new GitFileListStreamParser(ignoreFilter);
@@ -480,10 +528,17 @@ export class WorkspaceFileCollector {
         settle([]);
       };
 
+      const onAbort = (): void => {
+        if (settled) return;
+        proc.kill('SIGKILL');
+        settle([]);
+      };
+
       const cleanupListeners = (): void => {
         proc.stdout?.off('data', onData);
         proc.off('close', onClose);
         proc.off('error', onError);
+        signal?.removeEventListener('abort', onAbort);
       };
 
       const settle = (result: string[]): void => {
@@ -503,6 +558,7 @@ export class WorkspaceFileCollector {
         settle(parser.getCompleteFiles());
       });
 
+      signal?.addEventListener('abort', onAbort, { once: true });
       proc.stdout?.on('data', onData);
       proc.on('close', onClose);
       proc.on('error', onError);
@@ -518,8 +574,9 @@ export class WorkspaceFileCollector {
     ignoreFilter: GitIgnoreParser,
     acc: string[],
     deadline: number,
+    signal?: AbortSignal,
   ): Promise<void> {
-    if (Date.now() >= deadline) {
+    if (signal?.aborted || Date.now() >= deadline) {
       return;
     }
     let entries: Dirent[];
@@ -530,7 +587,7 @@ export class WorkspaceFileCollector {
       return;
     }
     for (const entry of entries) {
-      if (Date.now() >= deadline) {
+      if (signal?.aborted || Date.now() >= deadline) {
         return;
       }
       const full = path.join(current, entry.name);
@@ -558,11 +615,14 @@ export class WorkspaceFileCollector {
       // types (DT_UNKNOWN) also fall back to lstat.
       try {
         const stats = await fs.lstat(full);
+        if (signal?.aborted) {
+          return;
+        }
         if (stats.isSymbolicLink()) {
           continue;
         }
         if (stats.isDirectory()) {
-          await this.walkWorkspace(workspaceRoot, full, ignoreFilter, acc, deadline);
+          await this.walkWorkspace(workspaceRoot, full, ignoreFilter, acc, deadline, signal);
         } else if (stats.isFile()) {
           acc.push(rel);
         }

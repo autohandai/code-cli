@@ -1781,6 +1781,10 @@ export class InkRenderer {
     this.updateState({ peerDirectoryVersion: (this.state.peerDirectoryVersion ?? 0) + 1 });
   }
 
+  refreshWorkspaceFiles(): void {
+    this.updateState({ workspaceFilesVersion: (this.state.workspaceFilesVersion ?? 0) + 1 });
+  }
+
   setPendingSuggestion(pendingSuggestion?: Promise<void>): void {
     const pendingId = ++this.pendingSuggestionId;
     if (!pendingSuggestion) {

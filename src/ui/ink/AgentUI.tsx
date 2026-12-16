@@ -192,6 +192,7 @@ export interface AgentUIState {
   lastTurnOutcome?: TurnCompletionStatus;
   computerUseSteps?: ComputerUseStep[];
   peerDirectoryVersion?: number;
+  workspaceFilesVersion?: number;
   isWorking: boolean;
   status: string;
   elapsed: string;
@@ -1593,11 +1594,14 @@ export function AgentUI({
   peersProviderRef.current = peersProvider;
   const peerDirectoryVersionRef = useRef(state.peerDirectoryVersion);
   peerDirectoryVersionRef.current = state.peerDirectoryVersion;
+  const workspaceFilesVersionRef = useRef(state.workspaceFilesVersion);
+  workspaceFilesVersionRef.current = state.workspaceFilesVersion;
   const immediateAutocompleteRef = useRef<{
     bufferRevision: number;
     peersProvider: AgentUIProps['peersProvider'];
     peerDirectoryVersion: number | undefined;
     filesProvider: AgentUIProps['filesProvider'];
+    workspaceFilesVersion: number | undefined;
     slashCommands: SlashCommand[] | undefined;
     skillsProvider: AgentUIProps['skillsProvider'];
     skillRecheckTick: number;
@@ -1630,7 +1634,12 @@ export function AgentUI({
     }
 
     const stamp = immediateAutocompleteRef.current;
-    if (stamp && stamp.bufferRevision === buffer.getRevision() && stamp.filesProvider === filesProvider) {
+    if (
+      stamp
+      && stamp.bufferRevision === buffer.getRevision()
+      && stamp.filesProvider === filesProvider
+      && stamp.workspaceFilesVersion === state.workspaceFilesVersion
+    ) {
       return;
     }
 
@@ -1657,7 +1666,7 @@ export function AgentUI({
     setFileMentionSuggestions(parseFileSuggestions(matchingFiles));
     setFileMentionVisible(true);
     setFileMentionActiveIndex(prev => Math.min(prev, matchingFiles.length - 1));
-  }, [input, cursorOffset, filesProvider, clearFileMentionSuggestions]);
+  }, [input, cursorOffset, filesProvider, state.workspaceFilesVersion, clearFileMentionSuggestions]);
 
   // Update slash command suggestions when input changes
   useEffect(() => {
@@ -2704,6 +2713,7 @@ export function AgentUI({
           peersProvider: peersProviderRef.current,
           peerDirectoryVersion: peerDirectoryVersionRef.current,
           filesProvider: filesProviderRef.current,
+          workspaceFilesVersion: workspaceFilesVersionRef.current,
           slashCommands: slashCommandsRef.current,
           skillsProvider: skillsProviderRef.current,
           skillRecheckTick: skillRecheckTickRef.current,
@@ -2838,6 +2848,7 @@ export function AgentUI({
         peersProvider: peersProviderRef.current,
         peerDirectoryVersion: peerDirectoryVersionRef.current,
         filesProvider: filesProviderRef.current,
+        workspaceFilesVersion: workspaceFilesVersionRef.current,
         slashCommands: slashCommandsRef.current,
         skillsProvider: skillsProviderRef.current,
         skillRecheckTick: skillRecheckTickRef.current,
@@ -2968,6 +2979,7 @@ export function AgentUI({
     workspaceRoot,
     skillsProvider,
     state.suggestionRefreshId,
+    state.workspaceFilesVersion,
   ]);
   const chatHistoryItems = useMemo<ChatHistoryItem[]>(() => {
     const sourceMessages = state.chatMessages.length > 0

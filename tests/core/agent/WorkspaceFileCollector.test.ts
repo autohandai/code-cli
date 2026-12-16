@@ -34,6 +34,7 @@ interface CollectorInternals {
     workspaceRoot: string,
     ignoreFilter: GitIgnoreParser,
     deadline: number,
+    signal?: AbortSignal,
   ) => Promise<string[]>;
   walkWorkspace: (
     workspaceRoot: string,
@@ -41,12 +42,14 @@ interface CollectorInternals {
     ignoreFilter: GitIgnoreParser,
     acc: string[],
     deadline: number,
+    signal?: AbortSignal,
   ) => Promise<void>;
   runWorkspaceCollection: (
     workspaceRoot: string,
     ignoreFilter: GitIgnoreParser,
     generation: number,
     startedAt: number,
+    signal?: AbortSignal,
   ) => Promise<string[]>;
 }
 
@@ -204,7 +207,7 @@ describe('WorkspaceFileCollector', () => {
 
     const callA = collector.collectWorkspaceFiles();
     expect(gitLsFilesSpy).toHaveBeenCalledTimes(1);
-    expect(gitLsFilesSpy).toHaveBeenLastCalledWith('/repo-a', filterA, expect.any(Number));
+    expect(gitLsFilesSpy).toHaveBeenLastCalledWith('/repo-a', filterA, expect.any(Number), expect.any(AbortSignal));
 
     collector.setWorkspace('/repo-b', filterB);
     expect(collector.getCachedFiles()).toEqual([]);
@@ -217,7 +220,7 @@ describe('WorkspaceFileCollector', () => {
     // New scan B runs for workspace B and publishes cleanly.
     const callB = collector.collectWorkspaceFiles();
     expect(gitLsFilesSpy).toHaveBeenCalledTimes(2);
-    expect(gitLsFilesSpy).toHaveBeenLastCalledWith('/repo-b', filterB, expect.any(Number));
+    expect(gitLsFilesSpy).toHaveBeenLastCalledWith('/repo-b', filterB, expect.any(Number), expect.any(AbortSignal));
 
     scanB.resolve(['b-only.ts']);
     expect(await callB).toEqual(['b-only.ts']);

@@ -842,6 +842,9 @@ export async function switchAgentWorkspaceContext(host: AgentCommandRuntimeHost,
       host.persistentInput.setWorkspaceRoot(workspaceRoot);
       host.ignoreFilter = new GitIgnoreParser(workspaceRoot, []);
       host.workspaceFileCollector.setWorkspace(workspaceRoot, host.ignoreFilter);
+      if (host.inkRenderer?.isRunning?.()) {
+        void host.workspaceFileCollector.collectWorkspaceFiles().catch(() => {});
+      }
       await host.skillsRegistry.setWorkspace(workspaceRoot);
     } finally {
       await workspaceChange?.release();

@@ -433,6 +433,10 @@ export async function initializeAgentUI(host: AgentUIRuntimeHost, abortControlle
           host.terminalTitle?.setState('working');
         }
         host.runtime.inkRenderer = host.inkRenderer;
+        host.workspaceFilesUnsubscribe?.();
+        host.workspaceFilesUnsubscribe = host.workspaceFileCollector?.subscribe?.(() => {
+          host.inkRenderer?.refreshWorkspaceFiles?.();
+        }) ?? null;
         syncAgentAnnouncementLine(host);
         if (host.teamActivitySnapshot) {
           host.inkRenderer?.setTeamActivity?.(host.teamActivitySnapshot);
@@ -643,6 +647,8 @@ export async function cleanupAgentUI(host: AgentUIRuntimeHost, keepInkAlive = fa
         }
         writeAutohandDebugLine('[DEBUG] cleanupUI: stopping inkRenderer', host.writeDebugLine?.bind(host));
         host.terminalTitle?.restore();
+        host.workspaceFilesUnsubscribe?.();
+        host.workspaceFilesUnsubscribe = null;
         const renderer = host.inkRenderer;
         host.inkRenderer = null;
         host.runtime.inkRenderer = undefined;
