@@ -4,7 +4,12 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import { describe, it, expect, vi } from 'vitest';
-import { buildFileMentionSuggestions } from '../src/ui/mentionFilter.js';
+import {
+  buildFileMentionSuggestions,
+  buildSkillMentionSuggestions,
+  type SkillMentionInfo,
+} from '../src/ui/mentionFilter.js';
+import { buildSkillSuggestions } from '../src/ui/ink/SkillMentionDropdown.js';
 
 describe('buildFileMentionSuggestions', () => {
   it('returns recent files when seed is empty', () => {
@@ -398,5 +403,303 @@ describe('buildFileMentionSuggestions', () => {
         includesSpy.mockRestore();
       }
     });
+  });
+});
+
+describe('buildSkillMentionSuggestions', () => {
+  function makeSkill(
+    name: string,
+    options: { description?: string; isActive?: boolean; source?: string } = {}
+  ): SkillMentionInfo {
+    return {
+      name,
+      description: options.description ?? `${name} description`,
+      isActive: options.isActive ?? false,
+      source: options.source ?? 'project',
+    };
+  }
+
+  function cloneCatalog(skills: readonly SkillMentionInfo[]): SkillMentionInfo[] {
+    return skills.map((skill) => ({ ...skill }));
+  }
+
+  it('orders active skills before inactive skills alphabetically on empty seed', () => {
+    const skills: SkillMentionInfo[] = [
+      makeSkill('zebra', { isActive: false }),
+      makeSkill('delta', { isActive: true }),
+      makeSkill('alpha', { isActive: false }),
+      makeSkill('beta', { isActive: true }),
+      makeSkill('gamma', { isActive: false }),
+    ];
+
+    expect(buildSkillMentionSuggestions(skills, '')).toEqual([
+      'beta',
+      'delta',
+      'alpha',
+      'gamma',
+      'zebra',
+    ]);
+  });
+
+  it('reuses the sorted list across repeated empty queries, varying limits, and fresh array instances', () => {
+    const baseCatalog: SkillMentionInfo[] = [
+      makeSkill('zeta', { isActive: false }),
+      makeSkill('omega', { isActive: true }),
+      makeSkill('alpha', { isActive: false }),
+      makeSkill('beta', { isActive: true }),
+    ];
+
+    const localeCompareSpy = vi.spyOn(String.prototype, 'localeCompare');
+    try {
+      const first = buildSkillMentionSuggestions(cloneCatalog(baseCatalog), '', 8);
+      expect(first).toEqual(['beta', 'omega', 'alpha', 'zeta']);
+      expect(localeCompareSpy.mock.calls.length).toBeGreaterThan(0);
+
+      // Repeated empty / whitespace queries with freshly constructed arrays and objects
+      // (matching skillsProvider() behavior) must reuse the cached sorted list.
+      localeCompareSpy.mockClear();
+      expect(buildSkillMentionSuggestions(cloneCatalog(baseCatalog), '', 8)).toEqual([
+        'beta',
+        'omega',
+        'alpha',
+        'zeta',
+      ]);
+      expect(buildSkillMentionSuggestions(cloneCatalog(baseCatalog), '   ', 2)).toEqual([
+        'beta',
+        'omega',
+      ]);
+      expect(buildSkillMentionSuggestions(cloneCatalog(baseCatalog), '', 1)).toEqual([
+        'beta',
+      ]);
+      expect(localeCompareSpy.mock.calls.length).toBe(0);
+
+      // Typing a non-empty seed and backspacing back to empty keeps the cache warm
+      expect(buildSkillMentionSuggestions(cloneCatalog(baseCatalog), 'al', 8)).toEqual([
+        'alpha',
+      ]);
+      expect(buildSkillMentionSuggestions(cloneCatalog(baseCatalog), '', 8)).toEqual([
+        'beta',
+        'omega',
+        'alpha',
+        'zeta',
+      ]);
+      expect(localeCompareSpy.mock.calls.length).toBe(0);
+
+      // Mutating the returned slice does not corrupt the cached sorted list
+      first.push('mutated');
+      first[0] = 'corrupted';
+      expect(buildSkillMentionSuggestions(cloneCatalog(baseCatalog), '', 8)).toEqual([
+        'beta',
+        'omega',
+        'alpha',
+        'zeta',
+      ]);
+      expect(localeCompareSpy.mock.calls.length).toBe(0);
+    } finally {
+      localeCompareSpy.mockRestore();
+    }
+  });
+
+  it('invalidates and re-sorts immediately on late skill discovery', () => {
+    // Initially empty catalog (skills still loading asynchronously)
+    expect(buildSkillMentionSuggestions([], '')).toEqual([]);
+
+    const discovered: SkillMentionInfo[] = [
+      makeSkill('react', { isActive: false }),
+      makeSkill('docker', { isActive: true }),
+    ];
+    expect(buildSkillMentionSuggestions(cloneCatalog(discovered), '')).toEqual([
+      'docker',
+      'react',
+    ]);
+
+    // Late discovery adds an active skill that sorts ahead of existing ones and an inactive skill
+    const localeCompareSpy = vi.spyOn(String.prototype, 'localeCompare');
+    try {
+      const expanded = [
+        ...cloneCatalog(discovered),
+        makeSkill('ansible', { isActive: true }),
+        makeSkill('babel', { isActive: false }),
+      ];
+      expect(buildSkillMentionSuggestions(expanded, '')).toEqual([
+        'ansible',
+        'docker',
+        'babel',
+        'react',
+      ]);
+      expect(localeCompareSpy.mock.calls.length).toBeGreaterThan(0);
+
+      // Immediate acceptance (limit = 1) reflects the newly discovered leading skill
+      localeCompareSpy.mockClear();
+      expect(buildSkillMentionSuggestions(cloneCatalog(expanded), '', 1)).toEqual(['ansible']);
+      expect(localeCompareSpy.mock.calls.length).toBe(0);
+
+      // In-place push on the same array instance also invalidates immediately
+      expanded.push(makeSkill('aaa-late', { isActive: true }));
+      expect(buildSkillMentionSuggestions(expanded, '', 2)).toEqual(['aaa-late', 'ansible']);
+      expect(localeCompareSpy.mock.calls.length).toBeGreaterThan(0);
+    } finally {
+      localeCompareSpy.mockRestore();
+    }
+  });
+
+  it('invalidates and re-sorts immediately on enable and disable actions', () => {
+    const skills: SkillMentionInfo[] = [
+      makeSkill('alpha', { isActive: false }),
+      makeSkill('beta', { isActive: true }),
+      makeSkill('gamma', { isActive: false }),
+    ];
+
+    // Warm cache: beta is active, alpha and gamma are inactive
+    expect(buildSkillMentionSuggestions(cloneCatalog(skills), '')).toEqual([
+      'beta',
+      'alpha',
+      'gamma',
+    ]);
+
+    // Enable 'gamma' (via fresh catalog copy) -> moves to active section after 'beta'
+    const withGammaEnabled = skills.map((s) =>
+      s.name === 'gamma' ? { ...s, isActive: true } : { ...s }
+    );
+    expect(buildSkillMentionSuggestions(withGammaEnabled, '')).toEqual([
+      'beta',
+      'gamma',
+      'alpha',
+    ]);
+
+    // Enable 'alpha' in place -> moves to the very front (immediate acceptance changes to 'alpha')
+    withGammaEnabled[0] = { ...withGammaEnabled[0], isActive: true };
+    expect(buildSkillMentionSuggestions(withGammaEnabled, '')).toEqual([
+      'alpha',
+      'beta',
+      'gamma',
+    ]);
+    expect(buildSkillMentionSuggestions(withGammaEnabled, '', 1)).toEqual(['alpha']);
+
+    // Disable 'alpha' in place (mutating isActive directly on the same object)
+    withGammaEnabled[0].isActive = false;
+    expect(buildSkillMentionSuggestions(withGammaEnabled, '')).toEqual([
+      'beta',
+      'gamma',
+      'alpha',
+    ]);
+    expect(buildSkillMentionSuggestions(withGammaEnabled, '', 1)).toEqual(['beta']);
+  });
+
+  it('invalidates when skill metadata (description or source) changes', () => {
+    const skills: SkillMentionInfo[] = [
+      makeSkill('alpha', { description: 'v1', isActive: true }),
+      makeSkill('beta', { description: 'v1', isActive: true }),
+    ];
+
+    const localeCompareSpy = vi.spyOn(String.prototype, 'localeCompare');
+    try {
+      buildSkillMentionSuggestions(cloneCatalog(skills), '');
+      localeCompareSpy.mockClear();
+
+      const updatedDescription = skills.map((s) =>
+        s.name === 'alpha' ? { ...s, description: 'v2' } : { ...s }
+      );
+      buildSkillMentionSuggestions(updatedDescription, '');
+      expect(localeCompareSpy.mock.calls.length).toBeGreaterThan(0);
+    } finally {
+      localeCompareSpy.mockRestore();
+    }
+  });
+
+  it('invalidates and re-sorts immediately when explicit or runtime locale changes', () => {
+    // In English ('en'), 'äpple' sorts before 'zebra'; in Swedish ('sv'), 'ä' sorts after 'z'.
+    const skills: SkillMentionInfo[] = [
+      makeSkill('zebra', { isActive: false }),
+      makeSkill('äpple', { isActive: false }),
+    ];
+
+    const enOrder = buildSkillMentionSuggestions(cloneCatalog(skills), '', 8, 'en');
+    const svOrder = buildSkillMentionSuggestions(cloneCatalog(skills), '', 8, 'sv');
+    expect(enOrder).toEqual(['äpple', 'zebra']);
+    expect(svOrder).toEqual(['zebra', 'äpple']);
+
+    // Repeated call with same explicit locale hits cache
+    const localeCompareSpy = vi.spyOn(String.prototype, 'localeCompare');
+    try {
+      expect(buildSkillMentionSuggestions(cloneCatalog(skills), '', 8, 'sv')).toEqual([
+        'zebra',
+        'äpple',
+      ]);
+      expect(localeCompareSpy.mock.calls.length).toBe(0);
+
+      // Switching explicit locale back to 'en' invalidates and re-sorts
+      expect(buildSkillMentionSuggestions(cloneCatalog(skills), '', 8, 'en')).toEqual([
+        'äpple',
+        'zebra',
+      ]);
+      expect(localeCompareSpy.mock.calls.length).toBeGreaterThan(0);
+    } finally {
+      localeCompareSpy.mockRestore();
+    }
+
+    // Runtime default locale change via Intl.DateTimeFormat().resolvedOptions().locale
+    let mockedLocale = 'en-US';
+    const originalResolvedOptions = Intl.DateTimeFormat.prototype.resolvedOptions;
+    const resolvedOptionsSpy = vi
+      .spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions')
+      .mockImplementation(function (this: Intl.DateTimeFormat) {
+        return {
+          ...originalResolvedOptions.call(this),
+          locale: mockedLocale,
+        };
+      });
+    const compareSpy = vi.spyOn(String.prototype, 'localeCompare');
+    try {
+      buildSkillMentionSuggestions(cloneCatalog(skills), '');
+      compareSpy.mockClear();
+
+      // Same runtime locale -> cache hit
+      buildSkillMentionSuggestions(cloneCatalog(skills), '');
+      expect(compareSpy.mock.calls.length).toBe(0);
+
+      // Runtime locale changes -> cache miss and re-sort
+      mockedLocale = 'sv-SE';
+      buildSkillMentionSuggestions(cloneCatalog(skills), '');
+      expect(compareSpy.mock.calls.length).toBeGreaterThan(0);
+    } finally {
+      compareSpy.mockRestore();
+      resolvedOptionsSpy.mockRestore();
+    }
+  });
+
+  it('preserves ordering, immediate acceptance, and UI suggestion parity across limits', () => {
+    const skills: SkillMentionInfo[] = [
+      makeSkill('eslint', { description: 'Lint code', isActive: false }),
+      makeSkill('vitest', { description: 'Run tests', isActive: true }),
+      makeSkill('docker', { description: 'Containers', isActive: true }),
+      makeSkill('biome', { description: 'Format code', isActive: false }),
+    ];
+
+    const fullOrder = buildSkillMentionSuggestions(skills, '', 10);
+    expect(fullOrder).toEqual(['docker', 'vitest', 'biome', 'eslint']);
+
+    // Immediate acceptance (limit = 1) and partial limits match exact prefix of full order
+    expect(buildSkillMentionSuggestions(skills, '', 0)).toEqual([]);
+    expect(buildSkillMentionSuggestions(skills, '', -3)).toEqual([]);
+    expect(buildSkillMentionSuggestions(skills, '', Number.NaN)).toEqual([]);
+    for (const limit of [1, 2, 3, 4, 8]) {
+      expect(buildSkillMentionSuggestions(skills, '', limit)).toEqual(fullOrder.slice(0, limit));
+    }
+
+    // SkillMentionDropdown's buildSkillSuggestions reflects the exact order & flags immediately
+    expect(buildSkillSuggestions('', cloneCatalog(skills), 2)).toEqual([
+      { name: '$docker', description: 'Containers', isActive: true },
+      { name: '$vitest', description: 'Run tests', isActive: true },
+    ]);
+
+    // Disabling 'docker' immediately updates the first accepted suggestion to '$vitest'
+    const disabledDocker = skills.map((s) =>
+      s.name === 'docker' ? { ...s, isActive: false } : { ...s }
+    );
+    expect(buildSkillSuggestions('', disabledDocker, 2)).toEqual([
+      { name: '$vitest', description: 'Run tests', isActive: true },
+      { name: '$biome', description: 'Format code', isActive: false },
+    ]);
   });
 });

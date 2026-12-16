@@ -137,18 +137,108 @@ export function buildFileMentionSuggestions(
   return result;
 }
 
+interface CachedSkillEntrySnapshot {
+  readonly name: string;
+  readonly description: string;
+  readonly isActive: boolean;
+  readonly source: string;
+}
+
+interface CachedEmptySkillSuggestions {
+  readonly locale: string;
+  readonly snapshot: readonly CachedSkillEntrySnapshot[];
+  readonly sortedNames: readonly string[];
+}
+
+let cachedEmptySkillSuggestions: CachedEmptySkillSuggestions | null = null;
+
+function resolveSkillSortLocale(locale?: string): string {
+  return locale ?? Intl.DateTimeFormat().resolvedOptions().locale;
+}
+
+function isSkillCatalogUnchanged(
+  snapshot: readonly CachedSkillEntrySnapshot[],
+  skills: readonly SkillMentionInfo[]
+): boolean {
+  if (snapshot.length !== skills.length) {
+    return false;
+  }
+
+  for (let i = 0; i < snapshot.length; i++) {
+    const prev = snapshot[i];
+    const curr = skills[i];
+    if (
+      prev.name !== curr.name ||
+      prev.isActive !== curr.isActive ||
+      prev.description !== curr.description ||
+      prev.source !== curr.source
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function getSortedSkillNames(
+  skills: readonly SkillMentionInfo[],
+  locale?: string
+): readonly string[] {
+  const resolvedLocale = resolveSkillSortLocale(locale);
+  if (
+    cachedEmptySkillSuggestions !== null &&
+    cachedEmptySkillSuggestions.locale === resolvedLocale &&
+    isSkillCatalogUnchanged(cachedEmptySkillSuggestions.snapshot, skills)
+  ) {
+    return cachedEmptySkillSuggestions.sortedNames;
+  }
+
+  const snapshot: CachedSkillEntrySnapshot[] = skills.map((skill) => ({
+    name: skill.name,
+    description: skill.description,
+    isActive: skill.isActive,
+    source: skill.source,
+  }));
+
+  const sortedNames = [...skills]
+    .sort((a, b) => {
+      if (a.isActive !== b.isActive) return a.isActive ? -1 : 1;
+      return locale !== undefined
+        ? a.name.localeCompare(b.name, locale)
+        : a.name.localeCompare(b.name);
+    })
+    .map((skill) => skill.name);
+
+  cachedEmptySkillSuggestions = {
+    locale: resolvedLocale,
+    snapshot,
+    sortedNames,
+  };
+
+  return sortedNames;
+}
+
 export function buildSkillMentionSuggestions(
-  skills: SkillMentionInfo[],
+  skills: readonly SkillMentionInfo[],
   seed: string,
-  limit = MENTION_SUGGESTION_LIMIT
+  limit = MENTION_SUGGESTION_LIMIT,
+  locale?: string
 ): string[] {
+  const maxResults = limit <= 0 || Number.isNaN(limit) ? 0 : Math.floor(limit);
   const trimmedSeed = seed.trim();
   if (!trimmedSeed) {
-    const sorted = [...skills].sort((a, b) => {
-      if (a.isActive !== b.isActive) return a.isActive ? -1 : 1;
-      return a.name.localeCompare(b.name);
-    });
-    return sorted.slice(0, limit).map((skill) => skill.name);
+    if (skills.length === 0) {
+      cachedEmptySkillSuggestions = null;
+      return [];
+    }
+    if (maxResults === 0) {
+      return [];
+    }
+    return getSortedSkillNames(skills, locale).slice(0, maxResults);
+  }
+
+  if (maxResults === 0) {
+    return [];
   }
 
   const normalizedSeed = trimmedSeed.toLowerCase();
@@ -187,6 +277,6 @@ export function buildSkillMentionSuggestions(
 
   return ranked
     .sort((a, b) => a.rank - b.rank || a.index - b.index)
-    .slice(0, limit)
+    .slice(0, maxResults)
     .map((entry) => entry.name);
 }
