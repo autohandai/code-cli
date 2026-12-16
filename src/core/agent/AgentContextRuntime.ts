@@ -402,6 +402,26 @@ export async function collectAgentContextSummary(
   };
 }
 
+function isMissingFileError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null || !('code' in error)) {
+    return false;
+  }
+  const { code } = error as { code?: unknown };
+  return code === 'ENOENT' || code === 'ENOTDIR';
+}
+
+async function readInstructionFile(filePath: string, heading: string): Promise<string | null> {
+  try {
+    const content = await fs.readFile(filePath, 'utf-8');
+    return `${heading}\n${content}`;
+  } catch (error) {
+    if (isMissingFileError(error)) {
+      return null;
+    }
+    throw error;
+  }
+}
+
 export async function loadAgentInstructionFiles(host: AgentContextRuntimeHost): Promise<string[]> {
   if (host.runtime.options.bare) {
     return [];
@@ -422,26 +442,17 @@ export async function loadAgentInstructionFiles(host: AgentContextRuntimeHost): 
   const tasks: ParallelTaskSpec<string | null>[] = [
     {
       label: 'agents_instructions',
-      run: async () => {
-        if (!(await fs.pathExists(agentsPath))) {
-          return null;
-        }
-        const content = await fs.readFile(agentsPath, 'utf-8');
-        return `## Project Instructions (AGENTS.md)\n${content}`;
-      },
+      run: () => readInstructionFile(agentsPath, '## Project Instructions (AGENTS.md)'),
     },
   ];
 
   if (agentHomeInstructionsPath && path.resolve(agentHomeInstructionsPath) !== path.resolve(agentsPath)) {
     tasks.push({
       label: 'agent_profile_instructions',
-      run: async () => {
-        if (!(await fs.pathExists(agentHomeInstructionsPath))) {
-          return null;
-        }
-        const content = await fs.readFile(agentHomeInstructionsPath, 'utf-8');
-        return `## Agent Profile Instructions ($AUTOHAND_HOME/AGENTS.md)\n${content}`;
-      },
+      run: () => readInstructionFile(
+        agentHomeInstructionsPath,
+        '## Agent Profile Instructions ($AUTOHAND_HOME/AGENTS.md)',
+      ),
     });
   }
 
@@ -449,13 +460,7 @@ export async function loadAgentInstructionFiles(host: AgentContextRuntimeHost): 
     const providerPath = path.join(workspace, providerFile);
     tasks.push({
       label: 'provider_instructions',
-      run: async () => {
-        if (!(await fs.pathExists(providerPath))) {
-          return null;
-        }
-        const content = await fs.readFile(providerPath, 'utf-8');
-        return `## Provider Instructions (${providerFile})\n${content}`;
-      },
+      run: () => readInstructionFile(providerPath, `## Provider Instructions (${providerFile})`),
     });
   }
 
