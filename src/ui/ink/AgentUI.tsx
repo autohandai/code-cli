@@ -1166,13 +1166,16 @@ export function AgentUI({
     else onInputChangeRef.current?.(pending.text);
   }, []);
 
-  const syncInputFromBuffer = useCallback(() => {
+  const syncInputFromBuffer = useCallback((): { text: string; cursorOffset: number } => {
     const buffer = textBufferRef.current;
+    const text = buffer.getText();
+    const cursorOffset = getTextBufferCursorOffset(buffer);
     pendingInputSyncRef.current = {
-      text: buffer.getText(),
-      offset: getTextBufferCursorOffset(buffer),
+      text,
+      offset: cursorOffset,
     };
     flushInputSync();
+    return { text, cursorOffset };
   }, [flushInputSync]);
 
   const beginGoalEdit = useCallback((target: GoalEditRequest, index: number) => {
@@ -2424,7 +2427,6 @@ export function AgentUI({
       submitKey = { ...key, return: true, shift: false, meta: false };
     }
     const result = handleInkTextBufferInput(buffer, submitChar, submitKey, activeKeybindings);
-    if (buffer.getText() !== textBeforeKey) historyNavigationRef.current = null;
 
     if (result === 'submit') {
       historyNavigationRef.current = null;
@@ -2575,12 +2577,11 @@ export function AgentUI({
     }
 
     if (result === 'handled') {
-      syncInputFromBuffer();
+      const { text: currentText, cursorOffset: currentOffset } = syncInputFromBuffer();
+      if (currentText !== textBeforeKey) historyNavigationRef.current = null;
 
       // Immediate mention detection so Tab works after rapid typing even
       // before React effects have run the derived suggestion pass.
-      const currentText = buffer.getText();
-      const currentOffset = getTextBufferCursorOffset(buffer);
       peerComposerRef.current.update(currentText, currentOffset);
       if (currentText.trim() === '') {
         dismissAutocompleteState();
