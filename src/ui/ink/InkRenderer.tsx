@@ -245,6 +245,28 @@ function agentUILineExtensionsEqual(
       && lineExtensionsEqual(left.help, right.help));
 }
 
+function contextTokensEqual(
+  left: ContextTokenDisplay | undefined,
+  right: ContextTokenDisplay | undefined,
+): boolean {
+  if (left === right) {
+    return true;
+  }
+  if (!left || !right) {
+    return false;
+  }
+  return left.used === right.used && left.total === right.total;
+}
+
+function hasStateChanges(current: AgentUIState, partial: Partial<AgentUIState>): boolean {
+  for (const key of Object.keys(partial) as Array<keyof AgentUIState>) {
+    if (!Object.is(current[key], partial[key])) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Ref handle exposed by AgentUIWrapper for imperative state updates
  */
@@ -364,7 +386,7 @@ const AgentUIWrapper = forwardRef<AgentUIWrapperHandle, AgentUIWrapperProps>(
     // Expose imperative methods via ref - stable functions that don't change
     useImperativeHandle(ref, () => ({
       updateState: (partial: Partial<AgentUIState>) => {
-        setState(prev => ({ ...prev, ...partial }));
+        setState(prev => (hasStateChanges(prev, partial) ? { ...prev, ...partial } : prev));
       },
       getState: () => stateRef.current
     }), []); // Empty deps - functions are stable
@@ -790,6 +812,9 @@ export class InkRenderer {
    * This is much more efficient than calling instance.rerender()
    */
   private updateState(partial: Partial<AgentUIState>): void {
+    if (!hasStateChanges(this.state, partial)) {
+      return;
+    }
     this.state = { ...this.state, ...partial };
 
     // Use React state update if wrapper is mounted
@@ -925,10 +950,16 @@ export class InkRenderer {
    * Update the status text
    */
   setStatus(status: string): void {
+    if (this.state.status === status) {
+      return;
+    }
     this.updateState({ status });
   }
 
   setInteractionMode(interactionMode: InteractionMode): void {
+    if (this.state.interactionMode === interactionMode) {
+      return;
+    }
     this.updateState({ interactionMode });
   }
 
@@ -937,6 +968,9 @@ export class InkRenderer {
    */
   setElapsed(elapsed: string): void {
     this.countersChangedSinceSummary = true;
+    if (this.state.elapsed === elapsed) {
+      return;
+    }
     this.updateState({ elapsed });
   }
 
@@ -945,6 +979,9 @@ export class InkRenderer {
    */
   setTokens(tokens: string): void {
     this.countersChangedSinceSummary = true;
+    if (this.state.tokens === tokens) {
+      return;
+    }
     this.updateState({ tokens });
   }
 
@@ -1480,6 +1517,9 @@ export class InkRenderer {
    * Set context percentage (0-100)
    */
   setContextPercent(percent: number): void {
+    if (this.state.contextPercent === percent) {
+      return;
+    }
     this.updateState({ contextPercent: percent });
   }
 
@@ -1487,6 +1527,9 @@ export class InkRenderer {
    * Set current context token usage and total context window.
    */
   setContextTokens(contextTokens: ContextTokenDisplay | undefined): void {
+    if (contextTokensEqual(this.state.contextTokens, contextTokens)) {
+      return;
+    }
     this.updateState({ contextTokens });
   }
 
@@ -1494,14 +1537,23 @@ export class InkRenderer {
    * Set provider and model for display in the status line
    */
   setProviderModel(provider: string, model: string): void {
+    if (this.state.provider === provider && this.state.model === model) {
+      return;
+    }
     this.updateState({ provider, model });
   }
 
   setPlanLabel(planLabel: string | undefined): void {
+    if (this.state.planLabel === planLabel) {
+      return;
+    }
     this.updateState({ planLabel });
   }
 
   setUsageLabel(usageLabel: string | undefined): void {
+    if (this.state.usageLabel === usageLabel) {
+      return;
+    }
     this.updateState({ usageLabel });
   }
 
