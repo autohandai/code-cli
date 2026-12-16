@@ -18,6 +18,7 @@ import type { ReactionParser } from './ReactionParser.js';
 import type { SessionUsageMetadata } from '../../session/types.js';
 import type { SessionSyncData } from '../../telemetry/types.js';
 import type { SessionDiffStats, SessionDiffStatsTracker } from '../SessionDiffStatsTracker.js';
+import { invalidateSharedGitStatus } from './SharedGitStatus.js';
 
 export interface AgentSessionAccountingHost {
   activeProvider: ProviderName;
@@ -458,6 +459,7 @@ export function markAgentFilesModified(
   changeType?: 'create' | 'modify' | 'delete',
   toolCallId?: string,
 ): void {
+  invalidateSharedGitStatus(host.runtime, host.runtime?.workspaceRoot);
   host.filesModifiedThisSession = true;
   host.fileModCount++;
   if (filePath) {

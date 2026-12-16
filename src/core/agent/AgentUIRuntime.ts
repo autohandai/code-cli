@@ -45,6 +45,7 @@ import type { PeerClient } from '../../session/peers/PeerMessaging.js';
 import { withCommandCoordination } from '../../session/peers/CommandCoordinationGate.js';
 
 import type { UsageNotice } from '../../billing/usageNotice.js';
+import { invalidateSharedGitStatus } from './SharedGitStatus.js';
 
 export interface AgentUIRuntimeHost {
   [key: string]: any;
@@ -810,10 +811,14 @@ export function shouldAgentPreferPtyForImmediateShellCommands(_host: AgentUIRunt
 export async function executeAgentImmediateShellCommand(host: AgentUIRuntimeHost, shellCmd: string, routeOpts?: ImmediateShellRouteOptions): Promise<ShellCommandResult> {
     const execute = () => host.inkRenderer ? host.executeImmediateShellCommandForInk(shellCmd)
       : host.executeImmediateShellCommandForComposer(shellCmd, routeOpts);
-    return host.resourceCoordinator ? withCommandCoordination({ coordinator: host.resourceCoordinator,
-      waitTimeoutMs: host.runtime.config.sessions?.communication?.resourceWaitTimeoutMs,
-      onWaiting: activity => host.notifyUser?.(`Waiting for resource ${activity.resource} · ${activity.requestId}`),
-    }, execute) : execute();
+    try {
+      return await (host.resourceCoordinator ? withCommandCoordination({ coordinator: host.resourceCoordinator,
+        waitTimeoutMs: host.runtime.config.sessions?.communication?.resourceWaitTimeoutMs,
+        onWaiting: activity => host.notifyUser?.(`Waiting for resource ${activity.resource} · ${activity.requestId}`),
+      }, execute) : execute());
+    } finally {
+      invalidateSharedGitStatus(host.runtime, host.runtime?.workspaceRoot);
+    }
   }
 
 export async function executeAgentImmediateShellCommandForComposer(host: AgentUIRuntimeHost, shellCmd: string, routeOpts?: ImmediateShellRouteOptions): Promise<ShellCommandResult> {

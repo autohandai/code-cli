@@ -45,6 +45,7 @@ import {
   finalizeDeepResearchRun,
   markDeepResearchRunStarted,
 } from '../../deepResearch/session.js';
+import { invalidateSharedGitStatus } from './SharedGitStatus.js';
 
 const INCOMPLETE_LOOP_REASONS: Record<Extract<ReactLoopResult, { status: 'incomplete' }>['reason'], string> = {
   approval_required: 'The run requires tool approval that cannot be requested unattended',
@@ -476,6 +477,9 @@ export class InstructionRunner {
         sessionId: host.sessionManager?.getCurrentSession()?.metadata?.sessionId,
         mentionedFiles: options.mentionedFiles,
       }, { signal: abortController.signal }) ?? [];
+      if (hookResults.length > 0) {
+        invalidateSharedGitStatus(host.runtime, host.runtime.workspaceRoot);
+      }
       if (abortController.signal.aborted) {
         if (!host.runtime.isRpcMode) console.log(chalk.yellow('Request canceled.'));
         reportInterruptedBeforeStart();
@@ -584,7 +588,12 @@ export class InstructionRunner {
 
     // Run environment bootstrap for implementation mode
     if (intentResult.intent === 'implementation' && options.environmentBootstrap !== 'skip') {
-      const bootstrapResult = await host.runEnvironmentBootstrap();
+      let bootstrapResult: EnvironmentBootstrapResult;
+      try {
+        bootstrapResult = await host.runEnvironmentBootstrap();
+      } finally {
+        invalidateSharedGitStatus(host.runtime, host.runtime.workspaceRoot);
+      }
       if (!bootstrapResult.success) {
         const issue = 'Environment setup failed. Check the dependency installation and toolchain before retrying.';
         console.log(chalk.red(`\n[BLOCKED] ${issue}`));

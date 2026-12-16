@@ -71,6 +71,7 @@ import type { ReviewExecutionSurface } from '../../review/reviewLifecycle.js';
 import type { ReviewRequest } from '../../review/reviewRequest.js';
 import { matchesComputerControlIntent } from '../../skills/computerControlIntent.js';
 import { resolveComputerUseMcpServerName } from '../../computer/cuaDriver.js';
+import { invalidateSharedGitStatus, readSharedGitStatus } from './SharedGitStatus.js';
 
 const execFileAsync = promisify(execFile);
 const RUNTIME_RESOURCE_SHUTDOWN_TIMEOUT_MS = 2_500;
@@ -376,10 +377,13 @@ export async function startFreshAgentSession(
       host.sessionStartedAt,
       buildProviderTelemetryMetadata(providerSettings),
     );
-    await host.hookManager.executeHooks('session-start', {
+    const sessionStartHookResults = await host.hookManager.executeHooks('session-start', {
       sessionId,
       sessionType: 'clear',
     });
+    if (Array.isArray(sessionStartHookResults) && sessionStartHookResults.length > 0) {
+      invalidateSharedGitStatus(host.runtime, host.runtime?.workspaceRoot);
+    }
   }
 
   return { agentSessionId: sessionId };
@@ -601,20 +605,28 @@ export async function runAgentInteractive(host: AgentLifecycleHost, initialInstr
       const collector = host.workspaceFileCollector;
       host.isStartupSuggestion = true;
       host.pendingSuggestion = (async () => {
-        const [gitStatusResult, gitLogResult] = await runWithConcurrency([
+        const [gitStatus, recentCommits] = await runWithConcurrency<string | undefined>([
           {
             label: 'git_status',
-            run: async () => execFileAsync('git', ['status', '-sb'], { cwd: workspaceRoot, encoding: 'utf8' }).catch(() => null),
+            run: () => readSharedGitStatus(host.runtime, workspaceRoot, {
+              signal: host.runtimeResourceShutdownController?.signal,
+            }),
           },
           {
             label: 'git_log',
-            run: async () => execFileAsync('git', ['log', '--oneline', '-5'], { cwd: workspaceRoot, encoding: 'utf8' }).catch(() => null),
+            run: () => execFileAsync('git', ['log', '--oneline', '-5'], {
+              cwd: workspaceRoot,
+              encoding: 'utf8',
+              signal: host.runtimeResourceShutdownController?.signal,
+            })
+              .then(({ stdout }) => String(stdout || '').trim() || undefined)
+              .catch(() => undefined),
           },
         ], host.getParallelismLimit());
         const recentFiles = collector.getCachedFiles().slice(0, 20);
         await engine.generateFromProjectContext({
-          gitStatus: gitStatusResult?.stdout.trim() || undefined,
-          recentCommits: gitLogResult?.stdout.trim() || undefined,
+          gitStatus,
+          recentCommits,
           recentFiles,
         });
       })();
@@ -1009,10 +1021,13 @@ async function finalizeAgentInit(
       // Fire session-start hook now that the prompt is closed and stdout is clean
       const session = host.sessionManager.getCurrentSession();
       if (host.runtime?.options?.bare !== true) {
-        await awaitLifecycleStep(host.hookManager.executeHooks('session-start', {
+        const sessionStartHookResults = await awaitLifecycleStep(host.hookManager.executeHooks('session-start', {
           sessionId: session?.metadata.sessionId,
           sessionType: host.initSessionType === 'resume' ? 'resume' : 'startup',
         }), signal);
+        if (Array.isArray(sessionStartHookResults) && sessionStartHookResults.length > 0) {
+          invalidateSharedGitStatus(host.runtime, host.runtime?.workspaceRoot);
+        }
       }
     } catch (error) {
       if (signal?.aborted && error instanceof Error && error.name === 'AbortError') return;
@@ -1194,10 +1209,13 @@ export async function initializeAgentForRPC(
     }
 
     // Fire session-start hook
-    await awaitLifecycleStep(host.hookManager.executeHooks('session-start', {
+    const sessionStartHookResults = await awaitLifecycleStep(host.hookManager.executeHooks('session-start', {
       sessionId: session?.metadata.sessionId,
       sessionType: existingSessionId ? 'resume' : 'startup',
     }), signal);
+    if (Array.isArray(sessionStartHookResults) && sessionStartHookResults.length > 0) {
+      invalidateSharedGitStatus(host.runtime, host.runtime?.workspaceRoot);
+    }
   }
 
 /**
@@ -1732,10 +1750,15 @@ async function executeQueuedMobileComposerCommand(
       return;
     }
 
-    const handled = await host.handleSlashCommand(
-      mobileCommand.command,
-      [...mobileCommand.args],
-    );
+    let handled: string | null;
+    try {
+      handled = await host.handleSlashCommand(
+        mobileCommand.command,
+        [...mobileCommand.args],
+      );
+    } finally {
+      invalidateSharedGitStatus(host.runtime, host.runtime?.workspaceRoot);
+    }
     await completeQueuedMobileComposerCommand(mobileCommand, {
       status: 'completed',
       message: typeof handled === 'string' && handled.trim()
@@ -1967,24 +1990,28 @@ export async function runAgentInteractiveLoop(host: AgentLifecycleHost): Promise
               // For /plan in Ink mode, redirect console output to user messages
               // to avoid stdout corruption that freezes the composer.
               let handled: string | null = null;
-              if (command === '/plan' && host.inkRenderer?.isRunning()) {
-                const logBuffer: string[] = [];
-                // The mode controller owns plan/auto/yolo exclusivity; without it
-                // /plan would enable planning while the session stays in auto mode.
-                const planContext = typeof host.setInteractionMode === 'function'
-                  ? {
-                    getInteractionMode: () => host.getInteractionMode(),
-                    setInteractionMode: (mode: InteractionMode) => host.setInteractionMode(mode),
+              try {
+                if (command === '/plan' && host.inkRenderer?.isRunning()) {
+                  const logBuffer: string[] = [];
+                  // The mode controller owns plan/auto/yolo exclusivity; without it
+                  // /plan would enable planning while the session stays in auto mode.
+                  const planContext = typeof host.setInteractionMode === 'function'
+                    ? {
+                      getInteractionMode: () => host.getInteractionMode(),
+                      setInteractionMode: (mode: InteractionMode) => host.setInteractionMode(mode),
+                    }
+                    : {};
+                  handled = await planCommand(planContext as SlashCommandContext, args.join(' '), {
+                    output: (msg: string) => logBuffer.push(msg),
+                  });
+                  if (logBuffer.length > 0) {
+                    host.inkRenderer.addUserMessage(logBuffer.join('\n'));
                   }
-                  : {};
-                handled = await planCommand(planContext as SlashCommandContext, args.join(' '), {
-                  output: (msg: string) => logBuffer.push(msg),
-                });
-                if (logBuffer.length > 0) {
-                  host.inkRenderer.addUserMessage(logBuffer.join('\n'));
+                } else {
+                  handled = await host.runSlashCommandWithInput(command, args);
                 }
-              } else {
-                handled = await host.runSlashCommandWithInput(command, args);
+              } finally {
+                invalidateSharedGitStatus(host.runtime, host.runtime?.workspaceRoot);
               }
 
               writeAutohandDebugLine(

@@ -40,6 +40,7 @@ import type { AgentProgramStatus } from './AgentProgramStatus.js';
 import { isAdaptiveSkillsEnabled } from '../../skills/feature.js';
 import { isWorkflowDiscoveryShortcut } from '../../discovery/preview.js';
 import { parseMobileSlashCommand } from '../../mobile/MobileCommand.js';
+import { invalidateSharedGitStatus } from './SharedGitStatus.js';
 
 export interface AdmittedInstruction {
   controller: AbortController;
@@ -827,10 +828,13 @@ export function resolveAgentWorkspacePath(host: AgentCommandRuntimeHost, relativ
   }
 
 export async function switchAgentWorkspaceContext(host: AgentCommandRuntimeHost, workspaceRoot: string): Promise<void> {
-    const workspaceChange: ThreadLease | undefined = workspaceRoot !== host.runtime.workspaceRoot
+    const previousWorkspaceRoot = host.runtime.workspaceRoot;
+    const workspaceChange: ThreadLease | undefined = workspaceRoot !== previousWorkspaceRoot
       ? host.sessionThreadBudget?.beginWorkspaceChange()
       : undefined;
     try {
+      invalidateSharedGitStatus(host.runtime, previousWorkspaceRoot);
+      invalidateSharedGitStatus(host.runtime, workspaceRoot);
       host.runtime.workspaceRoot = workspaceRoot;
       host.memoryManager.setWorkspace(workspaceRoot);
       host.hookManager.setWorkspaceRoot(workspaceRoot);

@@ -3,7 +3,6 @@ import fs from 'fs-extra';
 import { execFile } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
-import { promisify } from 'node:util';
 import { getPlanModeManager } from '../../commands/plan.js';
 import { resolveBrainstormAutoInjection } from '../../skills/brainstormIntent.js';
 import { resolveComputerControlAutoInjection } from '../../skills/computerControlIntent.js';
@@ -34,8 +33,7 @@ import {
   listSavedResearchReports,
   type SavedResearchReport,
 } from './SavedResearchContext.js';
-
-const execFileAsync = promisify(execFile);
+import { readSharedGitStatus } from './SharedGitStatus.js';
 
 interface MentionContext {
   block: string;
@@ -87,6 +85,7 @@ export interface AgentContextRuntimeHost {
     getKnowledge(workspaceRoot: string): Promise<ProjectKnowledge | null>;
   };
   runtime: AgentRuntime;
+  runtimeResourceShutdownController?: AbortController;
   skillsRegistry: {
     refreshAdaptiveCatalog?(): Promise<void>;
     getAdaptiveSession?(): AdaptiveSkillSession;
@@ -381,12 +380,9 @@ export async function collectAgentContextSummary(
   host: AgentContextRuntimeHost
 ): Promise<{ workspaceRoot: string; gitStatus?: string; recentFiles: string[]; savedResearch: SavedResearchReport[] }> {
   const [gitStatus, entries, savedResearch] = await Promise.all([
-    execFileAsync('git', ['status', '-sb'], {
-      cwd: host.runtime.workspaceRoot,
-      encoding: 'utf8',
-    })
-      .then(({ stdout }) => String(stdout || '').trim() || undefined)
-      .catch(() => undefined),
+    readSharedGitStatus(host.runtime, host.runtime.workspaceRoot, {
+      signal: host.runtimeResourceShutdownController?.signal,
+    }),
     fs.readdir(host.runtime.workspaceRoot),
     listSavedResearchReports(host.runtime.workspaceRoot),
   ]);
