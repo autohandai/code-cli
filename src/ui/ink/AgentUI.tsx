@@ -110,6 +110,11 @@ import {
  */
 const PENDING_MOUSE_CLICK_EXPIRY_MS = 2_000;
 
+const EMPTY_FILE_SUGGESTIONS: FileMentionSuggestion[] = [];
+const EMPTY_SLASH_SUGGESTIONS: SlashCommandSuggestion[] = [];
+const EMPTY_SKILL_SUGGESTIONS: SkillSuggestion[] = [];
+const EMPTY_TARGET_SUGGESTIONS: MessageTargetSuggestion[] = [];
+
 /**
  * Fixed, theme-independent colors for the status-line mode glyph — these must
  * stay legible on any light/dark theme, so they deliberately bypass useTheme().
@@ -970,13 +975,13 @@ export function AgentUI({
   const editedGoalUnavailable = editingGoal !== null && !goalItems.some((item) => goalTargetKey(item) === goalTargetKey(editingGoal));
   
   // File mention autocomplete state
-  const [fileMentionSuggestions, setFileMentionSuggestions] = useState<FileMentionSuggestion[]>([]);
+  const [fileMentionSuggestions, setFileMentionSuggestions] = useState<FileMentionSuggestion[]>(EMPTY_FILE_SUGGESTIONS);
   const [fileMentionActiveIndex, setFileMentionActiveIndex] = useState(0);
   const [fileMentionVisible, setFileMentionVisible] = useState(false);
   const fileMentionStartIndexRef = useRef<number | null>(null);
 
   // Slash command autocomplete state
-  const [slashSuggestions, setSlashSuggestions] = useState<SlashCommandSuggestion[]>([]);
+  const [slashSuggestions, setSlashSuggestions] = useState<SlashCommandSuggestion[]>(EMPTY_SLASH_SUGGESTIONS);
   const [slashActiveIndex, setSlashActiveIndex] = useState(0);
   const [slashVisible, setSlashVisible] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
@@ -984,12 +989,12 @@ export function AgentUI({
   const slashFullMatchRef = useRef<string | null>(null);
 
   // Skill ($) mention autocomplete state
-  const [skillSuggestions, setSkillSuggestions] = useState<SkillSuggestion[]>([]);
+  const [skillSuggestions, setSkillSuggestions] = useState<SkillSuggestion[]>(EMPTY_SKILL_SUGGESTIONS);
   const [skillActiveIndex, setSkillActiveIndex] = useState(0);
   const [skillVisible, setSkillVisible] = useState(false);
   const skillStartIndexRef = useRef<number | null>(null);
   // Message target (:) mention autocomplete state
-  const [targetSuggestions, setTargetSuggestions] = useState<MessageTargetSuggestion[]>([]);
+  const [targetSuggestions, setTargetSuggestions] = useState<MessageTargetSuggestion[]>(EMPTY_TARGET_SUGGESTIONS);
   const [targetActiveIndex, setTargetActiveIndex] = useState(0);
   const [targetVisible, setTargetVisible] = useState(false);
   const targetStartIndexRef = useRef<number | null>(null);
@@ -1241,36 +1246,81 @@ export function AgentUI({
     );
   }, []);
 
-  const dismissAutocompleteState = useCallback(() => {
-    slashVisibleRef.current = false;
-    slashSuggestionsRef.current = [];
-    slashNavigatedRef.current = false;
-    slashActiveIndexRef.current = 0;
-    setSlashActiveIndex(0);
-    slashStartIndexRef.current = null;
-    slashFullMatchRef.current = null;
-    setSlashVisible(false);
-    setSlashSuggestions([]);
-
-    skillVisibleRef.current = false;
-    skillSuggestionsRef.current = [];
-    skillStartIndexRef.current = null;
-    setSkillVisible(false);
-    setSkillSuggestions([]);
-
-    targetVisibleRef.current = false;
-    targetSuggestionsRef.current = [];
-    targetStartIndexRef.current = null;
-    setTargetVisible(false);
-    setTargetSuggestions([]);
-
+  const clearFileMentionSuggestions = useCallback(() => {
+    const hadState = fileMentionVisibleRef.current
+      || fileMentionSuggestionsRef.current.length > 0
+      || fileMentionActiveIndexRef.current !== 0
+      || fileMentionStartIndexRef.current !== null;
     fileMentionVisibleRef.current = false;
-    fileMentionSuggestionsRef.current = [];
+    fileMentionSuggestionsRef.current = EMPTY_FILE_SUGGESTIONS;
+    fileMentionActiveIndexRef.current = 0;
     fileMentionStartIndexRef.current = null;
+    if (!hadState) return;
     setFileMentionVisible(false);
-    setFileMentionSuggestions([]);
-
+    setFileMentionSuggestions(EMPTY_FILE_SUGGESTIONS);
+    setFileMentionActiveIndex(0);
   }, []);
+
+  const clearSlashSuggestions = useCallback(() => {
+    const hadState = slashVisibleRef.current
+      || slashSuggestionsRef.current.length > 0
+      || slashActiveIndexRef.current !== 0
+      || slashStartIndexRef.current !== null
+      || slashNavigatedRef.current
+      || slashFullMatchRef.current !== null;
+    slashVisibleRef.current = false;
+    slashSuggestionsRef.current = EMPTY_SLASH_SUGGESTIONS;
+    slashActiveIndexRef.current = 0;
+    slashStartIndexRef.current = null;
+    slashNavigatedRef.current = false;
+    slashFullMatchRef.current = null;
+    if (!hadState) return;
+    setSlashVisible(false);
+    setSlashSuggestions(EMPTY_SLASH_SUGGESTIONS);
+    setSlashActiveIndex(0);
+  }, []);
+
+  const clearSkillSuggestions = useCallback(() => {
+    const hadState = skillVisibleRef.current
+      || skillSuggestionsRef.current.length > 0
+      || skillActiveIndexRef.current !== 0
+      || skillStartIndexRef.current !== null;
+    skillVisibleRef.current = false;
+    skillSuggestionsRef.current = EMPTY_SKILL_SUGGESTIONS;
+    skillActiveIndexRef.current = 0;
+    skillStartIndexRef.current = null;
+    if (!hadState) return;
+    setSkillVisible(false);
+    setSkillSuggestions(EMPTY_SKILL_SUGGESTIONS);
+    setSkillActiveIndex(0);
+  }, []);
+
+  const clearTargetSuggestions = useCallback(() => {
+    const hadState = targetVisibleRef.current
+      || targetSuggestionsRef.current.length > 0
+      || targetActiveIndexRef.current !== 0
+      || targetStartIndexRef.current !== null;
+    targetVisibleRef.current = false;
+    targetSuggestionsRef.current = EMPTY_TARGET_SUGGESTIONS;
+    targetActiveIndexRef.current = 0;
+    targetStartIndexRef.current = null;
+    if (!hadState) return;
+    setTargetVisible(false);
+    setTargetSuggestions(EMPTY_TARGET_SUGGESTIONS);
+    setTargetActiveIndex(0);
+  }, []);
+
+  const dismissAutocompleteState = useCallback(() => {
+    clearSlashSuggestions();
+    clearSkillSuggestions();
+    clearTargetSuggestions();
+    clearFileMentionSuggestions();
+  }, [
+    clearFileMentionSuggestions,
+    clearSkillSuggestions,
+    clearSlashSuggestions,
+    clearTargetSuggestions,
+  ]);
 
   const insertPastedText = useCallback((pastedText: string) => {
     readingHistoryRef.current = false;
@@ -1319,10 +1369,7 @@ export function AgentUI({
       buffer.setText(beforeSlash + replacement + afterCursor);
       syncInputFromBuffer();
 
-      setSlashVisible(false);
-      setSlashSuggestions([]);
-      slashStartIndexRef.current = null;
-      slashFullMatchRef.current = null;
+      clearSlashSuggestions();
       return true;
     }
 
@@ -1339,9 +1386,7 @@ export function AgentUI({
       buffer.setText(`${beforeMention}${suggestion.alias} ${afterCursor}`);
       syncInputFromBuffer();
 
-      setTargetVisible(false);
-      setTargetSuggestions([]);
-      targetStartIndexRef.current = null;
+      clearTargetSuggestions();
       return true;
     }
 
@@ -1359,9 +1404,7 @@ export function AgentUI({
       buffer.setText(beforeMention + replacement + afterCursor);
       syncInputFromBuffer();
 
-      setSkillVisible(false);
-      setSkillSuggestions([]);
-      skillStartIndexRef.current = null;
+      clearSkillSuggestions();
       return true;
     }
 
@@ -1379,14 +1422,18 @@ export function AgentUI({
       buffer.setText(beforeMention + replacement + afterCursor);
       syncInputFromBuffer();
 
-      setFileMentionVisible(false);
-      setFileMentionSuggestions([]);
-      fileMentionStartIndexRef.current = null;
+      clearFileMentionSuggestions();
       return true;
     }
 
     return false;
-  }, [syncInputFromBuffer]);
+  }, [
+    clearFileMentionSuggestions,
+    clearSkillSuggestions,
+    clearSlashSuggestions,
+    clearTargetSuggestions,
+    syncInputFromBuffer,
+  ]);
 
   // Subscribe to plan mode changes
   useEffect(() => {
@@ -1551,8 +1598,7 @@ export function AgentUI({
   useEffect(() => {
     if (historyNavigationRef.current) return;
     if (!filesProvider) {
-      setFileMentionVisible(false);
-      setFileMentionSuggestions([]);
+      clearFileMentionSuggestions();
       return;
     }
 
@@ -1565,9 +1611,7 @@ export function AgentUI({
 
     const mention = matchFileMention(input, cursorOffset);
     if (!mention) {
-      setFileMentionVisible(false);
-      setFileMentionSuggestions([]);
-      fileMentionStartIndexRef.current = null;
+      clearFileMentionSuggestions();
       return;
     }
 
@@ -1575,9 +1619,7 @@ export function AgentUI({
     const matchingFiles = buildFileMentionSuggestions(files, mention.seed, 5);
     
     if (matchingFiles.length === 0) {
-      setFileMentionVisible(false);
-      setFileMentionSuggestions([]);
-      fileMentionStartIndexRef.current = null;
+      clearFileMentionSuggestions();
       return;
     }
 
@@ -1585,15 +1627,14 @@ export function AgentUI({
     setFileMentionSuggestions(parseFileSuggestions(matchingFiles));
     setFileMentionVisible(true);
     setFileMentionActiveIndex(prev => Math.min(prev, matchingFiles.length - 1));
-  }, [input, cursorOffset, filesProvider]);
+  }, [input, cursorOffset, filesProvider, clearFileMentionSuggestions]);
 
   // Update slash command suggestions when input changes
   useEffect(() => {
     if (historyNavigationRef.current) return;
     const cmds = slashCommandsRef.current;
     if (!cmds || cmds.length === 0) {
-      setSlashVisible(false);
-      setSlashSuggestions([]);
+      clearSlashSuggestions();
       return;
     }
 
@@ -1605,10 +1646,7 @@ export function AgentUI({
 
     const trimmed = input.replace(/^\s+/, '');
     if (!trimmed.startsWith('/')) {
-      setSlashVisible(false);
-      setSlashSuggestions([]);
-      slashStartIndexRef.current = null;
-      slashFullMatchRef.current = null;
+      clearSlashSuggestions();
       return;
     }
 
@@ -1623,8 +1661,7 @@ export function AgentUI({
         setSlashVisible(true);
         setSlashActiveIndex(0);
       } else {
-        setSlashVisible(false);
-        setSlashSuggestions([]);
+        clearSlashSuggestions();
       }
       return;
     }
@@ -1632,19 +1669,13 @@ export function AgentUI({
     // Top-level command matching (e.g. "/mo" → /model)
     const match = matchSlashCommand(input, cursorOffset);
     if (!match) {
-      setSlashVisible(false);
-      setSlashSuggestions([]);
-      slashStartIndexRef.current = null;
-      slashFullMatchRef.current = null;
+      clearSlashSuggestions();
       return;
     }
 
     const suggestions = buildSlashSuggestions(match.seed, cmds);
     if (suggestions.length === 0) {
-      setSlashVisible(false);
-      setSlashSuggestions([]);
-      slashStartIndexRef.current = null;
-      slashFullMatchRef.current = null;
+      clearSlashSuggestions();
       return;
     }
 
@@ -1653,7 +1684,7 @@ export function AgentUI({
     setSlashSuggestions(suggestions);
     setSlashVisible(true);
     setSlashActiveIndex(0);
-  }, [input, cursorOffset]);
+  }, [input, cursorOffset, clearSlashSuggestions]);
 
   // A `$` typed before the skills registry has loaded finds nothing; re-check
   // the pending mention for a while so the dropdown appears once skills arrive.
@@ -1674,11 +1705,7 @@ export function AgentUI({
     if (historyNavigationRef.current) return;
     const provider = skillsProviderRef.current;
     if (!provider) {
-      if (skillVisibleRef.current) {
-        setSkillVisible(false);
-        setSkillSuggestions([]);
-        skillStartIndexRef.current = null;
-      }
+      clearSkillSuggestions();
       return;
     }
 
@@ -1690,21 +1717,13 @@ export function AgentUI({
     const mention = matchSkillMention(input, cursorOffset);
     if (!mention) {
       clearSkillRecheck();
-      if (skillVisibleRef.current) {
-        setSkillVisible(false);
-        setSkillSuggestions([]);
-        skillStartIndexRef.current = null;
-      }
+      clearSkillSuggestions();
       return;
     }
 
     const suggestions = buildSkillSuggestions(mention.seed, provider());
     if (suggestions.length === 0) {
-      if (skillVisibleRef.current) {
-        setSkillVisible(false);
-        setSkillSuggestions([]);
-        skillStartIndexRef.current = null;
-      }
+      clearSkillSuggestions();
       // Built-in skills load one by one. A nonempty registry can still be
       // missing the matching skill, so retry this mention for a bounded period.
       const mentionKey = `${mention.startIndex}:${mention.seed}`;
@@ -1730,21 +1749,14 @@ export function AgentUI({
     setSkillSuggestions(suggestions);
     setSkillVisible(true);
     setSkillActiveIndex(prev => Math.min(prev, suggestions.length - 1));
-  }, [input, cursorOffset, skillRecheckTick, clearSkillRecheck]);
+  }, [input, cursorOffset, skillRecheckTick, clearSkillRecheck, clearSkillSuggestions]);
 
   // Update message target (:) suggestions when input changes
   useEffect(() => {
     if (historyNavigationRef.current) return;
     const provider = messageTargetsProviderRef.current;
-    const hide = () => {
-      if (targetVisibleRef.current) {
-        setTargetVisible(false);
-        setTargetSuggestions([]);
-        targetStartIndexRef.current = null;
-      }
-    };
     if (!provider) {
-      hide();
+      clearTargetSuggestions();
       return;
     }
 
@@ -1755,13 +1767,13 @@ export function AgentUI({
 
     const mention = matchTargetMention(input, cursorOffset);
     if (!mention) {
-      hide();
+      clearTargetSuggestions();
       return;
     }
 
     const suggestions = buildTargetSuggestions(mention.seed, provider());
     if (suggestions.length === 0) {
-      hide();
+      clearTargetSuggestions();
       return;
     }
 
@@ -1769,7 +1781,7 @@ export function AgentUI({
     setTargetSuggestions(suggestions);
     setTargetVisible(true);
     setTargetActiveIndex(prev => Math.min(prev, suggestions.length - 1));
-  }, [input, cursorOffset]);
+  }, [input, cursorOffset, clearTargetSuggestions]);
 
   // Stable input handler that reads mutable values from refs.
   // Empty dependency array means useInput never re-registers, eliminating
@@ -2641,29 +2653,22 @@ export function AgentUI({
             fileMentionStartIndexRef.current = mention.startIndex;
             fileMentionSuggestionsRef.current = parseFileSuggestions(matchingFiles);
             fileMentionVisibleRef.current = true;
+            fileMentionActiveIndexRef.current = Math.min(fileMentionActiveIndexRef.current, matchingFiles.length - 1);
             setFileMentionSuggestions(fileMentionSuggestionsRef.current);
             setFileMentionVisible(true);
             setFileMentionActiveIndex(prev => Math.min(prev, matchingFiles.length - 1));
           } else {
-            fileMentionVisibleRef.current = false;
-            fileMentionSuggestionsRef.current = [];
-            fileMentionStartIndexRef.current = null;
-            setFileMentionVisible(false);
-            setFileMentionSuggestions([]);
+            clearFileMentionSuggestions();
           }
-        } else if (fileMentionVisibleRef.current) {
-          fileMentionVisibleRef.current = false;
-          fileMentionSuggestionsRef.current = [];
-          fileMentionStartIndexRef.current = null;
-          setFileMentionVisible(false);
-          setFileMentionSuggestions([]);
+        } else {
+          clearFileMentionSuggestions();
         }
+      } else {
+        clearFileMentionSuggestions();
       }
 
       // Immediate slash command detection (same pattern as file mentions)
       const cmds = slashCommandsRef.current;
-      slashNavigatedRef.current = false;
-      slashActiveIndexRef.current = 0;
       if (cmds && cmds.length > 0) {
         const trimmed = currentText.replace(/^\s+/, '');
         if (trimmed.startsWith('/')) {
@@ -2675,14 +2680,13 @@ export function AgentUI({
               slashFullMatchRef.current = trimmed;
               slashSuggestionsRef.current = subcmdResult;
               slashVisibleRef.current = true;
+              slashNavigatedRef.current = false;
+              slashActiveIndexRef.current = 0;
               setSlashSuggestions(subcmdResult);
               setSlashVisible(true);
               setSlashActiveIndex(0);
             } else {
-              slashVisibleRef.current = false;
-              slashSuggestionsRef.current = [];
-              setSlashVisible(false);
-              setSlashSuggestions([]);
+              clearSlashSuggestions();
             }
           } else {
             const slashMatch = matchSlashCommand(currentText, currentOffset);
@@ -2693,34 +2697,23 @@ export function AgentUI({
                 slashFullMatchRef.current = currentText.slice(slashMatch.startIndex);
                 slashSuggestionsRef.current = slashSuggs;
                 slashVisibleRef.current = true;
+                slashNavigatedRef.current = false;
+                slashActiveIndexRef.current = 0;
                 setSlashSuggestions(slashSuggs);
                 setSlashVisible(true);
                 setSlashActiveIndex(0);
-              } else if (slashVisibleRef.current) {
-                slashVisibleRef.current = false;
-                slashSuggestionsRef.current = [];
-                slashStartIndexRef.current = null;
-                slashFullMatchRef.current = null;
-                setSlashVisible(false);
-                setSlashSuggestions([]);
+              } else {
+                clearSlashSuggestions();
               }
-            } else if (slashVisibleRef.current) {
-              slashVisibleRef.current = false;
-              slashSuggestionsRef.current = [];
-              slashStartIndexRef.current = null;
-              slashFullMatchRef.current = null;
-              setSlashVisible(false);
-              setSlashSuggestions([]);
+            } else {
+              clearSlashSuggestions();
             }
           }
-        } else if (slashVisibleRef.current) {
-          slashVisibleRef.current = false;
-          slashSuggestionsRef.current = [];
-          slashStartIndexRef.current = null;
-          slashFullMatchRef.current = null;
-          setSlashVisible(false);
-          setSlashSuggestions([]);
+        } else {
+          clearSlashSuggestions();
         }
+      } else {
+        clearSlashSuggestions();
       }
 
       const skillProvider = skillsProviderRef.current;
@@ -2737,30 +2730,17 @@ export function AgentUI({
             setSkillVisible(true);
             setSkillActiveIndex(prev => Math.min(prev, skillSuggs.length - 1));
           } else {
-            skillVisibleRef.current = false;
-            skillSuggestionsRef.current = [];
-            skillStartIndexRef.current = null;
-            setSkillVisible(false);
-            setSkillSuggestions([]);
+            clearSkillSuggestions();
           }
-        } else if (skillVisibleRef.current) {
-          skillVisibleRef.current = false;
-          skillSuggestionsRef.current = [];
-          skillStartIndexRef.current = null;
-          setSkillVisible(false);
-          setSkillSuggestions([]);
+        } else {
+          clearSkillSuggestions();
         }
+      } else {
+        clearSkillSuggestions();
       }
 
       const targetProvider = messageTargetsProviderRef.current;
       if (targetProvider) {
-        const hideTargets = () => {
-          targetVisibleRef.current = false;
-          targetSuggestionsRef.current = [];
-          targetStartIndexRef.current = null;
-          setTargetVisible(false);
-          setTargetSuggestions([]);
-        };
         const targetMention = matchTargetMention(currentText, currentOffset);
         const targetSuggs = targetMention ? buildTargetSuggestions(targetMention.seed, targetProvider()) : [];
         if (targetMention && targetSuggs.length > 0) {
@@ -2771,15 +2751,21 @@ export function AgentUI({
           setTargetSuggestions(targetSuggs);
           setTargetVisible(true);
           setTargetActiveIndex(prev => Math.min(prev, targetSuggs.length - 1));
-        } else if (targetVisibleRef.current) {
-          hideTargets();
+        } else {
+          clearTargetSuggestions();
         }
+      } else {
+        clearTargetSuggestions();
       }
       return;
     }
   }, [
     acceptActiveAutocompleteSuggestion,
     beginGoalEdit,
+    clearFileMentionSuggestions,
+    clearSkillSuggestions,
+    clearSlashSuggestions,
+    clearTargetSuggestions,
     dismissAutocompleteState,
     handleTranscriptPointer,
     insertPastedText,

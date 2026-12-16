@@ -18,6 +18,8 @@ export interface PeerComposerOptions {
 }
 export interface PeerComposerView { suggestions: PeerDescriptor[]; activeIndex: number; status?: string; sending: boolean; open: boolean; scope: PeerScope; canCycleScope: boolean; }
 
+const EMPTY_PEER_SUGGESTIONS: PeerDescriptor[] = [];
+
 export function usePeerComposer(options: PeerComposerOptions) {
   const optionsRef = useRef(options);
   optionsRef.current = options;
@@ -27,7 +29,7 @@ export function usePeerComposer(options: PeerComposerOptions) {
   const refreshKey = useRef<string | undefined>(undefined);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-  const model = useRef<PeerComposerView>({ suggestions: [], activeIndex: 0, sending: false, open: false, scope: options.initialMetadata?.peerScope && options.peerScopes?.includes(options.initialMetadata.peerScope) ? options.initialMetadata.peerScope : 'workspace', canCycleScope: false });
+  const model = useRef<PeerComposerView>({ suggestions: EMPTY_PEER_SUGGESTIONS, activeIndex: 0, sending: false, open: false, scope: options.initialMetadata?.peerScope && options.peerScopes?.includes(options.initialMetadata.peerScope) ? options.initialMetadata.peerScope : 'workspace', canCycleScope: false });
   const [view, setView] = useState(model.current);
   const updateView = useCallback((next: Partial<PeerComposerView>) => { model.current = { ...model.current, ...next }; setView(model.current); }, []);
   const update = useCallback((text: string, cursor: number) => {
@@ -49,15 +51,19 @@ export function usePeerComposer(options: PeerComposerOptions) {
         updateView({ suggestions, activeIndex: Math.min(model.current.activeIndex, Math.max(0, suggestions.length - 1)) });
       }, error => { if (mounted.current) updateView({ status: safePeerLabel(error instanceof Error ? error.message : String(error), 300) }); });
     }
+    const nextCanCycleScope = (optionsRef.current.peerScopes?.length ?? 1) > 1;
+    if (!match && !model.current.open && model.current.suggestions.length === 0 && model.current.activeIndex === 0 && model.current.canCycleScope === nextCanCycleScope) {
+      return;
+    }
     const query = match?.query.toLowerCase() ?? '';
-    const suggestions = match ? (provider?.(scope) ?? []).filter(peer => `${peer.alias} ${peer.project} ${peer.peerId}`.toLowerCase().includes(query)).slice(0, 5) : [];
-    updateView({ suggestions, open: !!match, canCycleScope: (optionsRef.current.peerScopes?.length ?? 1) > 1, activeIndex: Math.min(model.current.activeIndex, Math.max(0, suggestions.length - 1)) });
+    const suggestions = match ? (provider?.(scope) ?? []).filter(peer => `${peer.alias} ${peer.project} ${peer.peerId}`.toLowerCase().includes(query)).slice(0, 5) : EMPTY_PEER_SUGGESTIONS;
+    updateView({ suggestions, open: !!match, canCycleScope: nextCanCycleScope, activeIndex: Math.min(model.current.activeIndex, Math.max(0, suggestions.length - 1)) });
   }, [updateView]);
 
   const handleKey = useCallback((key: { escape?: boolean; tab?: boolean; return?: boolean; upArrow?: boolean; downArrow?: boolean; shift?: boolean }): boolean => {
     const { text, cursor } = optionsRef.current.read();
     if (!model.current.open) return false;
-    if (key.escape) { dismissed.current = `${text}\0${cursor}`; refreshKey.current = undefined; updateView({ suggestions: [], open: false }); return true; }
+    if (key.escape) { dismissed.current = `${text}\0${cursor}`; refreshKey.current = undefined; updateView({ suggestions: EMPTY_PEER_SUGGESTIONS, activeIndex: 0, open: false }); return true; }
     if (key.tab && key.shift) {
       const scopes = optionsRef.current.peerScopes ?? ['workspace'];
       const scope = scopes[(scopes.indexOf(model.current.scope) + 1) % scopes.length] ?? 'workspace';
@@ -78,7 +84,7 @@ export function usePeerComposer(options: PeerComposerOptions) {
       bindings.current = [...bindings.current.filter(binding => binding.start !== completed.binding.start), completed.binding];
       optionsRef.current.replace(completed.text, completed.cursor);
       dismissed.current = undefined;
-      updateView({ suggestions: [], activeIndex: 0, open: false });
+      updateView({ suggestions: EMPTY_PEER_SUGGESTIONS, activeIndex: 0, open: false });
       return true;
     }
     return false;
@@ -97,13 +103,13 @@ export function usePeerComposer(options: PeerComposerOptions) {
         optionsRef.current.onSubmitted(text, { peerReferences: resolved.references, peerScope: model.current.scope });
         optionsRef.current.replace('', 0);
         bindings.current = [];
-        updateView({ suggestions: [], open: false, status: undefined });
+        updateView({ suggestions: EMPTY_PEER_SUGGESTIONS, activeIndex: 0, open: false, status: undefined });
         handlers?.onAccepted('instruction');
         return true;
       }
       const send = optionsRef.current.onPeerMessage;
       if (!send) return false;
-      updateView({ suggestions: [], open: false, sending: true, status: `To :${safePeerLabel(resolved.reference.alias)} · sending` });
+      updateView({ suggestions: EMPTY_PEER_SUGGESTIONS, activeIndex: 0, open: false, sending: true, status: `To :${safePeerLabel(resolved.reference.alias)} · sending` });
       const replyTo = reply.current?.peerId === resolved.to ? reply.current.messageId : undefined;
       void send({ to: resolved.to, content: resolved.content, ...(replyTo ? { replyTo } : {}) }).then(receipt => {
         if (['rejected', 'expired', 'unknown'].includes(receipt.state)) {
@@ -128,7 +134,7 @@ export function usePeerComposer(options: PeerComposerOptions) {
     const text = draft.text ?? `:${draft.reference.alias} `;
     optionsRef.current.replace(text, text.length);
     const scope = draft.scope && (optionsRef.current.peerScopes ?? ['workspace']).includes(draft.scope) ? draft.scope : model.current.scope;
-    updateView({ scope, suggestions: [], activeIndex: 0, open: false, status: draft.replyTo ? `Reply to :${safePeerLabel(draft.reference.alias)}` : undefined });
+    updateView({ scope, suggestions: EMPTY_PEER_SUGGESTIONS, activeIndex: 0, open: false, status: draft.replyTo ? `Reply to :${safePeerLabel(draft.reference.alias)}` : undefined });
   }, [updateView]);
 
   const snapshotMetadata = useCallback((): PeerInstructionMetadata => ({
