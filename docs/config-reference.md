@@ -2869,17 +2869,25 @@ Control idle background reflection (`/dream`), which distills durable insights f
     "enabled": true,
     "idleTimeoutMinutes": 10,
     "maxMemoriesPerDream": 3,
-    "scope": "project"
+    "scope": "project",
+    "provider": "ollama",
+    "model": "qwen2.5-coder:7b",
+    "maxDreamsPerDay": 5,
+    "maxTokensPerDream": 1024
   }
 }
 ```
 
-| Key                   | Type      | Default     | Description                                                                 |
-| --------------------- | --------- | ----------- | --------------------------------------------------------------------------- |
-| `enabled`             | `boolean` | `true`      | Enable or disable automatic idle background reflection                      |
-| `idleTimeoutMinutes`  | `number`  | `10`        | Minutes of inactivity before triggering a dream cycle (finite number >= 1)  |
-| `maxMemoriesPerDream` | `number`  | `3`         | Maximum memories saved per dream cycle (integer `1`–`10`)                   |
-| `scope`               | `string`  | `"project"` | Memory storage scope for dream insights: `"project"` or `"user"`            |
+| Key                   | Type      | Default     | Description                                                                        |
+| --------------------- | --------- | ----------- | ---------------------------------------------------------------------------------- |
+| `enabled`             | `boolean` | `true`      | Enable or disable automatic idle background reflection                             |
+| `idleTimeoutMinutes`  | `number`  | `10`        | Minutes of inactivity before triggering a dream cycle (finite number >= 1)         |
+| `maxMemoriesPerDream` | `number`  | `3`         | Maximum memories saved per dream cycle (integer `1`–`10`)                          |
+| `scope`               | `string`  | `"project"` | Memory storage scope for dream insights: `"project"` or `"user"`                   |
+| `provider`            | `string`  | —           | Dedicated provider for idle dreaming (non-empty string, e.g. `"ollama"`)           |
+| `model`               | `string`  | —           | Dedicated fast/cheap/local model for idle dreaming (non-empty string)              |
+| `maxDreamsPerDay`     | `number`  | `5`         | Maximum dream cycles allowed per day (integer `1`–`100`)                           |
+| `maxTokensPerDream`   | `number`  | `1024`      | Maximum completion tokens per dream cycle (integer `128`–`4096`)                   |
 
 ### CLI Flags
 

@@ -29,8 +29,22 @@ Configured under the `dream` block in Autohand's user or workspace config (`~/.a
 | `idleTimeoutMinutes` | `number` | `10` | Minutes of inactivity before starting a dream cycle (minimum `1`) |
 | `maxMemoriesPerDream` | `number` | `3` | Maximum insights saved to memory per dream cycle (`1`–`10`) |
 | `scope` | `'project' \| 'user'` | `'project'` | Target `MemoryManager` level for saved dream insights |
+| `provider` | `string` | *(active)* | Optional dedicated provider for idle dreaming (e.g. `ollama`) |
+| `model` | `string` | *(active)* | Optional dedicated fast/cheap/local model for idle dreaming |
+| `maxDreamsPerDay` | `number` | `5` | Maximum automatic dream cycles per calendar day (`1`–`100`) |
+| `maxTokensPerDream` | `number` | `1024` | Output token cap per dream reflection (`128`–`4096`) |
 
 Disabled automatically under `--bare`, `--ephemeral`, or `--no-daemon`.
+
+---
+
+## v2 Upgrades
+
+1. **Interactive Welcome-Back Review (`/dream review`)**: Surfaces a one-line status digest (`✦ Dreamed N ideas · /dream review`) when insights await review, and opens `DreamReviewPanel` with single-key actions: `a` (Act now as a prompt), `k` (Keep & promote to permanent project memory), `d` (Dismiss & record negative-preference fingerprint so rejected ideas are never re-suggested).
+2. **NDJSON Streaming for Zero-Loss Interruption**: Streams dream insights line-by-line as NDJSON and persists each insight to `MemoryManager` immediately upon newline arrival.
+3. **Richer Read-Only Evidence & Deduplication**: Gathers recent session tool/test errors, high-churn files, and `TODO`/`FIXME` lines in recently edited files alongside git diff/log, and injects existing & dismissed dream memories as *"do not repeat"* constraints.
+4. **Evidence Anchors (`file:line` + `commitSha`) & Auto-Expiry**: Stores concrete `file:line` anchors and base `commitSha` with each dream insight; `/dream list`, `/dream review`, and `/dream prune` automatically detect and expire stale insights whose referenced files changed or vanished.
+5. **Dedicated Cheap/Local Model & Daily Cap**: Supports `dream.provider`, `dream.model`, `dream.maxDreamsPerDay`, and `dream.maxTokensPerDream`.
 
 ---
 

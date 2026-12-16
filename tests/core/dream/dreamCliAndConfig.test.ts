@@ -110,6 +110,28 @@ describe('dream config validation and loading', () => {
           maxMemoriesPerDream: 1,
         },
       },
+      {
+        dream: {
+          provider: 'ollama',
+          model: 'qwen2.5-coder:7b',
+          maxDreamsPerDay: 5,
+          maxTokensPerDream: 1024,
+        },
+      },
+      {
+        dream: {
+          provider: 'openrouter',
+          model: 'openai/gpt-4o-mini',
+          maxDreamsPerDay: 1,
+          maxTokensPerDream: 128,
+        },
+      },
+      {
+        dream: {
+          maxDreamsPerDay: 100,
+          maxTokensPerDream: 4096,
+        },
+      },
     ];
 
     for (const cfg of validConfigs) {
@@ -146,6 +168,42 @@ describe('dream config validation and loading', () => {
     expect(() => validateConfig(cfg, '/tmp/config.json')).toThrow(/dream\.scope/);
   });
 
+  it('rejects invalid dream.provider values (empty, whitespace, non-string)', () => {
+    for (const invalidProvider of ['', '   ', 123, true, null, {}]) {
+      const cfg = { dream: { provider: invalidProvider } } as unknown as AutohandConfig;
+      expect(() => validateConfig(cfg, '/tmp/config.json')).toThrow(
+        /dream\.provider must be a non-empty string/,
+      );
+    }
+  });
+
+  it('rejects invalid dream.model values (empty, whitespace, non-string)', () => {
+    for (const invalidModel of ['', '   ', 42, false, null, []]) {
+      const cfg = { dream: { model: invalidModel } } as unknown as AutohandConfig;
+      expect(() => validateConfig(cfg, '/tmp/config.json')).toThrow(
+        /dream\.model must be a non-empty string/,
+      );
+    }
+  });
+
+  it('rejects invalid dream.maxDreamsPerDay values (0, 101, -1, float, NaN, Infinity, non-number)', () => {
+    for (const invalidMax of [0, 101, -1, 5.5, Number.NaN, Number.POSITIVE_INFINITY, '5']) {
+      const cfg = { dream: { maxDreamsPerDay: invalidMax } } as unknown as AutohandConfig;
+      expect(() => validateConfig(cfg, '/tmp/config.json')).toThrow(
+        /dream\.maxDreamsPerDay must be an integer between 1 and 100/,
+      );
+    }
+  });
+
+  it('rejects invalid dream.maxTokensPerDream values (127, 4097, 0, -10, float, NaN, Infinity, non-number)', () => {
+    for (const invalidMax of [127, 4097, 0, -10, 512.5, Number.NaN, Number.POSITIVE_INFINITY, '1024']) {
+      const cfg = { dream: { maxTokensPerDream: invalidMax } } as unknown as AutohandConfig;
+      expect(() => validateConfig(cfg, '/tmp/config.json')).toThrow(
+        /dream\.maxTokensPerDream must be an integer between 128 and 4096/,
+      );
+    }
+  });
+
   it('loads valid dream config and merges workspace settings.local.json overrides via loadConfig', async () => {
     const root = await createTempDir();
     const configPath = path.join(root, 'config.json');
@@ -160,6 +218,10 @@ describe('dream config validation and loading', () => {
         idleTimeoutMinutes: 10,
         maxMemoriesPerDream: 3,
         scope: 'project',
+        provider: 'ollama',
+        model: 'qwen2.5-coder:7b',
+        maxDreamsPerDay: 5,
+        maxTokensPerDream: 1024,
       },
     });
 
@@ -167,6 +229,8 @@ describe('dream config validation and loading', () => {
       dream: {
         idleTimeoutMinutes: 20,
         scope: 'user',
+        maxDreamsPerDay: 10,
+        maxTokensPerDream: 2048,
       },
     });
 
@@ -180,6 +244,10 @@ describe('dream config validation and loading', () => {
       idleTimeoutMinutes: 20,
       maxMemoriesPerDream: 3,
       scope: 'user',
+      provider: 'ollama',
+      model: 'qwen2.5-coder:7b',
+      maxDreamsPerDay: 10,
+      maxTokensPerDream: 2048,
     });
     expect(loaded.workspaceOverlay?.fields?.dream?.values.idleTimeoutMinutes).toEqual({
       base: 10,

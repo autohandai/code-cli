@@ -1807,6 +1807,40 @@ export function validateConfig(config: AutohandConfig, configPath: string): void
     ) {
       throw new Error(`dream.scope must be 'project' or 'user' in ${configPath}`);
     }
+    if (
+      config.dream.provider !== undefined &&
+      (typeof config.dream.provider !== "string" || config.dream.provider.trim() === "")
+    ) {
+      throw new Error(`dream.provider must be a non-empty string in ${configPath}`);
+    }
+    if (
+      config.dream.model !== undefined &&
+      (typeof config.dream.model !== "string" || config.dream.model.trim() === "")
+    ) {
+      throw new Error(`dream.model must be a non-empty string in ${configPath}`);
+    }
+    if (
+      config.dream.maxDreamsPerDay !== undefined &&
+      (
+        typeof config.dream.maxDreamsPerDay !== "number" ||
+        !Number.isSafeInteger(config.dream.maxDreamsPerDay) ||
+        config.dream.maxDreamsPerDay < 1 ||
+        config.dream.maxDreamsPerDay > 100
+      )
+    ) {
+      throw new Error(`dream.maxDreamsPerDay must be an integer between 1 and 100 in ${configPath}`);
+    }
+    if (
+      config.dream.maxTokensPerDream !== undefined &&
+      (
+        typeof config.dream.maxTokensPerDream !== "number" ||
+        !Number.isSafeInteger(config.dream.maxTokensPerDream) ||
+        config.dream.maxTokensPerDream < 128 ||
+        config.dream.maxTokensPerDream > 4096
+      )
+    ) {
+      throw new Error(`dream.maxTokensPerDream must be an integer between 128 and 4096 in ${configPath}`);
+    }
   }
 
   // Validate MCP config

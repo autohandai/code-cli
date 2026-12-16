@@ -16,11 +16,21 @@ export type DreamScope = 'project' | 'user';
 
 export type DreamFocus = 'last-change' | 'repository';
 
+export interface DreamEvidenceAnchor {
+  file: string;
+  line?: number;
+  commitSha?: string;
+}
+
 export interface DreamConfig {
   enabled: boolean;
   idleTimeoutMinutes: number;
   maxMemoriesPerDream: number;
   scope: DreamScope;
+  provider?: string;
+  model?: string;
+  maxDreamsPerDay?: number;
+  maxTokensPerDream?: number;
 }
 
 export const DEFAULT_DREAM_CONFIG: Readonly<DreamConfig> = {
@@ -28,11 +38,16 @@ export const DEFAULT_DREAM_CONFIG: Readonly<DreamConfig> = {
   idleTimeoutMinutes: 10,
   maxMemoriesPerDream: 3,
   scope: 'project',
+  maxDreamsPerDay: 5,
+  maxTokensPerDream: 1024,
 };
 
 export interface DreamInsight {
   content: string;
   tags: string[];
+  anchors?: DreamEvidenceAnchor[];
+  confidence?: 'high' | 'medium';
+  commitSha?: string;
 }
 
 export interface DreamContext {
@@ -41,6 +56,31 @@ export interface DreamContext {
   gitDiffStat: string;
   gitDiff: string;
   recentCommits: string;
+  headSha?: string;
+  recentSessionErrors?: string[];
+  highChurnFiles?: string[];
+  todoHotspots?: string[];
+  existingDreamSummaries?: string[];
+  dismissedFingerprints?: string[];
+}
+
+export interface DreamReviewEntry {
+  id: string;
+  content: string;
+  tags: string[];
+  anchors: DreamEvidenceAnchor[];
+  commitSha?: string;
+  confidence?: 'high' | 'medium';
+  stale: boolean;
+  staleReason?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DreamDigest {
+  count: number;
+  summary: string;
+  entries: DreamReviewEntry[];
 }
 
 export interface DreamCycleSummary {
@@ -61,6 +101,9 @@ export interface DreamSnapshot {
   lastActivityAt: number;
   lastDream?: DreamCycleSummary;
   totalSavedInSession: number;
+  dreamsToday: number;
+  maxDreamsPerDay: number;
+  unreviewedCount: number;
 }
 
 export function isDreamingState(state: DreamState): boolean {
