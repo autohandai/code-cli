@@ -9,12 +9,7 @@ import type { MemoryManager } from '../memory/MemoryManager.js';
 import type { MemoryEntry } from '../memory/types.js';
 import { parseDreamEntryMetadata } from '../core/dream/DreamEngine.js';
 import type {
-  DreamConfig,
-  DreamCycleSummary,
-  DreamDigest,
-  DreamEvidenceAnchor,
-  DreamReviewEntry,
-  DreamSnapshot,
+  DreamConfig, DreamCycleSummary, DreamDigest, DreamEvidenceAnchor, DreamReviewEntry, DreamSnapshot,
 } from '../core/dream/types.js';
 
 export interface DreamEngineController {
@@ -57,306 +52,225 @@ export const metadata: SlashCommand = {
   ],
 };
 
+const SUBCOMMAND_ARGS: Record<string, string> = { keep: ' <id>', dismiss: ' <id>', interval: ' <mins>' };
 const DREAM_USAGE = [
   'Usage: /dream [status|on|off|now|list|review|keep <id>|dismiss <id>|prune|interval <minutes>]',
   '',
   'Subcommands:',
-  '  /dream                   Show dream status',
-  '  /dream status            Show dream status',
-  '  /dream on                Enable idle dreaming for this session',
-  '  /dream off               Disable dreaming and stop any active reflection',
-  '  /dream now               Start a dream reflection immediately',
-  '  /dream list              List saved dream improvement memories',
-  '  /dream review            Review unreviewed dream insights',
-  '  /dream keep <id>         Promote a dream insight to permanent project memory',
-  '  /dream dismiss <id>      Dismiss a dream insight and avoid similar suggestions',
-  '  /dream prune             Expire stale dream insights',
-  '  /dream interval <mins>   Update idle threshold in minutes (minimum 1)',
+  `  ${'/dream'.padEnd(24)} Show dream status`,
+  ...(metadata.subcommands ?? []).map(
+    ({ name, description }) => `  ${`/dream ${name}${SUBCOMMAND_ARGS[name] ?? ''}`.padEnd(24)} ${description}`,
+  ),
 ].join('\n');
 
 const INTERNAL_DREAM_TAG_PREFIXES = ['dream-confidence:', 'dream-sha:', 'dream-anchor:'] as const;
+const plural = (count: number, singular: string): string => `${count} ${count === 1 ? singular : `${singular}s`}`;
 
-function isInternalDreamTag(tag: string): boolean {
-  return INTERNAL_DREAM_TAG_PREFIXES.some((prefix) => tag.startsWith(prefix));
-}
+const formatMinutes = (ms: number): string => {
+  const mins = ms / 60_000;
+  return `${Number.isInteger(mins) ? String(mins) : mins.toFixed(1)} min`;
+};
 
-function formatAnchors(anchors: readonly DreamEvidenceAnchor[]): string {
-  return anchors
-    .map((anchor) => (anchor.line !== undefined ? `${anchor.file}:${anchor.line}` : anchor.file))
-    .join(', ');
-}
+const formatConfidence = (confidence?: 'high' | 'medium'): string =>
+  !confidence ? '' : confidence === 'high' ? `${chalk.green('[high]')} ` : `${chalk.yellow('[medium]')} `;
 
-function formatConfidenceBadge(confidence?: 'high' | 'medium'): string {
-  if (!confidence) {
-    return '';
-  }
-  return confidence === 'high' ? chalk.green('[high]') : chalk.yellow('[medium]');
-}
-
-function formatMinutes(ms: number): string {
-  const minutes = ms / 60_000;
-  const formatted = Number.isInteger(minutes) ? String(minutes) : minutes.toFixed(1);
-  return `${formatted} min`;
-}
-
-function formatStateLabel(snapshot: DreamSnapshot): string {
-  if (snapshot.isDreaming) {
-    return `dreaming (${snapshot.state})`;
-  }
-  return snapshot.state;
+function formatInsightBlock(opts: {
+  prefix: string;
+  indent: string;
+  content: string;
+  confidence?: 'high' | 'medium';
+  anchors: readonly DreamEvidenceAnchor[];
+  commitSha?: string;
+  metaLine: string;
+  tags: readonly string[];
+}): string[] {
+  const anchorParts = [
+    ...(opts.anchors.length > 0
+      ? [`@ ${opts.anchors.map((a) => (a.line !== undefined ? `${a.file}:${a.line}` : a.file)).join(', ')}`]
+      : []),
+    ...(opts.commitSha ? [`(${opts.commitSha.slice(0, 7)})`] : []),
+  ];
+  const tagSuffix = opts.tags.length > 0 ? chalk.cyan(` [${opts.tags.join(', ')}]`) : '';
+  return [
+    '',
+    chalk.white(`  ${opts.prefix}${formatConfidence(opts.confidence)}${opts.content}`),
+    ...(anchorParts.length > 0 ? [chalk.gray(`${opts.indent}${anchorParts.join(' ')}`)] : []),
+    chalk.gray(`${opts.indent}${opts.metaLine}${tagSuffix}`),
+  ];
 }
 
 function formatStatus(snapshot: DreamSnapshot): string {
+  const state = snapshot.isDreaming ? `dreaming (${snapshot.state})` : snapshot.state;
   const unreviewedHint = snapshot.unreviewedCount > 0 ? ' (run /dream review)' : '';
-  const lines = [
+  const last = snapshot.lastDream;
+  const lastLine = last
+    ? `${last.finishedAt} (${last.interrupted ? 'interrupted' : last.error ? `error (${last.error})` : 'completed'}, focus: ${last.focus}, saved: ${last.savedCount})`
+    : 'none yet';
+
+  return [
     chalk.bold.cyan('Dream Reflection Status'),
-    `  State: ${formatStateLabel(snapshot)}`,
+    `  State: ${state}`,
     `  Enabled: ${snapshot.enabled ? 'on' : 'off'}`,
     `  Idle timeout: ${formatMinutes(snapshot.idleTimeoutMs)}`,
     `  Dreams today: ${snapshot.dreamsToday} / ${snapshot.maxDreamsPerDay}`,
     `  Saved this session: ${snapshot.totalSavedInSession}`,
     `  Unreviewed insights: ${snapshot.unreviewedCount}${unreviewedHint}`,
-  ];
-
-  if (snapshot.lastDream) {
-    const { lastDream } = snapshot;
-    const outcome = lastDream.interrupted
-      ? 'interrupted'
-      : lastDream.error
-        ? `error (${lastDream.error})`
-        : 'completed';
-    lines.push(
-      `  Last dream: ${lastDream.finishedAt} (${outcome}, focus: ${lastDream.focus}, saved: ${lastDream.savedCount})`,
-    );
-  } else {
-    lines.push('  Last dream: none yet');
-  }
-
-  return lines.join('\n');
+    `  Last dream: ${lastLine}`,
+  ].join('\n');
 }
 
 function formatDreamMemories(entries: MemoryEntry[]): string {
   if (entries.length === 0) {
-    return [
-      chalk.bold.cyan('Dream Insights'),
-      chalk.gray('No dream insights saved yet. Run /dream now or wait for idle reflection.'),
-    ].join('\n');
+    return `${chalk.bold.cyan('Dream Insights')}\n${chalk.gray('No dream insights saved yet. Run /dream now or wait for idle reflection.')}`;
   }
-
-  const lines = [
+  return [
     chalk.bold.cyan(`Dream Insights (${entries.length})`),
-  ];
-
-  for (const entry of entries) {
-    const date = new Date(entry.updatedAt).toLocaleDateString();
-    const meta = parseDreamEntryMetadata(entry);
-    const displayTags = (entry.tags ?? []).filter((tag) => !isInternalDreamTag(tag));
-    const tags = displayTags.length ? chalk.cyan(` [${displayTags.join(', ')}]`) : '';
-    const confidence = formatConfidenceBadge(meta.confidence);
-    const contentPrefix = confidence ? `${confidence} ` : '';
-    lines.push('', chalk.white(`  ${contentPrefix}${entry.content}`));
-    if (meta.anchors.length > 0) {
-      const shaSuffix = meta.commitSha ? ` (${meta.commitSha.slice(0, 7)})` : '';
-      lines.push(chalk.gray(`    @ ${formatAnchors(meta.anchors)}${shaSuffix}`));
-    }
-    lines.push(chalk.gray(`    ID: ${entry.id} | Updated: ${date}${tags}`));
-  }
-
-  return lines.join('\n');
+    ...entries.flatMap((entry) => {
+      const meta = parseDreamEntryMetadata(entry);
+      const displayTags = (entry.tags ?? []).filter(
+        (tag) => !INTERNAL_DREAM_TAG_PREFIXES.some((prefix) => tag.startsWith(prefix)),
+      );
+      return formatInsightBlock({
+        prefix: '',
+        indent: '    ',
+        content: entry.content,
+        confidence: meta.confidence,
+        anchors: meta.anchors,
+        commitSha: meta.anchors.length > 0 ? meta.commitSha : undefined,
+        metaLine: `ID: ${entry.id} | Updated: ${new Date(entry.updatedAt).toLocaleDateString()}`,
+        tags: displayTags,
+      });
+    }),
+  ].join('\n');
 }
 
 function formatReviewList(entries: DreamReviewEntry[]): string {
   if (entries.length === 0) {
-    return [
-      chalk.bold.cyan('✦ Dream Review'),
-      chalk.gray('No unreviewed dream insights awaiting review. Run /dream now or wait for idle reflection.'),
-    ].join('\n');
+    return `${chalk.bold.cyan('✦ Dream Review')}\n${chalk.gray('No unreviewed dream insights awaiting review. Run /dream now or wait for idle reflection.')}`;
   }
-
-  const noun = entries.length === 1 ? 'idea' : 'ideas';
-  const lines = [
-    chalk.bold.cyan(`✦ Dream Review (${entries.length} ${noun} awaiting review)`),
-  ];
-
-  entries.forEach((entry, index) => {
-    const confidence = formatConfidenceBadge(entry.confidence);
-    const prefix = confidence ? `${confidence} ` : '';
-    lines.push('', chalk.white(`  ${index + 1}. ${prefix}${entry.content}`));
-    if (entry.anchors.length > 0 || entry.commitSha) {
-      const parts: string[] = [];
-      if (entry.anchors.length > 0) {
-        parts.push(`@ ${formatAnchors(entry.anchors)}`);
-      }
-      if (entry.commitSha) {
-        parts.push(`(${entry.commitSha.slice(0, 7)})`);
-      }
-      lines.push(chalk.gray(`     ${parts.join(' ')}`));
-    }
-    const tags = entry.tags.length > 0 ? chalk.cyan(` [${entry.tags.join(', ')}]`) : '';
-    lines.push(chalk.gray(`     ID: ${entry.id}${tags}`));
-  });
-
-  lines.push('', chalk.gray('Use /dream keep <id> to promote or /dream dismiss <id> to discard.'));
-  return lines.join('\n');
+  return [
+    chalk.bold.cyan(`✦ Dream Review (${plural(entries.length, 'idea')} awaiting review)`),
+    ...entries.flatMap((entry, index) =>
+      formatInsightBlock({
+        prefix: `${index + 1}. `,
+        indent: '     ',
+        content: entry.content,
+        confidence: entry.confidence,
+        anchors: entry.anchors,
+        commitSha: entry.commitSha,
+        metaLine: `ID: ${entry.id}`,
+        tags: entry.tags,
+      }),
+    ),
+    '',
+    chalk.gray('Use /dream keep <id> to promote or /dream dismiss <id> to discard.'),
+  ].join('\n');
 }
 
 function formatCycleSummary(summary: DreamCycleSummary | null): string {
-  if (!summary) {
-    return chalk.yellow('Dream reflection could not be started.');
-  }
-
-  if (summary.error && summary.savedCount === 0) {
-    return chalk.red(`Dream reflection failed: ${summary.error}`);
-  }
-
-  const noun = summary.savedCount === 1 ? 'insight' : 'insights';
+  if (!summary) return chalk.yellow('Dream reflection could not be started.');
+  if (summary.error && summary.savedCount === 0) return chalk.red(`Dream reflection failed: ${summary.error}`);
   if (summary.interrupted) {
-    return chalk.yellow(
-      `Dream reflection interrupted (focus: ${summary.focus}); saved ${summary.savedCount} ${noun}.`,
-    );
+    return chalk.yellow(`Dream reflection interrupted (focus: ${summary.focus}); saved ${plural(summary.savedCount, 'insight')}.`);
   }
-
   if (summary.savedCount === 0) {
     return chalk.gray(`Dream reflection completed (focus: ${summary.focus}); no new insights saved.`);
   }
-
-  return chalk.green(
-    `Dream reflection completed (focus: ${summary.focus}); saved ${summary.savedCount} ${noun} to memory.`,
-  );
+  return chalk.green(`Dream reflection completed (focus: ${summary.focus}); saved ${plural(summary.savedCount, 'insight')} to memory.`);
 }
 
-async function listFromMemoryManager(memoryManager: Pick<MemoryManager, 'list'>): Promise<MemoryEntry[]> {
-  const entries = await memoryManager.list('project');
-  return entries.filter((entry) => entry.source === 'dream' || (entry.tags?.includes('dream') ?? false));
+async function runInsightAction(
+  id: string | undefined,
+  usage: string,
+  fn: ((id: string) => Promise<boolean>) | undefined,
+  unsupported: string,
+  onSuccess: (id: string) => string,
+): Promise<string> {
+  if (!id) return chalk.red(usage);
+  if (!fn) return chalk.yellow(unsupported);
+  return (await fn(id)) ? onSuccess(id) : chalk.yellow(`Dream insight "${id}" was not found.`);
 }
 
 export async function handler(ctx: DreamCommandContext, args: string[] = []): Promise<string | null> {
   const subcommand = args[0]?.trim().toLowerCase();
 
   if (subcommand === 'list') {
-    if (ctx.dreamEngine) {
-      const entries = await ctx.dreamEngine.listDreamMemories();
-      return formatDreamMemories(entries);
-    }
+    if (ctx.dreamEngine) return formatDreamMemories(await ctx.dreamEngine.listDreamMemories());
     if (ctx.memoryManager) {
-      const entries = await listFromMemoryManager(ctx.memoryManager);
-      return formatDreamMemories(entries);
+      const entries = await ctx.memoryManager.list('project');
+      return formatDreamMemories(entries.filter((e) => e.source === 'dream' || (e.tags?.includes('dream') ?? false)));
     }
     return chalk.yellow('Dream memory store is not available in this session.');
   }
 
-  if (!ctx.dreamEngine) {
-    return chalk.yellow('Dream reflection is not active in this session.');
-  }
+  const engine = ctx.dreamEngine;
+  if (!engine) return chalk.yellow('Dream reflection is not active in this session.');
 
-  if (!subcommand || subcommand === 'status') {
-    return formatStatus(ctx.dreamEngine.getSnapshot());
-  }
-
-  if (subcommand === 'on') {
-    ctx.dreamEngine.setEnabled(true);
-    await ctx.onConfigChange?.({ enabled: true });
-    const snapshot = ctx.dreamEngine.getSnapshot();
-    return chalk.green(
-      `Dream reflection enabled (idle timeout: ${formatMinutes(snapshot.idleTimeoutMs)}).`,
-    );
-  }
-
-  if (subcommand === 'off') {
-    const wasDreaming = ctx.dreamEngine.getSnapshot().isDreaming;
-    const interruptedSummary = wasDreaming ? await ctx.dreamEngine.interrupt() : null;
-    ctx.dreamEngine.setEnabled(false);
-    await ctx.onConfigChange?.({ enabled: false });
-
-    if (interruptedSummary && interruptedSummary.savedCount > 0) {
-      const noun = interruptedSummary.savedCount === 1 ? 'insight' : 'insights';
-      return chalk.yellow(
-        `Dream reflection disabled. Stopped active dream and saved ${interruptedSummary.savedCount} learned ${noun}.`,
+  switch (subcommand) {
+    case undefined:
+    case '':
+    case 'status':
+      return formatStatus(engine.getSnapshot());
+    case 'on':
+      engine.setEnabled(true);
+      await ctx.onConfigChange?.({ enabled: true });
+      return chalk.green(`Dream reflection enabled (idle timeout: ${formatMinutes(engine.getSnapshot().idleTimeoutMs)}).`);
+    case 'off': {
+      const interrupted = engine.getSnapshot().isDreaming ? await engine.interrupt() : null;
+      engine.setEnabled(false);
+      await ctx.onConfigChange?.({ enabled: false });
+      return interrupted && interrupted.savedCount > 0
+        ? chalk.yellow(`Dream reflection disabled. Stopped active dream and saved ${plural(interrupted.savedCount, 'learned insight')}.`)
+        : chalk.yellow('Dream reflection disabled.');
+    }
+    case 'now':
+      return formatCycleSummary(await engine.triggerNow());
+    case 'review': {
+      if (!engine.listReviewableDreams) return chalk.yellow('Dream review is not supported in this session.');
+      const entries = await engine.listReviewableDreams({ includeStale: false, autoExpire: true });
+      if (!ctx.isNonInteractive && ctx.onOpenDreamReview && entries.length > 0) {
+        ctx.onOpenDreamReview(entries);
+        return null;
+      }
+      return formatReviewList(entries);
+    }
+    case 'keep':
+      return runInsightAction(
+        args[1]?.trim(),
+        'Usage: /dream keep <id>',
+        engine.keepDream?.bind(engine),
+        'Dream promotion is not supported in this session.',
+        (id) => chalk.green(`Promoted dream insight "${id}" to permanent project memory.`),
       );
+    case 'dismiss':
+      return runInsightAction(
+        args[1]?.trim(),
+        'Usage: /dream dismiss <id>',
+        engine.dismissDream?.bind(engine),
+        'Dream dismissal is not supported in this session.',
+        (id) => chalk.yellow(`Dismissed dream insight "${id}" and recorded negative preference.`),
+      );
+    case 'prune': {
+      if (!engine.pruneStaleDreams) return chalk.yellow('Dream pruning is not supported in this session.');
+      const { expiredCount, expiredIds } = await engine.pruneStaleDreams();
+      return expiredCount === 0
+        ? chalk.gray('No stale dream insights found.')
+        : chalk.green(`Expired ${plural(expiredCount, 'stale dream insight')} (${expiredIds.join(', ')}).`);
     }
-    return chalk.yellow('Dream reflection disabled.');
+    case 'interval': {
+      const rawValue = args[1];
+      if (!rawValue) return chalk.red('Usage: /dream interval <minutes> (must be a positive number >= 1).');
+      const minutes = Number(rawValue);
+      if (!Number.isFinite(minutes) || minutes < 1) {
+        return chalk.red(`Invalid interval "${rawValue}". Provide a positive number of minutes (>= 1).`);
+      }
+      engine.setIdleTimeoutMinutes(minutes);
+      await ctx.onConfigChange?.({ idleTimeoutMinutes: minutes });
+      return chalk.green(`Dream idle timeout updated to ${formatMinutes(engine.getSnapshot().idleTimeoutMs)}.`);
+    }
+    default:
+      return DREAM_USAGE;
   }
-
-  if (subcommand === 'now') {
-    const summary = await ctx.dreamEngine.triggerNow();
-    return formatCycleSummary(summary);
-  }
-
-  if (subcommand === 'review') {
-    if (!ctx.dreamEngine.listReviewableDreams) {
-      return chalk.yellow('Dream review is not supported in this session.');
-    }
-    const entries = await ctx.dreamEngine.listReviewableDreams({
-      includeStale: false,
-      autoExpire: true,
-    });
-    if (!ctx.isNonInteractive && ctx.onOpenDreamReview && entries.length > 0) {
-      ctx.onOpenDreamReview(entries);
-      return null;
-    }
-    return formatReviewList(entries);
-  }
-
-  if (subcommand === 'keep') {
-    const id = args[1]?.trim();
-    if (!id) {
-      return chalk.red('Usage: /dream keep <id>');
-    }
-    if (!ctx.dreamEngine.keepDream) {
-      return chalk.yellow('Dream promotion is not supported in this session.');
-    }
-    const promoted = await ctx.dreamEngine.keepDream(id);
-    if (!promoted) {
-      return chalk.yellow(`Dream insight "${id}" was not found.`);
-    }
-    return chalk.green(`Promoted dream insight "${id}" to permanent project memory.`);
-  }
-
-  if (subcommand === 'dismiss') {
-    const id = args[1]?.trim();
-    if (!id) {
-      return chalk.red('Usage: /dream dismiss <id>');
-    }
-    if (!ctx.dreamEngine.dismissDream) {
-      return chalk.yellow('Dream dismissal is not supported in this session.');
-    }
-    const dismissed = await ctx.dreamEngine.dismissDream(id);
-    if (!dismissed) {
-      return chalk.yellow(`Dream insight "${id}" was not found.`);
-    }
-    return chalk.yellow(`Dismissed dream insight "${id}" and recorded negative preference.`);
-  }
-
-  if (subcommand === 'prune') {
-    if (!ctx.dreamEngine.pruneStaleDreams) {
-      return chalk.yellow('Dream pruning is not supported in this session.');
-    }
-    const result = await ctx.dreamEngine.pruneStaleDreams();
-    if (result.expiredCount === 0) {
-      return chalk.gray('No stale dream insights found.');
-    }
-    const noun = result.expiredCount === 1 ? 'insight' : 'insights';
-    return chalk.green(`Expired ${result.expiredCount} stale dream ${noun} (${result.expiredIds.join(', ')}).`);
-  }
-
-  if (subcommand === 'interval') {
-    const rawValue = args[1];
-    if (!rawValue) {
-      return chalk.red('Usage: /dream interval <minutes> (must be a positive number >= 1).');
-    }
-
-    const minutes = Number(rawValue);
-    if (!Number.isFinite(minutes) || minutes < 1) {
-      return chalk.red(`Invalid interval "${rawValue}". Provide a positive number of minutes (>= 1).`);
-    }
-
-    ctx.dreamEngine.setIdleTimeoutMinutes(minutes);
-    await ctx.onConfigChange?.({ idleTimeoutMinutes: minutes });
-    const snapshot = ctx.dreamEngine.getSnapshot();
-    return chalk.green(`Dream idle timeout updated to ${formatMinutes(snapshot.idleTimeoutMs)}.`);
-  }
-
-  return DREAM_USAGE;
 }
 
 export const dream = handler;
