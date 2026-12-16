@@ -103,8 +103,9 @@ import { SwarmManager } from '../swarm/SwarmManager.js';
 import { createDefaultSwarmWorkerExecutor } from '../swarm/SwarmWorkerRunner.js';
 import { syncSwarmTools } from '../swarm/swarmTool.js';
 import type { SwarmBoardPost, SwarmSnapshot } from '../swarm/types.js';
+import { isSessionZitEnabled } from '../../utils/sessionZit.js';
 import { DreamEngine } from '../dream/DreamEngine.js';
-import { DEFAULT_DREAM_CONFIG, isDreamingState, type DreamConfig } from '../dream/types.js';
+import { DEFAULT_DREAM_CONFIG, isDreamingState, type DreamConfig, type DreamReviewEntry } from '../dream/types.js';
 import { authorizeTeammateTool, createTeammateConfirmation } from '../teams/TeammateAuthorization.js';
 import { SessionThreadBudget } from '../agents/SessionThreadBudget.js';
 import type { TeamMember, TeamTask } from '../teams/types.js';
@@ -1013,11 +1014,19 @@ export function initializeAgentDependencies(
       },
     } satisfies ToolAuthorizationOptions;
 
+    const swarmSessionDir = !runtime.options.ephemeral
+      ? (host.sessionManager?.getCurrentSession?.()?.getArtifactDirectory?.()
+        ?? (runtime.options.resumeSessionId
+          ? join(AUTOHAND_PATHS.sessions, runtime.options.resumeSessionId)
+          : undefined))
+      : undefined;
     host.swarmManager = new SwarmManager({
       workspaceRoot: runtime.workspaceRoot,
       coordinatorProvider: initialProvider,
       coordinatorModel: model,
       config: runtime.config,
+      preferZit: isSessionZitEnabled(runtime.options.zit),
+      ...(swarmSessionDir ? { sessionDir: swarmSessionDir } : {}),
       agentRunStore: host.agentRunStore,
       workerExecutor: createDefaultSwarmWorkerExecutor({
         config: runtime.config,
@@ -1073,6 +1082,10 @@ export function initializeAgentDependencies(
       idleTimeoutMinutes: runtime.config.dream?.idleTimeoutMinutes ?? DEFAULT_DREAM_CONFIG.idleTimeoutMinutes,
       maxMemoriesPerDream: runtime.config.dream?.maxMemoriesPerDream ?? DEFAULT_DREAM_CONFIG.maxMemoriesPerDream,
       scope: runtime.config.dream?.scope ?? DEFAULT_DREAM_CONFIG.scope,
+      ...(runtime.config.dream?.provider ? { provider: runtime.config.dream.provider } : {}),
+      ...(runtime.config.dream?.model ? { model: runtime.config.dream.model } : {}),
+      ...(runtime.config.dream?.maxDreamsPerDay !== undefined ? { maxDreamsPerDay: runtime.config.dream.maxDreamsPerDay } : {}),
+      ...(runtime.config.dream?.maxTokensPerDream !== undefined ? { maxTokensPerDream: runtime.config.dream.maxTokensPerDream } : {}),
     };
     host.dreamEngine = new DreamEngine({
       config: resolvedDreamConfig,
@@ -1080,10 +1093,36 @@ export function initializeAgentDependencies(
       llm: {
         complete: (req) => host.llm.complete(req),
       },
+      resolveLlm: (dreamConfig) => {
+        if (!dreamConfig.provider && !dreamConfig.model) {
+          return undefined;
+        }
+        try {
+          const providerName = (dreamConfig.provider ?? host.activeProvider ?? runtime.config.provider ?? 'openrouter') as import('../../types.js').ProviderName;
+          const fallbackModel = runtime.options.model
+            ?? getProviderConfig(runtime.config, providerName)?.model
+            ?? model;
+          const resolvedModel = dreamConfig.model ?? fallbackModel;
+          if (!resolvedModel || resolvedModel === 'unconfigured') {
+            return undefined;
+          }
+          const provider = createTeamMemberProvider(runtime.config, {
+            provider: providerName,
+            model: resolvedModel,
+            source: 'member-override',
+          });
+          return {
+            complete: (req) => provider.complete(req),
+          };
+        } catch {
+          return undefined;
+        }
+      },
       memoryManager: host.memoryManager,
       isBusy: () => Boolean(host.isInstructionActive || host.modalDepth?.visible),
       onStateChange: (snapshot) => {
         host.inkRenderer?.setDreamActive?.(isDreamingState(snapshot.state));
+        host.inkRenderer?.setDreamDigestCount?.(snapshot.unreviewedCount);
       },
       onInsightsSaved: (summary) => {
         if (summary.savedCount > 0) {
@@ -2575,6 +2614,9 @@ export function initializeAgentDependencies(
           ...host.runtime.config.dream,
           ...update,
         };
+      },
+      onOpenDreamReview: (entries: DreamReviewEntry[]) => {
+        host.inkRenderer?.openDreamReview?.(entries);
       },
       runCancellableOperation: <T>(operation: (signal: AbortSignal) => Promise<T>) => runCancellableAgentCommand({
         get activeAbortController() { return host.activeAbortController; },

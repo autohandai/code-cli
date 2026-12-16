@@ -920,6 +920,8 @@ export class SlashCommandHandler {
             dreamEngine: this.ctx.dreamEngine,
             memoryManager: this.ctx.memoryManager,
             onConfigChange: this.ctx.onDreamConfigChange,
+            onOpenDreamReview: this.ctx.onOpenDreamReview,
+            isNonInteractive: this.ctx.isNonInteractive,
           }, args);
         }
         default:

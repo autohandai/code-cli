@@ -1085,6 +1085,10 @@ export interface DreamSettings {
   idleTimeoutMinutes?: number;
   maxMemoriesPerDream?: number;
   scope?: 'project' | 'user';
+  provider?: string;
+  model?: string;
+  maxDreamsPerDay?: number;
+  maxTokensPerDream?: number;
 }
 
 export interface AutohandConfig {
@@ -2009,6 +2013,7 @@ export type AgentAction =
       workspace?: import('./core/swarm/types.js').SwarmWorkspaceMode;
       all?: boolean;
       title?: string;
+      plan?: import('./core/swarm/types.js').SwarmPlan;
     }
   | { type: 'swarm_post'; message: string }
   | ({ type: 'list_peers' } & import('./session/peers/PeerDirectory.js').PeerListQuery)

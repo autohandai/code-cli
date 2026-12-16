@@ -172,8 +172,8 @@ function shouldDispatchLiveCommand(host: AgentUIRuntimeHost, text: string): bool
     || /^\/lanes\s*$/i.test(trimmed)
     || /^\/lane(?:\s+\S+)?\s*$/i.test(trimmed)
     || /^\/stop(?:\s+\S+)?\s*$/i.test(trimmed)
-    || /^\/swarm\s+(?:view|hide|status|board(?:\s+\d+)?)\s*$/i.test(trimmed)
-    || /^\/dream(?:\s+(?:status|list|on|off|now|interval(?:\s+\S+)?))?\s*$/i.test(trimmed);
+    || /^\/swarm\s+(?:view|hide|status|board(?:\s+\d+)?|diff(?:\s+\S+)?|plan|budget(?:\s+.*)?)\s*$/i.test(trimmed)
+    || /^\/dream(?:\s+(?:status|list|on|off|now|review|prune|keep\s+\S+|dismiss\s+\S+|interval(?:\s+\S+)?))?\s*$/i.test(trimmed);
 }
 
 function shouldSuppressDuplicateNotification(host: AgentUIRuntimeHost, message: string): boolean {
@@ -387,6 +387,9 @@ export function initializeAgentUIManager(host: AgentUIRuntimeHost): void {
             if (delivery && !delivery.ok) host.inkRenderer?.addNotification?.(delivery.receipt);
           });
         },
+        onToggleSwarmPanel: () => {
+          host.inkRenderer?.toggleSwarmPanel?.();
+        },
         onSwarmCommand: (cmd: string) => {
           const { command, args } = host.parseSlashCommand(cmd);
           void handleAgentSlashCommand(host, command, args)
@@ -399,6 +402,45 @@ export function initializeAgentUIManager(host: AgentUIRuntimeHost): void {
               const message = error instanceof Error ? error.message : String(error);
               host.inkRenderer?.addNotification?.(`Swarm command error: ${message}`);
             });
+        },
+        onDreamReviewAct: (entry) => {
+          host.inkRenderer?.closeDreamReview?.();
+          void Promise.resolve(host.dreamEngine?.keepDream?.(entry.id))
+            .then(() => host.dreamEngine?.getUnreviewedDigest?.())
+            .then((digest) => {
+              host.inkRenderer?.setDreamDigestCount?.(digest?.count ?? 0);
+            })
+            .catch(() => {});
+          void handleAgentInkSubmittedInstruction(host, entry.content);
+        },
+        onDreamReviewKeep: (entry) => {
+          void (async () => {
+            try {
+              await host.dreamEngine?.keepDream?.(entry.id);
+              const remaining = await host.dreamEngine?.listReviewableDreams?.({ includeStale: false, autoExpire: false }) ?? [];
+              host.inkRenderer?.setDreamReviewEntries?.(remaining);
+              host.inkRenderer?.setDreamDigestCount?.(remaining.length);
+            } catch (error) {
+              const message = error instanceof Error ? error.message : String(error);
+              host.inkRenderer?.addNotification?.(`Dream keep error: ${message}`);
+            }
+          })();
+        },
+        onDreamReviewDismiss: (entry) => {
+          void (async () => {
+            try {
+              await host.dreamEngine?.dismissDream?.(entry.id);
+              const remaining = await host.dreamEngine?.listReviewableDreams?.({ includeStale: false, autoExpire: false }) ?? [];
+              host.inkRenderer?.setDreamReviewEntries?.(remaining);
+              host.inkRenderer?.setDreamDigestCount?.(remaining.length);
+            } catch (error) {
+              const message = error instanceof Error ? error.message : String(error);
+              host.inkRenderer?.addNotification?.(`Dream dismiss error: ${message}`);
+            }
+          })();
+        },
+        onCloseDreamReview: () => {
+          host.inkRenderer?.closeDreamReview?.();
         },
         onUserActivity: () => {
           host.dreamEngine?.recordUserActivity?.();
@@ -463,7 +505,11 @@ export async function initializeAgentUI(host: AgentUIRuntimeHost, abortControlle
           host.inkRenderer?.setSwarmActivity?.(host.swarmManager.getSnapshot());
         }
         if (host.dreamEngine) {
-          host.inkRenderer?.setDreamActive?.(host.dreamEngine.getSnapshot().isDreaming);
+          const dreamSnap = host.dreamEngine.getSnapshot();
+          host.inkRenderer?.setDreamActive?.(dreamSnap.isDreaming);
+          if (dreamSnap.unreviewedCount > 0) {
+            host.inkRenderer?.setDreamDigestCount?.(dreamSnap.unreviewedCount);
+          }
         }
         if (host.agentRunStore) {
           host.inkRenderer?.setAgentRuns?.(host.agentRunStore.getSnapshot());

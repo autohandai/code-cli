@@ -40,6 +40,7 @@ import { SitrepMessage, parseSitrepText } from './SitrepMessage.js';
 import { TaskActivityPanel, type ActivityItem } from './TaskActivityPanel.js';
 import { TeamPanel } from './TeamPanel.js';
 import { SwarmPanel } from './SwarmPanel.js';
+import { DreamReviewPanel } from './DreamReviewPanel.js';
 import { AgentRunsPanel } from './AgentRunsPanel.js';
 import type { AgentRunsSnapshot, AgentRunSource } from '../../core/agents/AgentRunStore.js';
 import type { Lane } from '../../core/lanes/LaneManager.js';
@@ -49,6 +50,7 @@ import { useLaneNavigation, type LaneNavigation } from './useLaneNavigation.js';
 import type { LaneViewState } from '../../core/lanes/laneRuntime.js';
 import type { TeamActivitySnapshot } from '../../core/teams/types.js';
 import type { SwarmSnapshot } from '../../core/swarm/types.js';
+import type { DreamReviewEntry } from '../../core/dream/types.js';
 import { GoalPanel, getEditableGoalItems, goalTargetKey, type GoalEditRequest } from './GoalPanel.js';
 import type { GoalSessionSnapshot } from '../../goals/types.js';
 import { useTheme } from '../theme/ThemeContext.js';
@@ -266,6 +268,12 @@ export interface AgentUIState {
   swarmPanelVisible?: boolean;
   /** Whether background memory consolidation (/dream) is actively running. */
   dreamActive?: boolean;
+  /** Number of unreviewed dream insights awaiting /dream review. */
+  dreamDigestCount?: number;
+  /** Whether the interactive dream review panel is visible. */
+  dreamReviewVisible?: boolean;
+  /** Dream insights currently shown in the interactive review panel. */
+  dreamReviewEntries?: DreamReviewEntry[];
   agentRuns?: AgentRunsSnapshot;
   agentRunsPanelVisible: boolean;
   agentRunsSource?: AgentRunSource;
@@ -325,8 +333,14 @@ export interface AgentUIProps {
   onToggleToolOutputExpanded?: (id?: string) => void;
   /** Toggle the expanded live team view. */
   onToggleTeamPanel?: () => void;
+  /** Toggle the expanded live swarm panel (Ctrl+S when swarm active). */
+  onToggleSwarmPanel?: () => void;
   onCloseSwarmPanel?: () => void;
   onSwarmCommand?: (command: string) => void;
+  onDreamReviewAct?: (entry: DreamReviewEntry) => void;
+  onDreamReviewKeep?: (entry: DreamReviewEntry) => void;
+  onDreamReviewDismiss?: (entry: DreamReviewEntry) => void;
+  onCloseDreamReview?: () => void;
   onUserActivity?: () => void;
   onCloseAgentRunsPanel?: () => void;
   onCancelAgentRun?: (id: string) => void | Promise<unknown>;
@@ -1079,8 +1093,13 @@ export function AgentUI({
   onToggleLiveCommandExpanded,
   onToggleToolOutputExpanded,
   onToggleTeamPanel,
+  onToggleSwarmPanel,
   onCloseSwarmPanel,
   onSwarmCommand,
+  onDreamReviewAct,
+  onDreamReviewKeep,
+  onDreamReviewDismiss,
+  onCloseDreamReview,
   onUserActivity,
   onCloseAgentRunsPanel,
   onCancelAgentRun,
@@ -1128,7 +1147,8 @@ export function AgentUI({
   const transcriptDragRef = useRef(false);
   const teamViewVisible = state.teamPanelVisible && Boolean(state.teamActivity?.team);
   const swarmViewVisible = Boolean(state.swarmPanelVisible && state.swarmActivity?.active);
-  fullScreenKeys.current = Boolean(fullScreenTranscript) && !state.agentRunsPanelVisible && !teamViewVisible && !swarmViewVisible;
+  const dreamReviewOpen = Boolean(state.dreamReviewVisible);
+  fullScreenKeys.current = Boolean(fullScreenTranscript) && !state.agentRunsPanelVisible && !teamViewVisible && !swarmViewVisible && !dreamReviewOpen;
   const { colors } = useTheme();
   const { t } = useTranslation();
   const slashCommands = state.runtimeSlashCommands ?? slashCommandProps;
@@ -1272,6 +1292,10 @@ export function AgentUI({
   onToggleToolOutputExpandedRef.current = onToggleToolOutputExpanded;
   const onToggleTeamPanelRef = useRef(onToggleTeamPanel);
   onToggleTeamPanelRef.current = onToggleTeamPanel;
+  const onToggleSwarmPanelRef = useRef(onToggleSwarmPanel);
+  onToggleSwarmPanelRef.current = onToggleSwarmPanel;
+  const swarmActiveRef = useRef(Boolean(state.swarmActivity?.active));
+  swarmActiveRef.current = Boolean(state.swarmActivity?.active);
   const onToggleGoalPanelRef = useRef(onToggleGoalPanel);
   onToggleGoalPanelRef.current = onToggleGoalPanel;
   const onEditGoalObjectiveRef = useRef(onEditGoalObjective);
@@ -2243,7 +2267,12 @@ export function AgentUI({
       return;
     }
 
-    if (portableSteeringKey && editingQueueIndexRef.current === null) return;
+    if (portableSteeringKey && editingQueueIndexRef.current === null) {
+      if (swarmActiveRef.current) {
+        onToggleSwarmPanelRef.current?.();
+      }
+      return;
+    }
 
     if (activeKeybindings.matches('toggleTeamPanel', keyEvent)) {
       onToggleTeamPanelRef.current?.();
@@ -3088,17 +3117,17 @@ export function AgentUI({
   }, []);
 
   const handlePaste = useCallback((pastedText: string) => {
-    if (state.agentRunsPanelVisible || teamViewVisible || swarmViewVisible || (isWorkingRef.current && !enableQueueInputRef.current)) {
+    if (state.agentRunsPanelVisible || teamViewVisible || swarmViewVisible || dreamReviewOpen || (isWorkingRef.current && !enableQueueInputRef.current)) {
       return;
     }
     insertPastedText(pastedText);
-  }, [insertPastedText, state.agentRunsPanelVisible, teamViewVisible, swarmViewVisible]);
+  }, [insertPastedText, state.agentRunsPanelVisible, teamViewVisible, swarmViewVisible, dreamReviewOpen]);
 
   // Ink owns bracketed-paste framing at the stdin parser boundary. Its paste
   // channel buffers split protocol markers and keeps pasted bytes out of
   // useInput, so the composer receives the complete payload exactly once.
   usePaste(handlePaste);
-  useInput(stableHandleInput, { isActive: !state.agentRunsPanelVisible && !teamViewVisible && !swarmViewVisible });
+  useInput(stableHandleInput, { isActive: !state.agentRunsPanelVisible && !teamViewVisible && !swarmViewVisible && !dreamReviewOpen });
 
   // Memoize tool outputs to prevent unnecessary re-renders
   // Static items use the entry id as key and never re-render
@@ -3314,6 +3343,18 @@ export function AgentUI({
           terminalRows={windowSize.rows}
           terminalColumns={panelColumns}
         />
+      ) : dreamReviewOpen ? (
+        <DreamReviewPanel
+          entries={state.dreamReviewEntries ?? []}
+          interactive={true}
+          onAct={onDreamReviewAct}
+          onKeep={onDreamReviewKeep}
+          onDismiss={onDreamReviewDismiss}
+          onClose={onCloseDreamReview}
+          onCtrlC={onCtrlC}
+          terminalRows={windowSize.rows}
+          terminalColumns={panelColumns}
+        />
       ) : <FixedBottom
         axo={state.axo}
         lastTurnOutcome={state.lastTurnOutcome}
@@ -3349,6 +3390,7 @@ export function AgentUI({
         teamPanelVisible={state.teamPanelVisible}
         swarmActivity={state.swarmActivity}
         dreamActive={state.dreamActive}
+        dreamDigestCount={state.dreamDigestCount}
         goalActivity={state.goalActivity}
         goalPanelVisible={state.goalPanelVisible}
         selectedGoalIndex={goalSelectionIndex}
@@ -3415,7 +3457,7 @@ export function AgentUI({
       />;
 
   if (fullScreenTranscript) return <FullScreenMouseContext.Provider value={fullScreenOwnsMouse}>
-    {state.agentRunsPanelVisible || teamViewVisible || swarmViewVisible ? <FullScreenInset rows={windowSize.rows ?? 24}>{bottom}</FullScreenInset> : <FullScreenFrame
+    {state.agentRunsPanelVisible || teamViewVisible || swarmViewVisible || dreamReviewOpen ? <FullScreenInset rows={windowSize.rows ?? 24}>{bottom}</FullScreenInset> : <FullScreenFrame
       model={fullScreenTranscript} messages={fullScreenMessages} detailsId={liveCommandItems.slice().reverse().find(entry => entry.isExpanded)?.id ?? expandedToolOutput?.id}
       rows={windowSize.rows ?? 24} columns={windowSize.columns ?? 80}
       footer={bottom}
@@ -3752,6 +3794,7 @@ interface StatusSectionProps {
   teamPanelVisible: boolean;
   swarmActivity?: SwarmSnapshot | null;
   dreamActive?: boolean;
+  dreamDigestCount?: number;
   goalActivity?: GoalSessionSnapshot;
   goalPanelVisible: boolean;
   selectedGoalIndex: number | null;
@@ -3865,6 +3908,7 @@ const StatusSection = memo(function StatusSection({
   teamPanelVisible,
   swarmActivity,
   dreamActive,
+  dreamDigestCount,
   goalActivity,
   goalPanelVisible,
   selectedGoalIndex,
@@ -3913,6 +3957,7 @@ const StatusSection = memo(function StatusSection({
         teamShortcut={teamShortcut}
         swarmActivity={swarmActivity}
         dreamActive={dreamActive}
+        dreamDigestCount={dreamDigestCount}
         lineExtension={lineExtension}
         onSpinnerFrame={onWorkingSpinnerFrame}
       />
@@ -3977,6 +4022,7 @@ const StatusSection = memo(function StatusSection({
          prev.teamPanelVisible === next.teamPanelVisible &&
          prev.swarmActivity === next.swarmActivity &&
          prev.dreamActive === next.dreamActive &&
+         prev.dreamDigestCount === next.dreamDigestCount &&
          prev.goalActivity === next.goalActivity &&
          prev.goalPanelVisible === next.goalPanelVisible &&
          prev.selectedGoalIndex === next.selectedGoalIndex &&
@@ -4289,6 +4335,7 @@ interface FixedBottomProps {
   teamPanelVisible: boolean;
   swarmActivity?: SwarmSnapshot | null;
   dreamActive?: boolean;
+  dreamDigestCount?: number;
   goalActivity?: GoalSessionSnapshot;
   goalPanelVisible: boolean;
   selectedGoalIndex: number | null;
@@ -4416,6 +4463,7 @@ const FixedBottom = memo(function FixedBottom({
   teamPanelVisible,
   swarmActivity,
   dreamActive,
+  dreamDigestCount,
   goalActivity,
   goalPanelVisible,
   selectedGoalIndex,
@@ -4498,6 +4546,7 @@ const FixedBottom = memo(function FixedBottom({
             teamPanelVisible={teamPanelVisible}
             swarmActivity={swarmActivity}
             dreamActive={dreamActive}
+            dreamDigestCount={dreamDigestCount}
             goalActivity={goalActivity}
             goalPanelVisible={goalPanelVisible}
             selectedGoalIndex={selectedGoalIndex}
@@ -4615,6 +4664,9 @@ export function createInitialUIState(): AgentUIState {
     swarmActivity: null,
     swarmPanelVisible: false,
     dreamActive: false,
+    dreamDigestCount: 0,
+    dreamReviewVisible: false,
+    dreamReviewEntries: [],
     agentRunsPanelVisible: false,
     goalPanelVisible: false,
   };

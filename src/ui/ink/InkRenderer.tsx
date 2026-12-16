@@ -60,6 +60,7 @@ import {
 import type { InteractionMode } from '../../core/agent/InteractionModeController.js';
 import type { TeamActivitySnapshot } from '../../core/teams/types.js';
 import type { SwarmSnapshot } from '../../core/swarm/types.js';
+import type { DreamReviewEntry } from '../../core/dream/types.js';
 import type { AgentRunsSnapshot, AgentRunSource } from '../../core/agents/AgentRunStore.js';
 import type { Lane } from '../../core/lanes/LaneManager.js';
 import type { LaneViewState } from '../../core/lanes/laneRuntime.js';
@@ -141,7 +142,12 @@ export interface InkRendererOptions {
   keybindings?: ResolvedKeybindings;
   taskListPositionProvider?: () => TaskListPosition;
   onEditGoalObjective?: (request: GoalEditRequest) => void | Promise<void>;
+  onToggleSwarmPanel?: () => void;
   onSwarmCommand?: (command: string) => void;
+  onDreamReviewAct?: (entry: DreamReviewEntry) => void;
+  onDreamReviewKeep?: (entry: DreamReviewEntry) => void;
+  onDreamReviewDismiss?: (entry: DreamReviewEntry) => void;
+  onCloseDreamReview?: () => void;
   onUserActivity?: () => void;
   onCancelAgentRun?: (id: string) => void | Promise<unknown>;
   onMessageAgentRun?: (id: string, text: string) => Promise<boolean>;
@@ -296,8 +302,13 @@ interface AgentUIWrapperProps {
   onToggleLiveCommandExpanded: (id?: string) => void;
   onToggleToolOutputExpanded: (id?: string) => void;
   onToggleTeamPanel: () => void;
+  onToggleSwarmPanel: () => void;
   onCloseSwarmPanel: () => void;
   onSwarmCommand?: (command: string) => void;
+  onDreamReviewAct?: (entry: DreamReviewEntry) => void;
+  onDreamReviewKeep?: (entry: DreamReviewEntry) => void;
+  onDreamReviewDismiss?: (entry: DreamReviewEntry) => void;
+  onCloseDreamReview: () => void;
   onUserActivity?: () => void;
   onAxoCommand: (command: AxoCommand) => void;
   onAxoGone: () => void;
@@ -348,8 +359,13 @@ const AgentUIWrapper = forwardRef<AgentUIWrapperHandle, AgentUIWrapperProps>(
       onToggleLiveCommandExpanded,
       onToggleToolOutputExpanded,
       onToggleTeamPanel,
+      onToggleSwarmPanel,
       onCloseSwarmPanel,
       onSwarmCommand,
+      onDreamReviewAct,
+      onDreamReviewKeep,
+      onDreamReviewDismiss,
+      onCloseDreamReview,
       onUserActivity,
       onAxoCommand,
       onAxoGone,
@@ -421,8 +437,13 @@ const AgentUIWrapper = forwardRef<AgentUIWrapperHandle, AgentUIWrapperProps>(
         onToggleLiveCommandExpanded={onToggleLiveCommandExpanded}
         onToggleToolOutputExpanded={onToggleToolOutputExpanded}
         onToggleTeamPanel={onToggleTeamPanel}
+        onToggleSwarmPanel={onToggleSwarmPanel}
         onCloseSwarmPanel={onCloseSwarmPanel}
         onSwarmCommand={onSwarmCommand}
+        onDreamReviewAct={onDreamReviewAct}
+        onDreamReviewKeep={onDreamReviewKeep}
+        onDreamReviewDismiss={onDreamReviewDismiss}
+        onCloseDreamReview={onCloseDreamReview}
         onUserActivity={onUserActivity}
         onAxoCommand={onAxoCommand}
         onAxoGone={onAxoGone}
@@ -717,8 +738,13 @@ export class InkRenderer {
             onToggleLiveCommandExpanded={(id) => this.toggleActiveLiveCommandExpanded(id)}
             onToggleToolOutputExpanded={(id) => this.toggleToolOutputExpanded(id)}
             onToggleTeamPanel={() => this.toggleTeamPanel()}
+            onToggleSwarmPanel={this.options.onToggleSwarmPanel ?? (() => this.toggleSwarmPanel())}
             onCloseSwarmPanel={() => this.setSwarmPanelVisible(false)}
             onSwarmCommand={this.options.onSwarmCommand}
+            onDreamReviewAct={this.options.onDreamReviewAct}
+            onDreamReviewKeep={this.options.onDreamReviewKeep}
+            onDreamReviewDismiss={this.options.onDreamReviewDismiss}
+            onCloseDreamReview={this.options.onCloseDreamReview ?? (() => this.closeDreamReview())}
             onUserActivity={this.options.onUserActivity}
             onAxoCommand={(command) => this.handleAxoCommand(command)}
             onAxoGone={() => this.sendAxoHome()}
@@ -1696,6 +1722,25 @@ export class InkRenderer {
 
   setDreamActive(active: boolean): void {
     this.updateState({ dreamActive: active });
+  }
+
+  setDreamDigestCount(count: number): void {
+    this.updateState({ dreamDigestCount: Math.max(0, Math.floor(count)) });
+  }
+
+  openDreamReview(entries: DreamReviewEntry[]): void {
+    this.updateState({
+      dreamReviewVisible: true,
+      dreamReviewEntries: [...entries],
+    });
+  }
+
+  setDreamReviewEntries(entries: DreamReviewEntry[]): void {
+    this.updateState({ dreamReviewEntries: [...entries] });
+  }
+
+  closeDreamReview(): void {
+    this.updateState({ dreamReviewVisible: false });
   }
 
   /** `~axo …` from the composer. Summoning or dismissing Axo is remembered across sessions. */

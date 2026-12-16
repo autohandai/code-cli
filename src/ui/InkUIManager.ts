@@ -18,6 +18,7 @@ import type { AgentUILineExtensions, TipLineState } from './ink/AgentUI.js';
 import type { GoalEditRequest } from './ink/GoalPanel.js';
 import type { InteractionMode } from '../core/agent/InteractionModeController.js';
 import type { SwarmSnapshot } from '../core/swarm/types.js';
+import type { DreamReviewEntry } from '../core/dream/types.js';
 import type { TaskListPosition } from '../types.js';
 
 export interface InkUIManagerOptions {
@@ -55,7 +56,12 @@ export interface InkUIManagerOptions {
   keybindings?: ResolvedKeybindings;
   taskListPositionProvider?: () => TaskListPosition;
   onEditGoalObjective?: (request: GoalEditRequest) => void | Promise<void>;
+  onToggleSwarmPanel?: () => void;
   onSwarmCommand?: (command: string) => void;
+  onDreamReviewAct?: (entry: DreamReviewEntry) => void;
+  onDreamReviewKeep?: (entry: DreamReviewEntry) => void;
+  onDreamReviewDismiss?: (entry: DreamReviewEntry) => void;
+  onCloseDreamReview?: () => void;
   onUserActivity?: () => void;
   onCancelAgentRun?: (id: string) => void | Promise<unknown>;
   onMessageAgentRun?: (id: string, text: string) => Promise<boolean>;
@@ -165,6 +171,22 @@ export class InkUIManager extends BaseUIManager implements UIManager {
 
   setDreamActive(active: boolean): void {
     this.inkRenderer?.setDreamActive(active);
+  }
+
+  setDreamDigestCount(count: number): void {
+    this.inkRenderer?.setDreamDigestCount(count);
+  }
+
+  openDreamReview(entries: DreamReviewEntry[]): void {
+    this.inkRenderer?.openDreamReview(entries);
+  }
+
+  setDreamReviewEntries(entries: DreamReviewEntry[]): void {
+    this.inkRenderer?.setDreamReviewEntries(entries);
+  }
+
+  closeDreamReview(): void {
+    this.inkRenderer?.closeDreamReview();
   }
 
   setFinalResponse(response: string): void {

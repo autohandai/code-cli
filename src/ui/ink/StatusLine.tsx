@@ -11,6 +11,7 @@ import { useTranslation } from '../i18n/index.js';
 import type { Theme } from '../theme/Theme.js';
 import type { TeamActivitySnapshot } from '../../core/teams/types.js';
 import type { SwarmSnapshot } from '../../core/swarm/types.js';
+import { formatCompactTokens } from '../../core/agent/AgentFormatter.js';
 import { summarizeTaskOutcomes } from '../taskPanelModel.js';
 
 export type LineSegmentColor =
@@ -59,6 +60,8 @@ export interface StatusLineProps {
   swarmActivity?: SwarmSnapshot | null;
   /** Whether background memory consolidation (/dream) is actively running. */
   dreamActive?: boolean;
+  /** Number of unreviewed dream insights awaiting /dream review. */
+  dreamDigestCount?: number;
   /** Optional extension points for status-line text segments. */
   lineExtension?: LineExtension;
   /** Fires with each spinner frame so the terminal tab can animate in step. */
@@ -118,13 +121,28 @@ export function buildSwarmActivitySegment(
   const working = snapshot.members.filter((member) => member.state === 'working').length;
   const waiting = snapshot.members.filter((member) => member.state === 'waiting').length;
   const busy = working > 0;
+  const parts = [
+    `swarm: ${snapshot.title}`,
+    `${working} working`,
+    `${waiting} waiting`,
+  ];
+  if (snapshot.totalTokensUsed > 0) {
+    parts.push(`${formatCompactTokens(snapshot.totalTokensUsed)} tok`);
+  }
+  if (snapshot.totalCostUsd > 0) {
+    parts.push(`$${snapshot.totalCostUsd.toFixed(2)}`);
+  }
+  if (snapshot.budgetExceeded) {
+    parts.push('BUDGET');
+  }
+  parts.push('ctrl+s');
 
   return {
     busy,
     segment: {
       id: 'swarm-activity',
-      text: `swarm: ${snapshot.title} · ${working} working · ${waiting} waiting · /swarm view`,
-      color: busy ? 'warning' : 'success',
+      text: parts.join(' · '),
+      color: snapshot.budgetExceeded ? 'error' : busy ? 'warning' : 'success',
     },
   };
 }
@@ -251,6 +269,7 @@ function StatusLineComponent({
   teamShortcut,
   swarmActivity,
   dreamActive,
+  dreamDigestCount,
   lineExtension,
   onSpinnerFrame,
 }: StatusLineProps) {
@@ -258,11 +277,20 @@ function StatusLineComponent({
   const { t } = useTranslation();
   const teamStatus = buildTeamActivitySegment(teamActivity, teamShortcut);
   const swarmStatus = buildSwarmActivitySegment(swarmActivity);
+  const dreamSegment: LineSegment | undefined = dreamActive
+    ? { id: 'dream-activity', text: 'dreaming…', color: 'muted' }
+    : (dreamDigestCount ?? 0) > 0
+      ? {
+          id: 'dream-digest',
+          text: `✦ Dreamed ${dreamDigestCount} ${dreamDigestCount === 1 ? 'idea' : 'ideas'} · /dream review`,
+          color: 'accent',
+        }
+      : undefined;
   const defaultSegments: LineSegment[] = [
     ...(isWorking ? buildStatusSegments(status, elapsed, tokens, queueCount, t('ui.escToCancel')) : []),
     ...(teamStatus.segment ? [teamStatus.segment] : []),
     ...(swarmStatus.segment ? [swarmStatus.segment] : []),
-    ...(dreamActive ? [{ id: 'dream-activity', text: 'dreaming…', color: 'muted' as const }] : []),
+    ...(dreamSegment ? [dreamSegment] : []),
   ];
   const { segments, separator } = resolveLineSegments(defaultSegments, lineExtension);
 
@@ -312,11 +340,13 @@ export const StatusLine = memo(StatusLineComponent, (prev, next) => {
            prev.teamActivity === next.teamActivity &&
            prev.swarmActivity === next.swarmActivity &&
            prev.dreamActive === next.dreamActive &&
+           prev.dreamDigestCount === next.dreamDigestCount &&
            prev.lineExtension === next.lineExtension;
   }
   // When both are not working, can safely skip
   return prev.teamActivity === next.teamActivity &&
          prev.swarmActivity === next.swarmActivity &&
          prev.dreamActive === next.dreamActive &&
+         prev.dreamDigestCount === next.dreamDigestCount &&
          prev.lineExtension === next.lineExtension;
 });

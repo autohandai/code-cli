@@ -3245,6 +3245,7 @@ export class ActionExecutor {
             workspace: action.workspace,
             all: action.all,
             title: action.title,
+            plan: action.plan,
           },
           'coordinator',
         );

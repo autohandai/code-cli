@@ -47,6 +47,7 @@ import { writeAutohandDebugLine } from '../../utils/debugLog.js';
 import { BARE_SLASH_COMMANDS_DISABLED_MESSAGE } from '../../runtime/bareMode.js';
 import type { ImageManager } from '../ImageManager.js';
 import { SessionDiffStatsTracker } from '../SessionDiffStatsTracker.js';
+import { syncSwarmTools } from '../swarm/swarmTool.js';
 import { shouldForceAgentIdleLogout } from './AgentSessionAccounting.js';
 import {
   consumeAgentInkSubmittedInstructionEcho,
@@ -669,6 +670,13 @@ export async function runAgentInteractive(host: AgentLifecycleHost, initialInstr
     // Install exit signal handlers to stop queue processing immediately on SIGINT/SIGTERM
     host.installExitSignalHandlers();
     host.dreamEngine?.start?.();
+    void host.dreamEngine?.getUnreviewedDigest?.()
+      .then((digest: { count: number } | null) => {
+        if (digest && digest.count > 0) {
+          host.inkRenderer?.setDreamDigestCount?.(digest.count);
+        }
+      })
+      .catch(() => {});
 
     // Show prompt immediately - don't wait for init
     await host.runInteractiveLoop();
@@ -1769,6 +1777,12 @@ export async function resumeAgentSession(host: AgentLifecycleHost, sessionId: st
       try {
         const session = await host.restoreSessionState(sessionId, { preserveVisibleMessages: true });
         if (host.shouldExit || isRuntimeResourceShutdownStarted(host)) return;
+        if (host.swarmManager?.restore) {
+          const restoredSwarm = await host.swarmManager.restore().catch(() => false);
+          if (restoredSwarm && host.toolManager) {
+            syncSwarmTools(host.toolManager, true);
+          }
+        }
         host.sessionStartedAt = Date.now();
         const providerSettings = getHostProviderSettings(host);
         await startHostActiveAgentHeartbeat(host);
