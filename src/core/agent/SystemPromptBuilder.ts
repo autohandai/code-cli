@@ -54,6 +54,7 @@ export interface SystemPromptBuilderOptions {
   compactSkillIndex?: boolean;
   getActiveSkills: () => PromptSkillSummary[];
   getTeam: () => PromptTeam | null;
+  getSwarm?: () => import('../swarm/types.js').SwarmSnapshot | null;
 }
 
 const VENDOR_SKILL_SOURCES: readonly SkillSource[] = [
@@ -554,6 +555,26 @@ export class SystemPromptBuilder {
         ].filter(Boolean).join(' ');
         parts.push(`- ${m.name} [${m.agentName}] ${m.status}${provenance ? ` ${provenance}` : ''}`);
       }
+    }
+
+    const activeSwarm = this.options.getSwarm?.();
+    if (activeSwarm?.active) {
+      const rosterLines = activeSwarm.members.length > 0
+        ? activeSwarm.members.map(
+          (m) => `- @${m.name} [${m.provider}/${m.model}] state=${m.state} workspace=${m.workspaceMode} (${m.workspacePath})`,
+        )
+        : ['- (no workers spawned yet)'];
+      parts.push(
+        '',
+        `## Active Swarm: ${activeSwarm.title}`,
+        `You are the @coordinator (${activeSwarm.coordinatorProvider}/${activeSwarm.coordinatorModel}) of an active multi-agent message-board swarm (${activeSwarm.board.length} board posts).`,
+        '### Swarm Roster',
+        ...rosterLines,
+        '### Coordinator Protocol',
+        '- Use the `swarm` tool (`status`, `models`, `add`, `model`, `kill`, `title`) to spawn specialized workers, switch models, inspect state, or terminate finished workers.',
+        '- Use `swarm_post` with `@<worker>` or `@all` mentions to direct workers on the shared message board. Workers report back via `@coordinator` mentions.',
+        '- Synthesize verified worker findings for the user and keep board messages concise and actionable.',
+      );
     }
 
     let basePrompt = parts.join('\n');

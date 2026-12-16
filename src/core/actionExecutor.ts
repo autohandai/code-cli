@@ -147,6 +147,7 @@ import {
 } from './agent/ReadSessionLedger.js';
 import { buildLocalWorkMap, parseWorkMapHarnesses } from '../integrations/ahtraces/workMap.js';
 import { zitFileResource } from '../utils/sessionZit.js';
+import type { SwarmManager } from './swarm/SwarmManager.js';
 
 /** Response from permission-request hook */
 export interface PermissionHookResponse {
@@ -237,6 +238,8 @@ export interface ActionExecutorOptions {
   onToolActivity?: (activity?: { tool: string; command?: string }) => void;
   /** Optional persistence boundary for stateful model-visible reads. */
   readStateStore?: ReadStateStore;
+  /** Swarm manager for coordinator `swarm` and `swarm_post` tool actions. */
+  swarmManager?: SwarmManager | (() => SwarmManager | undefined);
 }
 
 type AgentExecutorDeps = ActionExecutorOptions;
@@ -3222,6 +3225,50 @@ export class ActionExecutor {
       }
       case 'analyze_experiments': {
         return executeAnalyzeExperiments(this.runtime.workspaceRoot, action, this.deps.onAutoresearchHook);
+      }
+      case 'swarm': {
+        const swarmManager = typeof this.deps.swarmManager === 'function'
+          ? this.deps.swarmManager()
+          : this.deps.swarmManager;
+        if (!swarmManager) {
+          return this.recordToolFailure(capture, 'operational', 'Swarm manager is not available in this session.');
+        }
+        const result = await swarmManager.executeAction(
+          {
+            action: action.action,
+            name: action.name,
+            brief: action.brief,
+            model: action.model,
+            n: action.n,
+            tasks: action.tasks,
+            fork: action.fork,
+            workspace: action.workspace,
+            all: action.all,
+            title: action.title,
+          },
+          'coordinator',
+        );
+        if (!result.ok) {
+          return this.recordToolFailure(capture, 'validation', result.summary, result.summary);
+        }
+        return result.summary;
+      }
+      case 'swarm_post': {
+        const swarmManager = typeof this.deps.swarmManager === 'function'
+          ? this.deps.swarmManager()
+          : this.deps.swarmManager;
+        if (!swarmManager) {
+          return this.recordToolFailure(capture, 'operational', 'Swarm manager is not available in this session.');
+        }
+        const message = typeof action.message === 'string' ? action.message.trim() : '';
+        if (!message) {
+          return this.recordToolFailure(capture, 'validation', 'swarm_post requires a non-empty message.');
+        }
+        const post = swarmManager.post('coordinator', message, 'post');
+        const mentions = post.mentions.length > 0
+          ? ` (mentioned: ${post.mentions.map((mention) => `@${mention}`).join(', ')})`
+          : '';
+        return `Posted [#${post.seq}] to swarm board${mentions}.`;
       }
       default: {
         // Check if this is a dynamic meta-tool

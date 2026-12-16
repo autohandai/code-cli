@@ -904,6 +904,24 @@ export class SlashCommandHandler {
             onToggleAgentRunsView: this.ctx.onToggleAgentRunsView,
           }, args);
         }
+        case '/swarm': {
+          const { handler } = await import('../commands/swarm.js');
+          return handler({
+            swarmManager: this.ctx.swarmManager,
+            onToggleSwarmView: this.ctx.onToggleSwarmView,
+            onStartSwarmGoal: this.ctx.onStartSwarmGoal,
+            syncSwarmTools: this.ctx.syncSwarmTools,
+            isNonInteractive: this.ctx.isNonInteractive,
+          }, args);
+        }
+        case '/dream': {
+          const { handler } = await import('../commands/dream.js');
+          return handler({
+            dreamEngine: this.ctx.dreamEngine,
+            memoryManager: this.ctx.memoryManager,
+            onConfigChange: this.ctx.onDreamConfigChange,
+          }, args);
+        }
         default:
           usageOutcome = 'failed';
           return this.formatUnsupported(command);

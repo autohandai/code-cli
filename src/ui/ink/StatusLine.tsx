@@ -10,6 +10,7 @@ import { useTheme } from '../theme/ThemeContext.js';
 import { useTranslation } from '../i18n/index.js';
 import type { Theme } from '../theme/Theme.js';
 import type { TeamActivitySnapshot } from '../../core/teams/types.js';
+import type { SwarmSnapshot } from '../../core/swarm/types.js';
 import { summarizeTaskOutcomes } from '../taskPanelModel.js';
 
 export type LineSegmentColor =
@@ -54,6 +55,10 @@ export interface StatusLineProps {
   /** Live background team state shown even while the lead is idle. */
   teamActivity?: TeamActivitySnapshot;
   teamShortcut?: string;
+  /** Live background swarm state shown even while the coordinator is idle. */
+  swarmActivity?: SwarmSnapshot | null;
+  /** Whether background memory consolidation (/dream) is actively running. */
+  dreamActive?: boolean;
   /** Optional extension points for status-line text segments. */
   lineExtension?: LineExtension;
   /** Fires with each spinner frame so the terminal tab can animate in step. */
@@ -102,6 +107,24 @@ export function buildTeamActivitySegment(
       id: 'team-activity',
       text: `${snapshot.team.name} · ${outcome.settled ? outcome.label : `${outcome.completed}/${outcome.total} done · ${workerLabel}`} · ${shortcut} team`,
       color: outcome.failed > 0 ? 'error' : busy || outcome.cancelled > 0 ? 'warning' : 'success',
+    },
+  };
+}
+
+export function buildSwarmActivitySegment(
+  snapshot: SwarmSnapshot | null | undefined,
+): { segment?: LineSegment; busy: boolean } {
+  if (!snapshot?.active) return { busy: false };
+  const working = snapshot.members.filter((member) => member.state === 'working').length;
+  const waiting = snapshot.members.filter((member) => member.state === 'waiting').length;
+  const busy = working > 0;
+
+  return {
+    busy,
+    segment: {
+      id: 'swarm-activity',
+      text: `swarm: ${snapshot.title} · ${working} working · ${waiting} waiting · /swarm view`,
+      color: busy ? 'warning' : 'success',
     },
   };
 }
@@ -226,15 +249,20 @@ function StatusLineComponent({
   queueCount = 0,
   teamActivity,
   teamShortcut,
+  swarmActivity,
+  dreamActive,
   lineExtension,
   onSpinnerFrame,
 }: StatusLineProps) {
   const { colors, theme } = useTheme();
   const { t } = useTranslation();
   const teamStatus = buildTeamActivitySegment(teamActivity, teamShortcut);
-  const defaultSegments = [
+  const swarmStatus = buildSwarmActivitySegment(swarmActivity);
+  const defaultSegments: LineSegment[] = [
     ...(isWorking ? buildStatusSegments(status, elapsed, tokens, queueCount, t('ui.escToCancel')) : []),
     ...(teamStatus.segment ? [teamStatus.segment] : []),
+    ...(swarmStatus.segment ? [swarmStatus.segment] : []),
+    ...(dreamActive ? [{ id: 'dream-activity', text: 'dreaming…', color: 'muted' as const }] : []),
   ];
   const { segments, separator } = resolveLineSegments(defaultSegments, lineExtension);
 
@@ -250,7 +278,7 @@ function StatusLineComponent({
 
   return (
     <Box>
-      {(isWorking || teamStatus.busy) && (
+      {(isWorking || teamStatus.busy || swarmStatus.busy) && (
         <>
           <Text color={colors.accent}>
             <WorkingSpinner onFrame={onSpinnerFrame} />
@@ -282,9 +310,13 @@ export const StatusLine = memo(StatusLineComponent, (prev, next) => {
            prev.provider === next.provider &&
            prev.model === next.model &&
            prev.teamActivity === next.teamActivity &&
+           prev.swarmActivity === next.swarmActivity &&
+           prev.dreamActive === next.dreamActive &&
            prev.lineExtension === next.lineExtension;
   }
   // When both are not working, can safely skip
   return prev.teamActivity === next.teamActivity &&
+         prev.swarmActivity === next.swarmActivity &&
+         prev.dreamActive === next.dreamActive &&
          prev.lineExtension === next.lineExtension;
 });

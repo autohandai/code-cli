@@ -155,6 +155,18 @@ export interface SlashCommandContext {
     teamManager?: TeamManager;
     /** Toggle the expanded live team activity view. */
     onToggleTeamView?: (visible: boolean) => void;
+    /** Swarm manager for /swarm commands */
+    swarmManager?: import('../commands/swarm.js').SwarmManagerLike;
+    /** Toggle the interactive swarm panel. */
+    onToggleSwarmView?: (visible: boolean) => void;
+    /** Start a swarm goal by activating swarm tools and queuing the coordinator prompt. */
+    onStartSwarmGoal?: (goal: string) => Promise<void> | void;
+    /** Register or unregister swarm tools on the active ToolManager. */
+    syncSwarmTools?: (active: boolean) => void;
+    /** Dream engine controller for /dream commands */
+    dreamEngine?: import('../commands/dream.js').DreamEngineController;
+    /** Update in-memory dream settings when changed via /dream */
+    onDreamConfigChange?: (update: Partial<import('./dream/types.js').DreamConfig>) => void | Promise<void>;
     onToggleAgentRunsView?: (visible: boolean, source?: import('./agents/AgentRunStore.js').AgentRunSource) => void;
     /** Toggle the expanded persistent goal queue view. */
     onToggleGoalView?: (visible: boolean) => void;

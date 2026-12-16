@@ -1080,6 +1080,13 @@ export interface ChromeConfigSettings {
   enabledByDefault?: boolean;
 }
 
+export interface DreamSettings {
+  enabled?: boolean;
+  idleTimeoutMinutes?: number;
+  maxMemoriesPerDream?: number;
+  scope?: 'project' | 'user';
+}
+
 export interface AutohandConfig {
   provider?: ProviderName;
   /** In-process GGUF inference available only to Blueprint answer-only RPC. */
@@ -1160,6 +1167,8 @@ export interface AutohandConfig {
   teams?: TeamSettings;
   /** Browser extension integration settings */
   chrome?: ChromeConfigSettings;
+  /** Idle background reflection (dream) settings */
+  dream?: DreamSettings;
   /**
    * Set once the "your provider hit a rate limit — try Autohand?" offer has been shown, so it
    * never nags a second time. Only relevant for users on their own (non-autohandai) provider.
@@ -1239,7 +1248,7 @@ export interface WorkspaceTrustToolEntry {
 }
 
 /** Keys of plain settings objects that workspace overlays merge field by field. */
-export type WorkspaceOverlayObjectKey = 'agent' | 'network' | 'telemetry' | 'permissions';
+export type WorkspaceOverlayObjectKey = 'agent' | 'network' | 'telemetry' | 'permissions' | 'dream';
 
 /**
  * What `.autohand/config.*` and `.autohand/settings.local.json` changed when a
@@ -1395,6 +1404,8 @@ export interface CLIOptions {
   feedback?: boolean;
   /** Enable/disable settings sync (default: false; explicit opt-in required) */
   syncSettings?: boolean;
+  /** Enable/disable idle background reflection (dream) */
+  dream?: boolean;
   /** Generate git patch without applying changes */
   patch?: boolean;
   /** Output file for patch (default: stdout) */
@@ -1985,6 +1996,21 @@ export type AgentAction =
   | { type: 'task_output'; task_id: string; output: string }
   | { type: 'team_status' }
   | { type: 'send_team_message'; to: string; content: string }
+  // Swarm coordination tools
+  | {
+      type: 'swarm';
+      action: import('./core/swarm/types.js').SwarmActionName;
+      name?: string;
+      brief?: string;
+      model?: string;
+      n?: number;
+      tasks?: string[];
+      fork?: string;
+      workspace?: import('./core/swarm/types.js').SwarmWorkspaceMode;
+      all?: boolean;
+      title?: string;
+    }
+  | { type: 'swarm_post'; message: string }
   | ({ type: 'list_peers' } & import('./session/peers/PeerDirectory.js').PeerListQuery)
   | { type: 'send_peer_message'; to: string; content: string; topic?: string; replyTo?: string }
   | { type: 'peer_messages'; after?: string; from?: string; replyTo?: string; messageId?: string; waitMs?: number }

@@ -136,6 +136,8 @@ import {
 import { HookManager } from './HookManager.js';
 import type { LaneRuntime } from './lanes/laneRuntime.js';
 import { TeamManager } from './teams/TeamManager.js';
+import type { SwarmManager } from './swarm/SwarmManager.js';
+import type { DreamEngine } from './dream/DreamEngine.js';
 import type { AgentRunStore } from './agents/AgentRunStore.js';
 import type { SessionThreadBudget } from './agents/SessionThreadBudget.js';
 import { RepeatManager } from './RepeatManager.js';
@@ -451,7 +453,9 @@ export class AutohandAgent {
   private readonly promptCacheToolSet = new PromptCacheToolSet();
   private turnActivityState?: TurnActivity;
   private get turnActivity(): TurnActivity {
-    return (this.turnActivityState ??= new TurnActivity());
+    return (this.turnActivityState ??= new TurnActivity((active) => {
+      this.dreamEngine?.setBusy(active);
+    }));
   }
   private get isInstructionActive(): boolean { return this.turnActivity.active; }
   private set isInstructionActive(active: boolean) { this.turnActivity.setActive(active); }
@@ -465,6 +469,9 @@ export class AutohandAgent {
   private notificationService!: NotificationService;
   private versionCheckResult?: VersionCheckResult;
   private teamManager!: TeamManager;
+  private swarmManager!: SwarmManager;
+  private swarmUnsubscribe: (() => void) | null = null;
+  private dreamEngine!: DreamEngine;
   private agentRunStore!: AgentRunStore;
   /** Set by the dependency composer; present whether or not `cli_lanes` is on. */
   private laneRuntime?: LaneRuntime;
@@ -1626,6 +1633,7 @@ export class AutohandAgent {
       listSkills: () => this.skillsRegistry.listSkills(),
       getActiveSkills: () => this.skillsRegistry.getActiveSkills(),
       getTeam: () => this.teamManager.getTeam(),
+      getSwarm: () => (this.swarmManager?.isActive() ? this.swarmManager.getSnapshot() : null),
     }).build();
   }
 

@@ -39,6 +39,7 @@ import { ShortcutsHelpPanel } from './ShortcutsHelpPanel.js';
 import { SitrepMessage, parseSitrepText } from './SitrepMessage.js';
 import { TaskActivityPanel, type ActivityItem } from './TaskActivityPanel.js';
 import { TeamPanel } from './TeamPanel.js';
+import { SwarmPanel } from './SwarmPanel.js';
 import { AgentRunsPanel } from './AgentRunsPanel.js';
 import type { AgentRunsSnapshot, AgentRunSource } from '../../core/agents/AgentRunStore.js';
 import type { Lane } from '../../core/lanes/LaneManager.js';
@@ -47,6 +48,7 @@ import { LaneView, laneViewRowBudget } from './LaneView.js';
 import { useLaneNavigation, type LaneNavigation } from './useLaneNavigation.js';
 import type { LaneViewState } from '../../core/lanes/laneRuntime.js';
 import type { TeamActivitySnapshot } from '../../core/teams/types.js';
+import type { SwarmSnapshot } from '../../core/swarm/types.js';
 import { GoalPanel, getEditableGoalItems, goalTargetKey, type GoalEditRequest } from './GoalPanel.js';
 import type { GoalSessionSnapshot } from '../../goals/types.js';
 import { useTheme } from '../theme/ThemeContext.js';
@@ -258,6 +260,12 @@ export interface AgentUIState {
   teamActivity?: TeamActivitySnapshot;
   /** Whether the expanded team view is visible. */
   teamPanelVisible: boolean;
+  /** Live background swarm state owned by SwarmManager. */
+  swarmActivity?: SwarmSnapshot | null;
+  /** Whether the expanded swarm panel is visible. */
+  swarmPanelVisible?: boolean;
+  /** Whether background memory consolidation (/dream) is actively running. */
+  dreamActive?: boolean;
   agentRuns?: AgentRunsSnapshot;
   agentRunsPanelVisible: boolean;
   agentRunsSource?: AgentRunSource;
@@ -317,6 +325,9 @@ export interface AgentUIProps {
   onToggleToolOutputExpanded?: (id?: string) => void;
   /** Toggle the expanded live team view. */
   onToggleTeamPanel?: () => void;
+  onCloseSwarmPanel?: () => void;
+  onSwarmCommand?: (command: string) => void;
+  onUserActivity?: () => void;
   onCloseAgentRunsPanel?: () => void;
   onCancelAgentRun?: (id: string) => void | Promise<unknown>;
   onMessageAgentRun?: (id: string, text: string) => Promise<boolean>;
@@ -1068,6 +1079,9 @@ export function AgentUI({
   onToggleLiveCommandExpanded,
   onToggleToolOutputExpanded,
   onToggleTeamPanel,
+  onCloseSwarmPanel,
+  onSwarmCommand,
+  onUserActivity,
   onCloseAgentRunsPanel,
   onCancelAgentRun,
   onSelectLane,
@@ -1113,7 +1127,8 @@ export function AgentUI({
   const fullScreenKeys = useRef(false);
   const transcriptDragRef = useRef(false);
   const teamViewVisible = state.teamPanelVisible && Boolean(state.teamActivity?.team);
-  fullScreenKeys.current = Boolean(fullScreenTranscript) && !state.agentRunsPanelVisible && !teamViewVisible;
+  const swarmViewVisible = Boolean(state.swarmPanelVisible && state.swarmActivity?.active);
+  fullScreenKeys.current = Boolean(fullScreenTranscript) && !state.agentRunsPanelVisible && !teamViewVisible && !swarmViewVisible;
   const { colors } = useTheme();
   const { t } = useTranslation();
   const slashCommands = state.runtimeSlashCommands ?? slashCommandProps;
@@ -1346,6 +1361,8 @@ export function AgentUI({
   // status updates cannot observe a stale composer draft.
   const inputSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingInputSyncRef = useRef<{ text: string; offset: number } | null>(null);
+  const onUserActivityRef = useRef(onUserActivity);
+  onUserActivityRef.current = onUserActivity;
   const lastNotifiedDraftRef = useRef<{
     callback: AgentUIProps['onInputChange'];
     text: string;
@@ -1370,7 +1387,11 @@ export function AgentUI({
     ) {
       return;
     }
+    const textChanged = last !== null && last.text !== text;
     lastNotifiedDraftRef.current = { callback, text, hasMetadataArg, metadata };
+    if (textChanged) {
+      onUserActivityRef.current?.();
+    }
     if (hasMetadataArg) callback(text, metadata);
     else callback(text);
   }, []);
@@ -2067,6 +2088,9 @@ export function AgentUI({
       ? { ...rawKey, return: true, ctrl: true, shift: false, meta: false, escape: false }
       : rawKey;
     const mouseInput = mouseComposerCursor ? parseSgrMouseInput(char) : null;
+    if (!mouseInput && !parseCursorPositionReport(char)) {
+      onUserActivityRef.current?.();
+    }
     if (!mouseInput && fullScreenKeys.current && fullScreenTranscript?.searchQuery === null
       && (key.ctrl || key.super) && !key.meta && !key.shift) {
       if (char === 'a' && (fullScreenTranscript.isReadingHistory || !textBufferRef.current.getText()) && fullScreenTranscript.selectAll()) {
@@ -3064,17 +3088,17 @@ export function AgentUI({
   }, []);
 
   const handlePaste = useCallback((pastedText: string) => {
-    if (state.agentRunsPanelVisible || teamViewVisible || (isWorkingRef.current && !enableQueueInputRef.current)) {
+    if (state.agentRunsPanelVisible || teamViewVisible || swarmViewVisible || (isWorkingRef.current && !enableQueueInputRef.current)) {
       return;
     }
     insertPastedText(pastedText);
-  }, [insertPastedText, state.agentRunsPanelVisible, teamViewVisible]);
+  }, [insertPastedText, state.agentRunsPanelVisible, teamViewVisible, swarmViewVisible]);
 
   // Ink owns bracketed-paste framing at the stdin parser boundary. Its paste
   // channel buffers split protocol markers and keeps pasted bytes out of
   // useInput, so the composer receives the complete payload exactly once.
   usePaste(handlePaste);
-  useInput(stableHandleInput, { isActive: !state.agentRunsPanelVisible && !teamViewVisible });
+  useInput(stableHandleInput, { isActive: !state.agentRunsPanelVisible && !teamViewVisible && !swarmViewVisible });
 
   // Memoize tool outputs to prevent unnecessary re-renders
   // Static items use the entry id as key and never re-render
@@ -3280,6 +3304,16 @@ export function AgentUI({
           keybindings={keybindings} terminalRows={windowSize.rows} terminalColumns={panelColumns}
           onHide={() => onToggleTeamPanelRef.current?.()}
           onCommand={command => onInstructionRef.current(command)} onCtrlC={onCtrlC} />
+      ) : swarmViewVisible && state.swarmActivity ? (
+        <SwarmPanel
+          snapshot={state.swarmActivity}
+          interactive={true}
+          onClose={onCloseSwarmPanel}
+          onCommand={onSwarmCommand}
+          onCtrlC={onCtrlC}
+          terminalRows={windowSize.rows}
+          terminalColumns={panelColumns}
+        />
       ) : <FixedBottom
         axo={state.axo}
         lastTurnOutcome={state.lastTurnOutcome}
@@ -3313,6 +3347,8 @@ export function AgentUI({
         placeholderText={state.laneView ? `→ ${state.laneView.lane.name}  message this lane · Esc for main` : undefined}
         teamActivity={state.teamActivity}
         teamPanelVisible={state.teamPanelVisible}
+        swarmActivity={state.swarmActivity}
+        dreamActive={state.dreamActive}
         goalActivity={state.goalActivity}
         goalPanelVisible={state.goalPanelVisible}
         selectedGoalIndex={goalSelectionIndex}
@@ -3379,7 +3415,7 @@ export function AgentUI({
       />;
 
   if (fullScreenTranscript) return <FullScreenMouseContext.Provider value={fullScreenOwnsMouse}>
-    {state.agentRunsPanelVisible || teamViewVisible ? <FullScreenInset rows={windowSize.rows ?? 24}>{bottom}</FullScreenInset> : <FullScreenFrame
+    {state.agentRunsPanelVisible || teamViewVisible || swarmViewVisible ? <FullScreenInset rows={windowSize.rows ?? 24}>{bottom}</FullScreenInset> : <FullScreenFrame
       model={fullScreenTranscript} messages={fullScreenMessages} detailsId={liveCommandItems.slice().reverse().find(entry => entry.isExpanded)?.id ?? expandedToolOutput?.id}
       rows={windowSize.rows ?? 24} columns={windowSize.columns ?? 80}
       footer={bottom}
@@ -3714,6 +3750,8 @@ interface StatusSectionProps {
   teamActivity?: TeamActivitySnapshot;
   teamShortcut?: string;
   teamPanelVisible: boolean;
+  swarmActivity?: SwarmSnapshot | null;
+  dreamActive?: boolean;
   goalActivity?: GoalSessionSnapshot;
   goalPanelVisible: boolean;
   selectedGoalIndex: number | null;
@@ -3825,6 +3863,8 @@ const StatusSection = memo(function StatusSection({
   teamActivity,
   teamShortcut,
   teamPanelVisible,
+  swarmActivity,
+  dreamActive,
   goalActivity,
   goalPanelVisible,
   selectedGoalIndex,
@@ -3871,6 +3911,8 @@ const StatusSection = memo(function StatusSection({
         model={model}
         teamActivity={teamActivity}
         teamShortcut={teamShortcut}
+        swarmActivity={swarmActivity}
+        dreamActive={dreamActive}
         lineExtension={lineExtension}
         onSpinnerFrame={onWorkingSpinnerFrame}
       />
@@ -3933,6 +3975,8 @@ const StatusSection = memo(function StatusSection({
          prev.teamActivity === next.teamActivity &&
          prev.teamShortcut === next.teamShortcut &&
          prev.teamPanelVisible === next.teamPanelVisible &&
+         prev.swarmActivity === next.swarmActivity &&
+         prev.dreamActive === next.dreamActive &&
          prev.goalActivity === next.goalActivity &&
          prev.goalPanelVisible === next.goalPanelVisible &&
          prev.selectedGoalIndex === next.selectedGoalIndex &&
@@ -4243,6 +4287,8 @@ interface FixedBottomProps {
   onLaneRowLayoutChange?: (rowId: string, layout: OutputLayout | null) => void;
   teamActivity?: TeamActivitySnapshot;
   teamPanelVisible: boolean;
+  swarmActivity?: SwarmSnapshot | null;
+  dreamActive?: boolean;
   goalActivity?: GoalSessionSnapshot;
   goalPanelVisible: boolean;
   selectedGoalIndex: number | null;
@@ -4368,6 +4414,8 @@ const FixedBottom = memo(function FixedBottom({
   onLaneRowLayoutChange,
   teamActivity,
   teamPanelVisible,
+  swarmActivity,
+  dreamActive,
   goalActivity,
   goalPanelVisible,
   selectedGoalIndex,
@@ -4448,6 +4496,8 @@ const FixedBottom = memo(function FixedBottom({
             teamActivity={teamActivity}
             teamShortcut={actionShortcutHint(keybindings, 'toggleTeamPanel', '/team view')}
             teamPanelVisible={teamPanelVisible}
+            swarmActivity={swarmActivity}
+            dreamActive={dreamActive}
             goalActivity={goalActivity}
             goalPanelVisible={goalPanelVisible}
             selectedGoalIndex={selectedGoalIndex}
@@ -4562,6 +4612,9 @@ export function createInitialUIState(): AgentUIState {
     showModeLabel: true,
     activityItems: [],
     teamPanelVisible: false,
+    swarmActivity: null,
+    swarmPanelVisible: false,
+    dreamActive: false,
     agentRunsPanelVisible: false,
     goalPanelVisible: false,
   };

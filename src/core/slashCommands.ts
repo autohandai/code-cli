@@ -86,6 +86,8 @@ import * as whatsnewCmd from '../commands/whatsnew.js';
 import * as changelogCmd from '../commands/changelog.js';
 import * as readinessCmd from '../commands/readiness.js';
 import * as discoveryCmd from '../commands/discovery.js';
+import { metadata as swarmMetadata } from '../commands/swarm.js';
+import { metadata as dreamMetadata } from '../commands/dream.js';
 
 import type { SlashCommand } from './slashCommandTypes.js';
 import { t } from '../i18n/index.js';
@@ -231,6 +233,8 @@ export const SLASH_COMMANDS: SlashCommand[] = ([
   whatsnewCmd.metadata,
   changelogCmd.metadata,
   readinessCmd.metadata,
+  swarmMetadata,
+  dreamMetadata,
 ] as (SlashCommand | undefined)[])
   .filter((cmd): cmd is SlashCommand => cmd != null && typeof cmd.command === 'string')
   .map(localizeDescription);

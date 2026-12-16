@@ -59,6 +59,7 @@ import {
 } from '../../core/agent/WorkspaceChangeCapture.js';
 import type { InteractionMode } from '../../core/agent/InteractionModeController.js';
 import type { TeamActivitySnapshot } from '../../core/teams/types.js';
+import type { SwarmSnapshot } from '../../core/swarm/types.js';
 import type { AgentRunsSnapshot, AgentRunSource } from '../../core/agents/AgentRunStore.js';
 import type { Lane } from '../../core/lanes/LaneManager.js';
 import type { LaneViewState } from '../../core/lanes/laneRuntime.js';
@@ -140,6 +141,8 @@ export interface InkRendererOptions {
   keybindings?: ResolvedKeybindings;
   taskListPositionProvider?: () => TaskListPosition;
   onEditGoalObjective?: (request: GoalEditRequest) => void | Promise<void>;
+  onSwarmCommand?: (command: string) => void;
+  onUserActivity?: () => void;
   onCancelAgentRun?: (id: string) => void | Promise<unknown>;
   onMessageAgentRun?: (id: string, text: string) => Promise<boolean>;
   /** Show a lane in place of main, or main again with null. */
@@ -293,6 +296,9 @@ interface AgentUIWrapperProps {
   onToggleLiveCommandExpanded: (id?: string) => void;
   onToggleToolOutputExpanded: (id?: string) => void;
   onToggleTeamPanel: () => void;
+  onCloseSwarmPanel: () => void;
+  onSwarmCommand?: (command: string) => void;
+  onUserActivity?: () => void;
   onAxoCommand: (command: AxoCommand) => void;
   onAxoGone: () => void;
   onCloseAgentRunsPanel: () => void;
@@ -342,6 +348,9 @@ const AgentUIWrapper = forwardRef<AgentUIWrapperHandle, AgentUIWrapperProps>(
       onToggleLiveCommandExpanded,
       onToggleToolOutputExpanded,
       onToggleTeamPanel,
+      onCloseSwarmPanel,
+      onSwarmCommand,
+      onUserActivity,
       onAxoCommand,
       onAxoGone,
       onCloseAgentRunsPanel,
@@ -412,6 +421,9 @@ const AgentUIWrapper = forwardRef<AgentUIWrapperHandle, AgentUIWrapperProps>(
         onToggleLiveCommandExpanded={onToggleLiveCommandExpanded}
         onToggleToolOutputExpanded={onToggleToolOutputExpanded}
         onToggleTeamPanel={onToggleTeamPanel}
+        onCloseSwarmPanel={onCloseSwarmPanel}
+        onSwarmCommand={onSwarmCommand}
+        onUserActivity={onUserActivity}
         onAxoCommand={onAxoCommand}
         onAxoGone={onAxoGone}
         onCloseAgentRunsPanel={onCloseAgentRunsPanel}
@@ -603,6 +615,7 @@ export class InkRenderer {
    */
   private handleInputChange = (input: string, metadata?: PeerInstructionMetadata): void => {
     this.state = { ...this.state, currentInput: input, peerInputMetadata: metadata, peerDraft: undefined };
+    this.options.onUserActivity?.();
   };
 
   /**
@@ -704,6 +717,9 @@ export class InkRenderer {
             onToggleLiveCommandExpanded={(id) => this.toggleActiveLiveCommandExpanded(id)}
             onToggleToolOutputExpanded={(id) => this.toggleToolOutputExpanded(id)}
             onToggleTeamPanel={() => this.toggleTeamPanel()}
+            onCloseSwarmPanel={() => this.setSwarmPanelVisible(false)}
+            onSwarmCommand={this.options.onSwarmCommand}
+            onUserActivity={this.options.onUserActivity}
             onAxoCommand={(command) => this.handleAxoCommand(command)}
             onAxoGone={() => this.sendAxoHome()}
             onCloseAgentRunsPanel={() => this.setAgentRunsPanelVisible(false)}
@@ -1660,6 +1676,26 @@ export class InkRenderer {
 
   toggleTeamPanel(): void {
     this.setTeamPanelVisible(!this.state.teamPanelVisible);
+  }
+
+  setSwarmActivity(snapshot: SwarmSnapshot | null): void {
+    if (!snapshot?.active) {
+      this.updateState({ swarmActivity: snapshot, swarmPanelVisible: false });
+      return;
+    }
+    this.updateState({ swarmActivity: snapshot });
+  }
+
+  setSwarmPanelVisible(visible: boolean): void {
+    this.updateState({ swarmPanelVisible: visible });
+  }
+
+  toggleSwarmPanel(): void {
+    this.setSwarmPanelVisible(!this.state.swarmPanelVisible);
+  }
+
+  setDreamActive(active: boolean): void {
+    this.updateState({ dreamActive: active });
   }
 
   /** `~axo …` from the composer. Summoning or dismissing Axo is remembered across sessions. */

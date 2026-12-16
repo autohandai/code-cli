@@ -99,6 +99,12 @@ import { HookAuthoringService } from '../HookAuthoringService.js';
 import { executeHookTool, HOOK_TOOL_DEFINITIONS, isHookAction } from '../hookTools.js';
 import { isAllowedPermissionPrompt, normalizePermissionPromptResponse, type PermissionMode } from '../../permissions/types.js';
 import { TeamManager } from '../teams/TeamManager.js';
+import { SwarmManager } from '../swarm/SwarmManager.js';
+import { createDefaultSwarmWorkerExecutor } from '../swarm/SwarmWorkerRunner.js';
+import { syncSwarmTools } from '../swarm/swarmTool.js';
+import type { SwarmBoardPost, SwarmSnapshot } from '../swarm/types.js';
+import { DreamEngine } from '../dream/DreamEngine.js';
+import { DEFAULT_DREAM_CONFIG, isDreamingState, type DreamConfig } from '../dream/types.js';
 import { authorizeTeammateTool, createTeammateConfirmation } from '../teams/TeammateAuthorization.js';
 import { SessionThreadBudget } from '../agents/SessionThreadBudget.js';
 import type { TeamMember, TeamTask } from '../teams/types.js';
@@ -889,6 +895,7 @@ export function initializeAgentDependencies(
       readStateStore: {
         getCurrentSession: () => host.sessionManager?.getCurrentSession?.() ?? null,
       },
+      swarmManager: () => host.swarmManager,
       onAskFollowup: (question, suggestedAnswers) => host.executeAskFollowupQuestion(question, suggestedAnswers),
       onPlanCreated: (plan, filePath) => host.handlePlanCreated(plan, filePath),
       onPermissionRequest: async (context) => {
@@ -1005,6 +1012,89 @@ export function initializeAgentDependencies(
         host.conversation.addSystemNote(context, '[Pre-tool Hook Context]');
       },
     } satisfies ToolAuthorizationOptions;
+
+    host.swarmManager = new SwarmManager({
+      workspaceRoot: runtime.workspaceRoot,
+      coordinatorProvider: initialProvider,
+      coordinatorModel: model,
+      config: runtime.config,
+      agentRunStore: host.agentRunStore,
+      workerExecutor: createDefaultSwarmWorkerExecutor({
+        config: runtime.config,
+        actionExecutor: host.actionExecutor,
+        clientContext: runtime.options.clientContext ?? (runtime.options.restricted ? 'restricted' : 'cli'),
+        authorization: toolAuthorization,
+        confirmApproval: createTeammateConfirmation(runtime, (message, context) => host.confirmDangerousAction(message, context)),
+        runBudget: host.runBudget,
+      }),
+      getCoordinatorHistory: () => host.conversation?.history?.() ?? [],
+      onCoordinatorNotification: (post: SwarmBoardPost) => {
+        if (host.runtimeResourceShutdownController?.signal.aborted) return;
+        const preview = post.body.replace(/\s+/g, ' ').trim().slice(0, 140);
+        host.inkRenderer?.addNotification?.(`Swarm @${post.author}: ${preview}`);
+        host.pendingInkInstructions.push(createQueuedAgentInstruction({
+          text: [
+            `[Swarm Board #${post.seq}] @${post.author} mentioned @coordinator:`,
+            post.body,
+            '',
+            'Review the swarm board update, coordinate next steps with `swarm` / `swarm_post` if needed, or synthesize the result for the user.',
+          ].join('\n'),
+          echoInTranscript: false,
+          executionPolicy: { environmentBootstrap: 'skip' },
+        }));
+        const resolver = host.inkInstructionResolver;
+        if (resolver) {
+          host.inkInstructionResolver = null;
+          resolver();
+        }
+        if (host.readlinePromptActive) {
+          void import('../../ui/inputPrompt.js').then(({ promptSuspend }) => { promptSuspend(); });
+        }
+      },
+      onCoordinatorModelChange: async (provider, nextModel) => {
+        const applied = await host.providerConfigManager.applyModelChangeRemote(provider, nextModel);
+        if (applied.status === 'failed') {
+          throw new Error(applied.error ?? `Failed to switch coordinator model to ${provider}/${nextModel}.`);
+        }
+      },
+    });
+    host.swarmUnsubscribe = host.swarmManager.subscribe((snapshot: SwarmSnapshot) => {
+      host.inkRenderer?.setSwarmActivity?.(snapshot.active ? snapshot : null);
+    });
+
+    const dreamDisabledByMode =
+      runtime.options.bare === true
+      || runtime.options.ephemeral === true
+      || runtime.options.daemon === false;
+    const resolvedDreamConfig: DreamConfig = {
+      enabled: dreamDisabledByMode
+        ? false
+        : (runtime.options.dream ?? runtime.config.dream?.enabled ?? DEFAULT_DREAM_CONFIG.enabled),
+      idleTimeoutMinutes: runtime.config.dream?.idleTimeoutMinutes ?? DEFAULT_DREAM_CONFIG.idleTimeoutMinutes,
+      maxMemoriesPerDream: runtime.config.dream?.maxMemoriesPerDream ?? DEFAULT_DREAM_CONFIG.maxMemoriesPerDream,
+      scope: runtime.config.dream?.scope ?? DEFAULT_DREAM_CONFIG.scope,
+    };
+    host.dreamEngine = new DreamEngine({
+      config: resolvedDreamConfig,
+      workspaceRoot: runtime.workspaceRoot,
+      llm: {
+        complete: (req) => host.llm.complete(req),
+      },
+      memoryManager: host.memoryManager,
+      isBusy: () => Boolean(host.isInstructionActive || host.modalDepth?.visible),
+      onStateChange: (snapshot) => {
+        host.inkRenderer?.setDreamActive?.(isDreamingState(snapshot.state));
+      },
+      onInsightsSaved: (summary) => {
+        if (summary.savedCount > 0) {
+          const noun = summary.savedCount === 1 ? 'insight' : 'insights';
+          host.inkRenderer?.setCommandResult?.(
+            '/dream',
+            chalk.green(`Dream reflection saved ${summary.savedCount} ${noun} (focus: ${summary.focus}). Use /dream list to view.`),
+          );
+        }
+      },
+    });
 
     host.activeProvider = runtime.config.provider ?? 'openrouter';
     const initialDebugProviderSettings = getProviderConfig(host.runtime.config, host.activeProvider);
@@ -2451,6 +2541,41 @@ export function initializeAgentDependencies(
       },
       // Team manager for /team, /tasks, /message commands
       teamManager: host.teamManager,
+      swarmManager: host.swarmManager,
+      onToggleSwarmView: (visible: boolean) => host.inkRenderer?.setSwarmPanelVisible?.(visible),
+      syncSwarmTools: (active: boolean) => {
+        if (host.toolManager) {
+          syncSwarmTools(host.toolManager, active);
+        }
+      },
+      onStartSwarmGoal: (goal: string) => {
+        if (host.toolManager) {
+          syncSwarmTools(host.toolManager, true);
+        }
+        const prompt = [
+          `Swarm goal: ${goal}`,
+          '',
+          'You are the @coordinator of an active multi-agent message-board swarm.',
+          'Use the `swarm` tool (`add`, `status`, `models`, `model`, `kill`, `title`) to spawn specialized workers with clear briefs, and `swarm_post` with `@<worker>` or `@all` mentions to coordinate work on the shared board.',
+          'Wait for worker reports via `@coordinator` mentions, synthesize verified results, and present the final outcome to the user.',
+        ].join('\n');
+        host.pendingInkInstructions.push(createQueuedAgentInstruction({
+          text: prompt,
+          echoInTranscript: false,
+        }));
+        const resolver = host.inkInstructionResolver;
+        if (resolver) {
+          host.inkInstructionResolver = null;
+          resolver();
+        }
+      },
+      dreamEngine: host.dreamEngine,
+      onDreamConfigChange: (update: Partial<DreamConfig>) => {
+        host.runtime.config.dream = {
+          ...host.runtime.config.dream,
+          ...update,
+        };
+      },
       runCancellableOperation: <T>(operation: (signal: AbortSignal) => Promise<T>) => runCancellableAgentCommand({
         get activeAbortController() { return host.activeAbortController; },
         set activeAbortController(value) { host.activeAbortController = value; },

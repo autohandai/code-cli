@@ -668,6 +668,7 @@ export async function runAgentInteractive(host: AgentLifecycleHost, initialInstr
 
     // Install exit signal handlers to stop queue processing immediately on SIGINT/SIGTERM
     host.installExitSignalHandlers();
+    host.dreamEngine?.start?.();
 
     // Show prompt immediately - don't wait for init
     await host.runInteractiveLoop();
@@ -755,6 +756,9 @@ export function clearAgentQueuesAndAbort(host: AgentLifecycleHost): void {
     if (host.teamManager) {
       host.teamManager.shutdown().catch(() => {});
     }
+    if (host.swarmManager) {
+      host.swarmManager.shutdown().catch(() => {});
+    }
   }
 
 export function requestAgentExit(host: AgentLifecycleHost): void {
@@ -802,6 +806,9 @@ export async function shutdownAgentRuntimeResources(host: AgentLifecycleHost): P
       callResourceCleanupSync(() => host.feedbackSurvey?.dispose());
       callResourceCleanupSync(host.teamActivityUnsubscribe ?? undefined);
       host.teamActivityUnsubscribe = null;
+      callResourceCleanupSync(host.swarmUnsubscribe ?? undefined);
+      host.swarmUnsubscribe = null;
+      callResourceCleanupSync(() => host.dreamEngine?.dispose?.());
       callResourceCleanupSync(host.goalActivityUnsubscribe ?? undefined);
       host.goalActivityUnsubscribe = null;
       callResourceCleanupSync(host.workspaceFilesUnsubscribe ?? undefined);
@@ -845,6 +852,7 @@ export async function shutdownAgentRuntimeResources(host: AgentLifecycleHost): P
         cleanupTasks.push(callResourceCleanup(() => peers.close()));
       }
       if (host.teamManager) cleanupTasks.push(callResourceCleanup(() => host.teamManager.shutdown()));
+      if (host.swarmManager) cleanupTasks.push(callResourceCleanup(() => host.swarmManager.shutdown()));
       if (host.mcpManager) cleanupTasks.push(callResourceCleanup(() => host.mcpManager.disconnectAll()));
       if (host.backgroundProcessRegistry) {
         cleanupTasks.push(callResourceCleanup(() => host.backgroundProcessRegistry.killAll(BACKGROUND_PROCESS_KILL_GRACE_MS)));
@@ -1557,6 +1565,13 @@ export async function runAgentCommandMode(
             Promise.resolve(host.performAutoCommit(signal)),
             signal,
           );
+        }
+      }
+      if (host.runtime.options.dream === true && !signal?.aborted) {
+        try {
+          await host.dreamEngine?.triggerNow();
+        } catch {
+          // Dream reflection in command mode is best-effort and must never alter command exit status.
         }
       }
       completedNormally = true;

@@ -122,7 +122,7 @@ const INTERACTIVE_SLASH_COMMANDS = new Set([
 ]);
 
 /** Operational command results that belong with the fixed composer controls. */
-const FIXED_COMPOSER_RESULT_COMMANDS = new Set(['/tasks', '/team', '/teams', '/squad']);
+const FIXED_COMPOSER_RESULT_COMMANDS = new Set(['/tasks', '/team', '/teams', '/squad', '/swarm', '/dream']);
 const MARKDOWN_REPORT_COMMANDS = new Set(['/pr-review', '/deslop', '/tester', '/changelog']);
 const DISCOVERY_SCAN_NOTICE = 'Scanning this workspace for workflows… Esc to cancel.';
 

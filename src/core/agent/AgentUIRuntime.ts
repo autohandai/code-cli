@@ -38,7 +38,7 @@ import {
   type LineExtension,
 } from '../../ui/ink/StatusLine.js';
 import { createQueuedAgentInstruction } from './PostTurnActionCoordinator.js';
-import { hasInteractiveTurnWork, renderAgentSlashCommandResult } from './AgentCommandRuntime.js';
+import { handleAgentSlashCommand, hasInteractiveTurnWork, renderAgentSlashCommandResult } from './AgentCommandRuntime.js';
 import { GoalManager } from '../../goals/GoalManager.js';
 import { parsePeerInput, type PeerInstructionMetadata } from '../../ui/peerMention.js';
 import type { PeerClient } from '../../session/peers/PeerMessaging.js';
@@ -171,7 +171,9 @@ function shouldDispatchLiveCommand(host: AgentUIRuntimeHost, text: string): bool
     || /^\/ps\s*$/i.test(trimmed)
     || /^\/lanes\s*$/i.test(trimmed)
     || /^\/lane(?:\s+\S+)?\s*$/i.test(trimmed)
-    || /^\/stop(?:\s+\S+)?\s*$/i.test(trimmed);
+    || /^\/stop(?:\s+\S+)?\s*$/i.test(trimmed)
+    || /^\/swarm\s+(?:view|hide|status|board(?:\s+\d+)?)\s*$/i.test(trimmed)
+    || /^\/dream(?:\s+(?:status|list|on|off|now|interval(?:\s+\S+)?))?\s*$/i.test(trimmed);
 }
 
 function shouldSuppressDuplicateNotification(host: AgentUIRuntimeHost, message: string): boolean {
@@ -385,6 +387,22 @@ export function initializeAgentUIManager(host: AgentUIRuntimeHost): void {
             if (delivery && !delivery.ok) host.inkRenderer?.addNotification?.(delivery.receipt);
           });
         },
+        onSwarmCommand: (cmd: string) => {
+          const { command, args } = host.parseSlashCommand(cmd);
+          void handleAgentSlashCommand(host, command, args)
+            .then((result) => {
+              if (result) {
+                renderAgentSlashCommandResult(host, command, result);
+              }
+            })
+            .catch((error) => {
+              const message = error instanceof Error ? error.message : String(error);
+              host.inkRenderer?.addNotification?.(`Swarm command error: ${message}`);
+            });
+        },
+        onUserActivity: () => {
+          host.dreamEngine?.recordUserActivity?.();
+        },
         messageTargetsProvider: () => listAgentMessageTargets(host),
         skillsProvider: () =>
           host.skillsRegistry.listSkills().map((skill: { name: string; description?: string; isActive: boolean; source: string }) => ({
@@ -440,6 +458,12 @@ export async function initializeAgentUI(host: AgentUIRuntimeHost, abortControlle
         syncAgentAnnouncementLine(host);
         if (host.teamActivitySnapshot) {
           host.inkRenderer?.setTeamActivity?.(host.teamActivitySnapshot);
+        }
+        if (host.swarmManager?.isActive?.()) {
+          host.inkRenderer?.setSwarmActivity?.(host.swarmManager.getSnapshot());
+        }
+        if (host.dreamEngine) {
+          host.inkRenderer?.setDreamActive?.(host.dreamEngine.getSnapshot().isDreaming);
         }
         if (host.agentRunStore) {
           host.inkRenderer?.setAgentRuns?.(host.agentRunStore.getSnapshot());
@@ -750,6 +774,7 @@ function isMainOnlyLaneInput(text: string): boolean {
 }
 
 export async function handleAgentInkSubmittedInstruction(host: AgentUIRuntimeHost, text: string, metadata?: PeerInstructionMetadata): Promise<void> {
+    host.dreamEngine?.recordUserActivity?.();
     // `~axo` is the composer's easter egg; the UI handles it, and it never reaches the model.
     if (isAxoInput(text)) return;
     if (shouldDispatchLiveCommand(host, text)) {

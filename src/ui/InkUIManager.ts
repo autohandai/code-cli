@@ -17,6 +17,7 @@ import type { ResolvedKeybindings } from '../keybindings/profiles.js';
 import type { AgentUILineExtensions, TipLineState } from './ink/AgentUI.js';
 import type { GoalEditRequest } from './ink/GoalPanel.js';
 import type { InteractionMode } from '../core/agent/InteractionModeController.js';
+import type { SwarmSnapshot } from '../core/swarm/types.js';
 import type { TaskListPosition } from '../types.js';
 
 export interface InkUIManagerOptions {
@@ -54,6 +55,8 @@ export interface InkUIManagerOptions {
   keybindings?: ResolvedKeybindings;
   taskListPositionProvider?: () => TaskListPosition;
   onEditGoalObjective?: (request: GoalEditRequest) => void | Promise<void>;
+  onSwarmCommand?: (command: string) => void;
+  onUserActivity?: () => void;
   onCancelAgentRun?: (id: string) => void | Promise<unknown>;
   onMessageAgentRun?: (id: string, text: string) => Promise<boolean>;
   onSelectLane?: (id: string | null) => void;
@@ -146,6 +149,22 @@ export class InkUIManager extends BaseUIManager implements UIManager {
 
   setTip(tip: TipLineState | undefined): void {
     this.inkRenderer?.setTip(tip);
+  }
+
+  setSwarmActivity(snapshot: SwarmSnapshot | null): void {
+    this.inkRenderer?.setSwarmActivity(snapshot);
+  }
+
+  setSwarmPanelVisible(visible: boolean): void {
+    this.inkRenderer?.setSwarmPanelVisible(visible);
+  }
+
+  toggleSwarmPanel(): void {
+    this.inkRenderer?.toggleSwarmPanel();
+  }
+
+  setDreamActive(active: boolean): void {
+    this.inkRenderer?.setDreamActive(active);
   }
 
   setFinalResponse(response: string): void {
