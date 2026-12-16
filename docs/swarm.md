@@ -34,10 +34,21 @@ Worker names must be lowercase, start with a letter or digit, be 1–24 characte
 | Mode | Behavior |
 |---|---|
 | `inherit` (default) | Shares the caller's workspace (ideal for readers, reviewers, verifiers) |
-| `share` | Dedicated git worktree of the repository via `prepareCoordinatedSessionWorktree` |
-| `branch` | Isolated git worktree on a dedicated branch `swarm/<name>-<id>` |
+| `share` | Dedicated git worktree of the repository via `prepareCoordinatedSessionWorktree` (or Zit workspace when `--zit` is enabled) |
+| `branch` | Isolated git worktree on a dedicated branch `swarm/<name>-<id>` (or Zit workspace when `--zit` is enabled) |
+| `zit` | Dedicated Zit workspace via `prepareSessionZit` (`zit materialise`) with `buildZitSessionInstructions`; landed via `finishSessionZit` (`zit record --dispose`) |
 
-`kill` permanently deletes `share` and `branch` worktrees and never touches `inherit` workspaces.
+`kill` permanently deletes `share`, `branch`, and `zit` isolated workspaces and never touches `inherit` workspaces.
+
+---
+
+## v2 Upgrades
+
+1. **Persistent Swarms & Crash/Restart Revival (`SwarmStore`)**: Persists `roster.json`, `board.jsonl`, `plan.json`, and `workers/<name>.history.json` under `~/.autohand/sessions/<id>/swarm/`. On restart, previously live workers restore as `stopped` and revive on `@<worker>` with their conversation memory and existing worktree/Zit workspace intact.
+2. **One-Command Worktree & Zit Landing (`/swarm diff`, `/swarm merge <worker>`)**: Inspects per-worker diffs and lands `share`/`branch` worktrees via `CommandCoordinationGate` (or records `zit` workspaces via `finishSessionZit`) with an optional test gate before `kill`, posting conflict details to the board on failure.
+3. **Zero-LLM Stall Watchdog & Quota/429 Auto-Fallback**: Lightweight timer detects stalled `working` workers or silent deadlocks and nudges the exact stuck member; on HTTP 429 / quota errors, automatically switches the worker to the configured `fallbackModel` via `swarm model` (keeping conversation history) and retries.
+4. **Live Streaming Worker Inspection + `swarm plan` Tool**: `Enter` on a `working` worker in `SwarmPanel` streams live tool calls, file edits, and thinking events; `Ctrl+S` toggles `SwarmPanel`; `swarm` supports `action: 'plan'` for live Plan tab updates.
+5. **Token & Cost Budgets**: Enforces swarm-wide and per-worker `maxTokens` / `maxCostUsd` guardrails with live burn rate in `SwarmPanel` and `StatusLine`.
 
 ### 4. Ownership & Helper Workers
 - Workers may call `swarm` (`status`, `models`, `add`) to spawn helpers for their own work.

@@ -38,7 +38,9 @@ function createMembers(): SwarmMemberSnapshot[] {
       runId: 'run-1',
       turnsCompleted: 3,
       tokensUsed: 4200,
+      costUsd: 0.04,
       pendingMentions: 1,
+      liveEvents: [],
       lastActivity: 'Reading auth module',
       createdAt: '2026-12-16T10:00:00.000Z',
       updatedAt: '2026-12-16T10:05:00.000Z',
@@ -54,7 +56,9 @@ function createMembers(): SwarmMemberSnapshot[] {
       runId: 'run-2',
       turnsCompleted: 1,
       tokensUsed: 900,
+      costUsd: 0,
       pendingMentions: 0,
+      liveEvents: [],
       createdAt: '2026-12-16T10:01:00.000Z',
       updatedAt: '2026-12-16T10:04:00.000Z',
     },
@@ -69,7 +73,9 @@ function createMembers(): SwarmMemberSnapshot[] {
       runId: 'run-3',
       turnsCompleted: 5,
       tokensUsed: 9800,
+      costUsd: 0.08,
       pendingMentions: 0,
+      liveEvents: [],
       createdAt: '2026-12-16T10:02:00.000Z',
       updatedAt: '2026-12-16T10:06:00.000Z',
     },
@@ -84,7 +90,9 @@ function createMembers(): SwarmMemberSnapshot[] {
       runId: 'run-4',
       turnsCompleted: 0,
       tokensUsed: 0,
+      costUsd: 0,
       pendingMentions: 0,
+      liveEvents: [],
       lastError: 'Terminated by coordinator',
       createdAt: '2026-12-16T10:03:00.000Z',
       updatedAt: '2026-12-16T10:07:00.000Z',
@@ -161,6 +169,8 @@ function createSnapshot(overrides: Partial<SwarmSnapshot> = {}): SwarmSnapshot {
     members: createMembers(),
     board: createBoard(),
     plan: createPlan(),
+    totalTokensUsed: 14900,
+    totalCostUsd: 0.12,
     updatedAt: Date.now(),
     ...overrides,
   };
@@ -432,5 +442,91 @@ describe('SwarmPanel', () => {
     output = stripAnsi(lastFrame() ?? '');
     expect(output).toContain('message number 2');
     expect(output).toContain('Showing 2–3 of 8');
+  });
+
+  it('displays token/cost burn, budget limit, and BUDGET EXCEEDED badge in header', () => {
+    const { lastFrame } = renderPanel({
+      snapshot: createSnapshot({
+        totalTokensUsed: 12400,
+        totalCostUsd: 0.08,
+        budget: { maxCostUsd: 2.0 },
+        budgetExceeded: true,
+      }),
+    });
+    const output = stripAnsi(lastFrame() ?? '');
+
+    expect(output).toContain('12.4k tok · $0.08 / $2.00');
+    expect(output).toContain('BUDGET EXCEEDED');
+  });
+
+  it('displays zit workspace badge and per-worker non-zero cost in roster rows', () => {
+    const members = createMembers();
+    members[0] = {
+      ...members[0]!,
+      workspaceMode: 'zit',
+      costUsd: 0.04,
+    };
+    const { lastFrame } = renderPanel({
+      snapshot: createSnapshot({ members }),
+    });
+    const output = stripAnsi(lastFrame() ?? '');
+
+    expect(output).toContain('(zit)');
+    expect(output).toContain('$0.04');
+    expect(output).toContain('$0.08');
+  });
+
+  it('streams liveEvents in Live Activity section above Recent posts in details view', async () => {
+    const members = createMembers();
+    members[0] = {
+      ...members[0]!,
+      liveEvents: [
+        {
+          id: 'ev-1',
+          timestamp: '2026-12-16T10:04:01.000Z',
+          kind: 'thinking',
+          text: 'Analyzing OAuth callback state',
+        },
+        {
+          id: 'ev-2',
+          timestamp: '2026-12-16T10:04:05.000Z',
+          kind: 'tool',
+          text: 'read_file src/auth/oauth.ts',
+        },
+        {
+          id: 'ev-3',
+          timestamp: '2026-12-16T10:04:10.000Z',
+          kind: 'edit',
+          text: 'apply_patch src/auth/oauth.ts',
+        },
+        {
+          id: 'ev-4',
+          timestamp: '2026-12-16T10:04:15.000Z',
+          kind: 'status',
+          text: 'Running unit tests',
+        },
+      ],
+    };
+
+    const { lastFrame, stdin } = renderPanel({
+      snapshot: createSnapshot({ members }),
+      terminalRows: 28,
+    });
+    await wait(20);
+
+    // Press Enter on first worker (researcher)
+    stdin.write('\r');
+    await wait(20);
+    const output = stripAnsi(lastFrame() ?? '');
+
+    expect(output).toContain('Live Activity (4)');
+    expect(output).toContain('… [10:04:01] Analyzing OAuth callback state');
+    expect(output).toContain('⚙ [10:04:05] read_file src/auth/oauth.ts');
+    expect(output).toContain('✎ [10:04:10] apply_patch src/auth/oauth.ts');
+    expect(output).toContain('• [10:04:15] Running unit tests');
+    expect(output).toContain('Recent posts (3)');
+
+    // Live Activity appears above Recent posts
+    expect(output.indexOf('Live Activity (4)')).toBeLessThan(output.indexOf('Recent posts (3)'));
   });
 });

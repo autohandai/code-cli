@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { randomUUID } from 'node:crypto';
 import { AgentRegistry, type AgentDefinition } from '../agents/AgentRegistry.js';
 import { SubAgent, type RunScopedTool, type SubAgentProgress } from '../agents/SubAgent.js';
 import type { ActionExecutor } from '../actionExecutor.js';
@@ -17,12 +18,17 @@ import type {
   ProviderName,
   ToolActionOutcome,
 } from '../../types.js';
+import { buildZitSessionInstructions } from '../../utils/sessionZit.js';
 import { SWARM_POST_TOOL_DEFINITION, SWARM_TOOL_DEFINITION } from './swarmTool.js';
 import type {
   SwarmActionInput,
   SwarmActionName,
   SwarmActionResult,
   SwarmBoardPost,
+  SwarmPlan,
+  SwarmPlanThread,
+  SwarmWorkerEvent,
+  SwarmWorkerEventKind,
   SwarmWorkerRecord,
   SwarmWorkspaceMode,
 } from './types.js';
@@ -30,6 +36,7 @@ import type {
 const MAX_WORKER_HISTORY_MESSAGES = 200;
 const MAX_HISTORY_PROMPT_MESSAGES = 40;
 const MAX_HISTORY_ENTRY_CHARS = 1_500;
+const EDIT_TOOL_PATTERN = /^(write|edit|patch|delete|rename|replace|multi_edit|apply_patch)/i;
 
 const VALID_SWARM_ACTIONS = new Set<SwarmActionName>([
   'status',
@@ -38,12 +45,14 @@ const VALID_SWARM_ACTIONS = new Set<SwarmActionName>([
   'model',
   'kill',
   'title',
+  'plan',
 ]);
 
 const VALID_WORKSPACE_MODES = new Set<SwarmWorkspaceMode>([
   'inherit',
   'share',
   'branch',
+  'zit',
 ]);
 
 export interface SwarmWorkerTurnInput {
@@ -55,6 +64,7 @@ export interface SwarmWorkerTurnInput {
   executeSwarmAction: (input: SwarmActionInput, caller: string) => Promise<SwarmActionResult>;
   postToBoard: (author: string, body: string) => SwarmBoardPost;
   onProgress?: (activity: string) => void;
+  onWorkerEvent?: (event: SwarmWorkerEvent) => void;
 }
 
 export interface SwarmWorkerTurnResult {
@@ -121,9 +131,9 @@ function serializeHistoryForPrompt(history: readonly LLMMessage[]): string {
   ].join('\n');
 }
 
-function buildSwarmWorkerSystemPrompt(
+export function buildSwarmWorkerSystemPrompt(
   basePrompt: string,
-  input: SwarmWorkerTurnInput,
+  input: Pick<SwarmWorkerTurnInput, 'worker' | 'swarmTitle'>,
 ): string {
   const { worker, swarmTitle } = input;
   const ownerMention = worker.addedBy === 'coordinator'
@@ -148,6 +158,7 @@ function buildSwarmWorkerSystemPrompt(
       '- If you need dedicated sub-workers for parallel tasks, call `swarm({ action: "add", name: "...", brief: "..." })`. You may manage (`model`, `kill`) only yourself or helpers you added.',
       '- Keep board posts concise, factual, and grounded in verified tool output.',
     ].join('\n'),
+    worker.zitInfo ? buildZitSessionInstructions(worker.zitInfo) : '',
     serializeHistoryForPrompt(worker.conversationHistory),
   ].filter(Boolean);
 
@@ -176,10 +187,65 @@ function formatMentionsTask(input: SwarmWorkerTurnInput): string {
   return parts.join('\n');
 }
 
+function parseSwarmPlan(raw: unknown): SwarmPlan | undefined {
+  if (!raw || typeof raw !== 'object') {
+    return undefined;
+  }
+  const obj = raw as Record<string, unknown>;
+  const goalRaw = obj.goal;
+  if (!goalRaw || typeof goalRaw !== 'object') {
+    return undefined;
+  }
+  const goalObj = goalRaw as Record<string, unknown>;
+  if (typeof goalObj.title !== 'string' || typeof goalObj.line !== 'string') {
+    return undefined;
+  }
+  const tasksRaw = obj.tasks;
+  if (!tasksRaw || typeof tasksRaw !== 'object' || Array.isArray(tasksRaw)) {
+    return undefined;
+  }
+  const tasks: Record<string, string> = {};
+  for (const [key, value] of Object.entries(tasksRaw as Record<string, unknown>)) {
+    if (typeof value === 'string') {
+      tasks[key] = value;
+    }
+  }
+  if (!Array.isArray(obj.threads)) {
+    return undefined;
+  }
+  const threads: SwarmPlanThread[] = [];
+  for (const item of obj.threads) {
+    if (!item || typeof item !== 'object') {
+      return undefined;
+    }
+    const threadObj = item as Record<string, unknown>;
+    if (
+      typeof threadObj.id !== 'string'
+      || typeof threadObj.title !== 'string'
+      || typeof threadObj.goal !== 'string'
+      || !Array.isArray(threadObj.tasks)
+      || !threadObj.tasks.every((t) => typeof t === 'string')
+    ) {
+      return undefined;
+    }
+    threads.push({
+      id: threadObj.id,
+      title: threadObj.title,
+      goal: threadObj.goal,
+      tasks: [...(threadObj.tasks as string[])],
+    });
+  }
+  return {
+    goal: { title: goalObj.title, line: goalObj.line },
+    tasks,
+    threads,
+  };
+}
+
 function parseSwarmActionArgs(args: Record<string, unknown>): SwarmActionInput | string {
   const rawAction = args.action;
   if (typeof rawAction !== 'string' || !VALID_SWARM_ACTIONS.has(rawAction as SwarmActionName)) {
-    return 'swarm requires a valid action: status, models, add, model, kill, or title.';
+    return 'swarm requires a valid action: status, models, add, model, kill, title, or plan.';
   }
 
   const parsed: SwarmActionInput = {
@@ -198,6 +264,12 @@ function parseSwarmActionArgs(args: Record<string, unknown>): SwarmActionInput |
   }
   if (typeof args.all === 'boolean') parsed.all = args.all;
   if (typeof args.title === 'string') parsed.title = args.title;
+  if (args.plan !== undefined) {
+    const plan = parseSwarmPlan(args.plan);
+    if (plan) {
+      parsed.plan = plan;
+    }
+  }
   return parsed;
 }
 
@@ -211,11 +283,38 @@ function formatProgressActivity(progress: SubAgentProgress): string {
   return progress.status;
 }
 
+export function mapSubAgentProgressToWorkerEvent(progress: SubAgentProgress): SwarmWorkerEvent {
+  let kind: SwarmWorkerEventKind = 'status';
+  let text: string = progress.status;
+
+  if (progress.status === 'tool') {
+    const toolName = progress.tool ?? 'tool';
+    kind = EDIT_TOOL_PATTERN.test(toolName) ? 'edit' : 'tool';
+    text = `running ${toolName}`;
+  } else if (progress.status === 'thinking') {
+    kind = 'thinking';
+    text = progress.text?.trim().slice(0, 120) || 'thinking';
+  } else if (progress.status === 'assistant') {
+    kind = 'status';
+    text = progress.text?.trim().slice(0, 120) || 'responding';
+  } else if (progress.status === 'instruction') {
+    kind = 'status';
+    text = progress.text?.trim().slice(0, 120) || 'received instruction';
+  }
+
+  return {
+    id: randomUUID(),
+    timestamp: new Date().toISOString(),
+    kind,
+    text,
+  };
+}
+
 export function createDefaultSwarmWorkerExecutor(
   deps: DefaultSwarmWorkerExecutorDeps,
 ): SwarmWorkerExecutor {
   return async (input: SwarmWorkerTurnInput): Promise<SwarmWorkerTurnResult> => {
-    const { worker, signal, executeSwarmAction, postToBoard, onProgress } = input;
+    const { worker, signal, executeSwarmAction, postToBoard, onProgress, onWorkerEvent } = input;
     signal.throwIfAborted();
 
     let postedToBoard = false;
@@ -282,6 +381,7 @@ export function createDefaultSwarmWorkerExecutor(
       runTools,
       onProgress: (progress) => {
         onProgress?.(formatProgressActivity(progress));
+        onWorkerEvent?.(mapSubAgentProgressToWorkerEvent(progress));
       },
     });
 

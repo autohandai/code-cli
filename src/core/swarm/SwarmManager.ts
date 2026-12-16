@@ -18,25 +18,46 @@ import {
   prepareCoordinatedSessionWorktree,
   type SessionWorktreeInfo,
 } from '../../utils/sessionWorktree.js';
+import {
+  finishSessionZit,
+  prepareSessionZit,
+  type SessionZitInfo,
+  type SessionZitRecordResult,
+} from '../../utils/sessionZit.js';
+import { SwarmStore, serializeWorkerForRoster } from './SwarmStore.js';
+import {
+  diffSwarmWorker,
+  mergeSwarmWorker,
+  type MergeSwarmWorkerOptions,
+} from './SwarmWorktreeLanding.js';
 import type { SwarmWorkerExecutor } from './SwarmWorkerRunner.js';
 import {
   MAX_SWARM_BOARD_POSTS,
+  MAX_SWARM_WORKER_EVENTS,
   parseSwarmMentions,
   validateSwarmWorkerName,
   type SwarmActionInput,
   type SwarmActionResult,
   type SwarmBoardPost,
   type SwarmBoardPostKind,
+  type SwarmBudgetConfig,
+  type SwarmDiffResult,
   type SwarmMemberSnapshot,
+  type SwarmMergeResult,
   type SwarmModelChoice,
   type SwarmPlan,
   type SwarmSnapshot,
+  type SwarmWatchdogConfig,
+  type SwarmWorkerEvent,
   type SwarmWorkerRecord,
   type SwarmWorkspaceMode,
 } from './types.js';
 
 const MAX_PENDING_MENTIONS = 100;
 const MAX_WORKER_HISTORY_MESSAGES = 200;
+const DEFAULT_WATCHDOG_STALL_TIMEOUT_MS = 120_000;
+const DEFAULT_WATCHDOG_DEADLOCK_TIMEOUT_MS = 180_000;
+const DEFAULT_WATCHDOG_CHECK_INTERVAL_MS = 15_000;
 
 export interface SwarmWorkspaceProvisionInput {
   name: string;
@@ -50,12 +71,37 @@ export interface SwarmWorkspaceProvisionResult {
   worktreeInfo?: SessionWorktreeInfo;
 }
 
+export interface SwarmZitProvisionInput {
+  name: string;
+  cwd: string;
+  intent: string;
+}
+
+export interface SwarmFallbackModelConfig {
+  provider?: string;
+  model: string;
+}
+
 export interface SwarmManagerOptions {
   workspaceRoot: string;
   coordinatorProvider: string;
   coordinatorModel: string;
   config?: LoadedConfig;
   workerExecutor: SwarmWorkerExecutor;
+  sessionDir?: string;
+  store?: SwarmStore;
+  preferZit?: boolean;
+  provisionZitWorkspace?: (
+    input: SwarmZitProvisionInput,
+  ) => SessionZitInfo | Promise<SessionZitInfo>;
+  finishZitWorkspace?: (
+    info: SessionZitInfo,
+    summary?: string,
+  ) => SessionZitRecordResult | Promise<SessionZitRecordResult>;
+  watchdog?: SwarmWatchdogConfig;
+  fallbackModel?: SwarmFallbackModelConfig;
+  budget?: SwarmBudgetConfig;
+  estimateCostUsd?: (provider: string, model: string, tokens: number) => number;
   agentRunStore?: Pick<
     AgentRunStore,
     'start' | 'progress' | 'finish' | 'registerMessage' | 'registerCancel'
@@ -69,6 +115,44 @@ export interface SwarmManagerOptions {
   cleanupWorkspace?: (info: SessionWorktreeInfo) => Promise<string | void>;
   listModels?: (options: { all: boolean; provider: string }) => SwarmModelChoice[];
   now?: () => number;
+}
+
+export function isQuotaOrRateLimitError(err: unknown): boolean {
+  if (!err) return false;
+  if (typeof err === 'object') {
+    const record = err as Record<string, unknown>;
+    if (record.status === 429 || record.statusCode === 429 || record.code === 429) {
+      return true;
+    }
+    if (
+      typeof record.code === 'string'
+      && /rate[\s_-]?limit|resource_exhausted|quota|429/i.test(record.code)
+    ) {
+      return true;
+    }
+  }
+  const message = err instanceof Error ? err.message : String(err);
+  return /\b429\b|rate[\s_-]?limit|quota|too many requests|resource_exhausted|overloaded/i.test(
+    message,
+  );
+}
+
+export function defaultEstimateCostUsd(
+  _provider: string,
+  model: string,
+  tokens: number,
+): number {
+  const safeTokens = Math.max(0, tokens);
+  const lower = model.toLowerCase();
+  let usdPerMillion = 3;
+  if (/opus|\bo1\b|\bo3\b|\bpro\b/.test(lower)) {
+    usdPerMillion = 15;
+  } else if (/sonnet|gpt-4o|gpt-5/.test(lower)) {
+    usdPerMillion = 5;
+  } else if (/haiku|mini|flash|nano|lite/.test(lower)) {
+    usdPerMillion = 0.5;
+  }
+  return (safeTokens / 1_000_000) * usdPerMillion;
 }
 
 function escapeRegExp(value: string): string {
@@ -143,6 +227,13 @@ async function defaultProvisionWorkspace(
   }
 }
 
+function defaultProvisionZitWorkspace(input: SwarmZitProvisionInput): SessionZitInfo {
+  return prepareSessionZit({
+    cwd: input.cwd,
+    zit: input.intent,
+  });
+}
+
 export class SwarmManager {
   private active = false;
   private id = '';
@@ -153,23 +244,46 @@ export class SwarmManager {
   private readonly board: SwarmBoardPost[] = [];
   private boardSeq = 0;
   private plan: SwarmPlan | undefined;
+  private budget: SwarmBudgetConfig | undefined;
   private updatedAt: number;
+  private lastBoardActivityAt: number;
+  private lastNonSystemBoardSeq = 0;
+  private lastDeadlockNudgeSeq = -1;
   private readonly listeners = new Set<(snapshot: SwarmSnapshot) => void>();
   private readonly activeTurns = new Set<Promise<void>>();
   private readonly runCleanups = new Map<string, Array<() => void>>();
+  private readonly nudgedStalledWorkers = new Map<string, number>();
+  private watchdogTimer: ReturnType<typeof setInterval> | null = null;
   private readonly now: () => number;
+  private readonly store: SwarmStore | undefined;
+  private readonly preferZit: boolean;
   private readonly provisionWorkspace: (
     input: SwarmWorkspaceProvisionInput,
   ) => Promise<SwarmWorkspaceProvisionResult>;
   private readonly cleanupWorkspace: (info: SessionWorktreeInfo) => Promise<string | void>;
+  private readonly provisionZitWorkspace: (
+    input: SwarmZitProvisionInput,
+  ) => SessionZitInfo | Promise<SessionZitInfo>;
+  private readonly finishZitWorkspace: (
+    info: SessionZitInfo,
+    summary?: string,
+  ) => SessionZitRecordResult | Promise<SessionZitRecordResult>;
+  private readonly estimateCostUsd: (provider: string, model: string, tokens: number) => number;
 
   constructor(private readonly options: SwarmManagerOptions) {
     this.coordinatorProvider = options.coordinatorProvider;
     this.coordinatorModel = options.coordinatorModel;
     this.now = options.now ?? Date.now;
     this.updatedAt = this.now();
+    this.lastBoardActivityAt = this.updatedAt;
+    this.store = options.store ?? (options.sessionDir ? new SwarmStore(options.sessionDir) : undefined);
+    this.preferZit = Boolean(options.preferZit);
+    this.budget = options.budget ? { ...options.budget } : undefined;
     this.provisionWorkspace = options.provisionWorkspace ?? defaultProvisionWorkspace;
     this.cleanupWorkspace = options.cleanupWorkspace ?? cleanupSessionWorktree;
+    this.provisionZitWorkspace = options.provisionZitWorkspace ?? defaultProvisionZitWorkspace;
+    this.finishZitWorkspace = options.finishZitWorkspace ?? finishSessionZit;
+    this.estimateCostUsd = options.estimateCostUsd ?? defaultEstimateCostUsd;
   }
 
   public isActive(): boolean {
@@ -181,6 +295,7 @@ export class SwarmManager {
       const nextTitle = options?.title?.trim();
       if (nextTitle) {
         this.title = nextTitle;
+        this.persistRoster();
         this.notify();
       }
       return this.getSnapshot();
@@ -193,11 +308,68 @@ export class SwarmManager {
     this.board.length = 0;
     this.boardSeq = 0;
     this.plan = undefined;
+    this.lastBoardActivityAt = this.now();
+    this.lastNonSystemBoardSeq = 0;
+    this.lastDeadlockNudgeSeq = -1;
+    this.nudgedStalledWorkers.clear();
+    void this.store?.clear();
+    this.persistRoster();
+    this.maybeStartWatchdog();
     this.notify();
     return this.getSnapshot();
   }
 
+  public async restore(): Promise<boolean> {
+    if (!this.store) {
+      return false;
+    }
+    const saved = await this.store.restore(this.options.workspaceRoot);
+    if (!saved) {
+      return false;
+    }
+
+    this.stopWatchdog();
+    this.active = true;
+    this.id = saved.id;
+    this.title = saved.title;
+    this.coordinatorProvider = saved.coordinatorProvider;
+    this.coordinatorModel = saved.coordinatorModel;
+    this.boardSeq = saved.boardSeq;
+    this.budget = saved.budget ? { ...saved.budget } : this.budget;
+    this.plan = saved.plan
+      ? {
+          goal: { ...saved.plan.goal },
+          tasks: { ...saved.plan.tasks },
+          threads: saved.plan.threads.map((t) => ({ ...t, tasks: [...t.tasks] })),
+        }
+      : undefined;
+
+    this.board.length = 0;
+    for (const post of saved.board.slice(-MAX_SWARM_BOARD_POSTS)) {
+      this.board.push({ ...post, mentions: [...post.mentions] });
+    }
+
+    this.members.clear();
+    for (const member of saved.members) {
+      this.members.set(member.name, member);
+      if (member.state !== 'killed') {
+        this.registerAgentRun(member, `Restored swarm worker ${member.name}`);
+      }
+    }
+
+    this.lastBoardActivityAt = this.now();
+    const lastNonSystem = [...this.board].reverse().find((p) => p.kind !== 'system');
+    this.lastNonSystemBoardSeq = lastNonSystem?.seq ?? 0;
+    this.lastDeadlockNudgeSeq = -1;
+    this.nudgedStalledWorkers.clear();
+    this.maybeStartWatchdog();
+    this.notify();
+    return true;
+  }
+
   public async shutdown(): Promise<void> {
+    this.stopWatchdog();
+
     if (!this.active && this.members.size === 0) {
       this.listeners.clear();
       return;
@@ -205,6 +377,7 @@ export class SwarmManager {
 
     this.active = false;
     const worktreesToClean: SessionWorktreeInfo[] = [];
+    const zitToClean: SessionZitInfo[] = [];
 
     for (const member of this.members.values()) {
       if (member.activeAbortController) {
@@ -224,6 +397,10 @@ export class SwarmManager {
         worktreesToClean.push(member.worktreeInfo);
         member.worktreeInfo = undefined;
       }
+      if (member.zitInfo) {
+        zitToClean.push(member.zitInfo);
+        member.zitInfo = undefined;
+      }
     }
 
     if (this.activeTurns.size > 0) {
@@ -234,17 +411,31 @@ export class SwarmManager {
       await Promise.allSettled(worktreesToClean.map((info) => this.cleanupWorkspace(info)));
     }
 
+    if (zitToClean.length > 0) {
+      await Promise.allSettled(
+        zitToClean.map((info) =>
+          Promise.resolve(this.finishZitWorkspace(info, 'Swarm shut down')).catch(() => undefined),
+        ),
+      );
+    }
+
     this.members.clear();
     this.board.length = 0;
     this.boardSeq = 0;
     this.plan = undefined;
+    this.nudgedStalledWorkers.clear();
     this.notify();
     this.listeners.clear();
   }
 
   public getSnapshot(): SwarmSnapshot {
     const members: SwarmMemberSnapshot[] = [];
+    let totalTokensUsed = 0;
+    let totalCostUsd = 0;
+
     for (const member of this.members.values()) {
+      totalTokensUsed += member.tokensUsed;
+      totalCostUsd += member.costUsd;
       members.push({
         name: member.name,
         addedBy: member.addedBy,
@@ -256,13 +447,19 @@ export class SwarmManager {
         runId: member.runId,
         turnsCompleted: member.turnsCompleted,
         tokensUsed: member.tokensUsed,
+        costUsd: member.costUsd,
         pendingMentions: member.pendingMentions.length,
+        liveEvents: member.liveEvents.map((e) => ({ ...e })),
+        ...(member.budgetExceeded ? { budgetExceeded: true } : {}),
+        ...(member.zitInfo ? { zitWorkspaceId: member.zitInfo.workspaceId } : {}),
         ...(member.lastActivity !== undefined ? { lastActivity: member.lastActivity } : {}),
         ...(member.lastError !== undefined ? { lastError: member.lastError } : {}),
         createdAt: member.createdAt,
         updatedAt: member.updatedAt,
       });
     }
+
+    const swarmBudgetExceeded = this.isSwarmBudgetExceeded(totalTokensUsed, totalCostUsd);
 
     return {
       active: this.active,
@@ -284,6 +481,11 @@ export class SwarmManager {
             },
           }
         : {}),
+      totalTokensUsed,
+      totalCostUsd,
+      ...(this.budget ? { budget: { ...this.budget } } : {}),
+      ...(swarmBudgetExceeded ? { budgetExceeded: true } : {}),
+      ...(this.preferZit ? { defaultZit: true } : {}),
       updatedAt: this.updatedAt,
     };
   }
@@ -301,7 +503,227 @@ export class SwarmManager {
       tasks: { ...plan.tasks },
       threads: plan.threads.map((thread) => ({ ...thread, tasks: [...thread.tasks] })),
     };
+    void this.store?.savePlan(this.plan);
     this.notify();
+  }
+
+  public setBudget(budget: SwarmBudgetConfig | undefined): void {
+    this.budget = budget ? { ...budget } : undefined;
+    for (const member of this.members.values()) {
+      member.budgetExceeded = Boolean(this.checkBudgetExceeded(member));
+    }
+    this.persistRoster();
+    this.notify();
+  }
+
+  public recordWorkerEvent(
+    name: string,
+    event: Omit<SwarmWorkerEvent, 'id' | 'timestamp'> & { id?: string; timestamp?: string },
+  ): void {
+    const member = this.members.get(name);
+    if (!member || member.state === 'killed') {
+      return;
+    }
+    const nowMs = this.now();
+    const fullEvent: SwarmWorkerEvent = {
+      id: event.id ?? randomUUID(),
+      timestamp: event.timestamp ?? new Date(nowMs).toISOString(),
+      kind: event.kind,
+      text: event.text,
+    };
+    pushBounded(member.liveEvents, fullEvent, MAX_SWARM_WORKER_EVENTS);
+    member.lastProgressAt = nowMs;
+    member.lastActivity = fullEvent.text;
+    member.updatedAt = new Date(nowMs).toISOString();
+    this.nudgedStalledWorkers.delete(name);
+    this.notify();
+  }
+
+  public startWatchdog(): void {
+    if (this.watchdogTimer !== null) {
+      return;
+    }
+    const intervalMs =
+      this.options.watchdog?.checkIntervalMs ?? DEFAULT_WATCHDOG_CHECK_INTERVAL_MS;
+    const safeInterval = Math.max(10, intervalMs);
+    this.watchdogTimer = setInterval(() => {
+      this.runWatchdogCheck();
+    }, safeInterval);
+    this.watchdogTimer.unref?.();
+  }
+
+  public stopWatchdog(): void {
+    if (this.watchdogTimer !== null) {
+      clearInterval(this.watchdogTimer);
+      this.watchdogTimer = null;
+    }
+  }
+
+  public runWatchdogCheck(): void {
+    if (!this.active) {
+      return;
+    }
+
+    const nowMs = this.now();
+    const stallTimeoutMs =
+      this.options.watchdog?.stallTimeoutMs ?? DEFAULT_WATCHDOG_STALL_TIMEOUT_MS;
+    const deadlockTimeoutMs =
+      this.options.watchdog?.deadlockTimeoutMs ?? DEFAULT_WATCHDOG_DEADLOCK_TIMEOUT_MS;
+
+    let anyWorking = false;
+    const waitingWithPending: SwarmWorkerRecord[] = [];
+    const waitingMembers: SwarmWorkerRecord[] = [];
+
+    for (const member of this.members.values()) {
+      if (member.state === 'working') {
+        anyWorking = true;
+        const elapsed = nowMs - member.lastProgressAt;
+        if (elapsed >= stallTimeoutMs) {
+          const lastNudgedProgress = this.nudgedStalledWorkers.get(member.name);
+          if (lastNudgedProgress !== member.lastProgressAt) {
+            this.nudgedStalledWorkers.set(member.name, member.lastProgressAt);
+            const elapsedSec = Math.max(1, Math.round(elapsed / 1000));
+            this.post(
+              'system',
+              `Watchdog: @${member.name} has made no progress for ${elapsedSec}s. @coordinator please check or intervene.`,
+              'system',
+            );
+          }
+        } else {
+          this.nudgedStalledWorkers.delete(member.name);
+        }
+      } else {
+        this.nudgedStalledWorkers.delete(member.name);
+        if (member.state === 'waiting') {
+          waitingMembers.push(member);
+          if (member.pendingMentions.length > 0) {
+            waitingWithPending.push(member);
+          }
+        }
+      }
+    }
+
+    if (anyWorking || waitingMembers.length === 0) {
+      return;
+    }
+
+    const hasPendingStuck = waitingWithPending.some(
+      (member) => nowMs - member.lastProgressAt >= deadlockTimeoutMs,
+    );
+    const hasUnacknowledgedWork =
+      this.lastNonSystemBoardSeq > 0
+      && nowMs - this.lastBoardActivityAt >= deadlockTimeoutMs;
+
+    if (
+      (hasPendingStuck || hasUnacknowledgedWork)
+      && this.lastDeadlockNudgeSeq !== this.lastNonSystemBoardSeq
+    ) {
+      this.lastDeadlockNudgeSeq = this.lastNonSystemBoardSeq;
+      const elapsedSec = Math.max(
+        1,
+        Math.round((nowMs - this.lastBoardActivityAt) / 1000),
+      );
+      const names = waitingMembers.map((m) => `@${m.name}`).join(', ');
+      this.post(
+        'system',
+        `Watchdog: possible swarm deadlock detected — no active workers for ${elapsedSec}s while ${names} are waiting. @coordinator please review.`,
+        'system',
+      );
+    }
+  }
+
+  public async diffWorker(name?: string): Promise<SwarmDiffResult[]> {
+    if (!this.active) {
+      throw new Error('No active swarm. Start a swarm first.');
+    }
+
+    if (name !== undefined) {
+      const targetName = name.trim();
+      const member = this.members.get(targetName);
+      if (!member) {
+        throw new Error(`Worker "${targetName}" not found.`);
+      }
+      return [await diffSwarmWorker(member)];
+    }
+
+    const isolated = [...this.members.values()].filter(
+      (member) => member.state !== 'killed' && member.workspaceMode !== 'inherit',
+    );
+    const results: SwarmDiffResult[] = [];
+    for (const member of isolated) {
+      results.push(await diffSwarmWorker(member));
+    }
+    return results;
+  }
+
+  public async mergeWorker(
+    name: string,
+    options?: {
+      testCommand?: string;
+      killAfter?: boolean;
+      runTest?: MergeSwarmWorkerOptions['runTest'];
+      summary?: string;
+    },
+  ): Promise<SwarmMergeResult> {
+    if (!this.active) {
+      return {
+        ok: false,
+        worker: name,
+        merged: false,
+        backend: 'worktree',
+        summary: 'No active swarm. Start a swarm first.',
+      };
+    }
+
+    const member = this.members.get(name.trim());
+    if (!member) {
+      return {
+        ok: false,
+        worker: name,
+        merged: false,
+        backend: 'worktree',
+        summary: `Worker "${name}" not found.`,
+      };
+    }
+
+    if (member.state === 'working') {
+      return {
+        ok: false,
+        worker: member.name,
+        merged: false,
+        backend: member.zitInfo || member.workspaceMode === 'zit' ? 'zit' : 'worktree',
+        summary: `Worker "${member.name}" is currently working. Wait until it finishes before merging.`,
+      };
+    }
+
+    const result = await mergeSwarmWorker(member, this.options.workspaceRoot, {
+      testCommand: options?.testCommand,
+      runTest: options?.runTest,
+      finishZit: this.finishZitWorkspace,
+      summary: options?.summary,
+    });
+
+    if (result.conflicts && result.conflicts.length > 0) {
+      this.post(
+        'system',
+        `@coordinator @${member.name} Merge conflict landing ${member.name}: ${result.conflicts.join(', ')}`,
+        'system',
+      );
+    }
+
+    if (result.ok) {
+      if (result.backend === 'zit') {
+        member.zitInfo = undefined;
+      }
+      if (options?.killAfter !== false && member.state !== 'killed') {
+        await this.executeAction({ action: 'kill', name: member.name }, 'coordinator');
+      } else {
+        this.persistRoster();
+        this.notify();
+      }
+    }
+
+    return result;
   }
 
   public stopWorker(name: string): boolean {
@@ -311,6 +733,7 @@ export class SwarmManager {
     }
     member.state = 'stopped';
     member.updatedAt = this.nowIso();
+    this.persistRoster();
     this.notify();
     return true;
   }
@@ -338,9 +761,21 @@ export class SwarmManager {
       kind,
     };
     pushBounded(this.board, post, MAX_SWARM_BOARD_POSTS);
+    if (kind !== 'system') {
+      this.lastBoardActivityAt = this.now();
+      this.lastNonSystemBoardSeq = post.seq;
+    }
+    void this.store?.appendBoardPost(post);
     this.notify();
 
-    if (!this.active || kind === 'system') {
+    if (!this.active) {
+      return post;
+    }
+
+    if (kind === 'system') {
+      if (mentions.includes('coordinator')) {
+        this.options.onCoordinatorNotification?.(post);
+      }
       return post;
     }
 
@@ -402,6 +837,8 @@ export class SwarmManager {
         return this.handleKill(input, caller);
       case 'title':
         return this.handleTitle(input, caller);
+      case 'plan':
+        return this.handlePlan(input, caller);
       default:
         return {
           ok: false,
@@ -533,18 +970,32 @@ export class SwarmManager {
       ? this.resolveModelSelection(input.model.trim(), defaultProvider)
       : { provider: defaultProvider, model: defaultModel };
 
-    const workspaceMode: SwarmWorkspaceMode = input.workspace ?? 'inherit';
+    const requestedWorkspaceMode: SwarmWorkspaceMode = input.workspace ?? 'inherit';
+    const useZit =
+      requestedWorkspaceMode === 'zit'
+      || (this.preferZit && (requestedWorkspaceMode === 'share' || requestedWorkspaceMode === 'branch'));
+    const effectiveWorkspaceMode: SwarmWorkspaceMode = useZit ? 'zit' : requestedWorkspaceMode;
     const callerWorkspacePath = callerMember?.workspacePath ?? this.options.workspaceRoot;
 
     const created: SwarmWorkerRecord[] = [];
     for (const spec of specs) {
       let workspacePath = callerWorkspacePath;
       let worktreeInfo: SessionWorktreeInfo | undefined;
+      let zitInfo: SessionZitInfo | undefined;
 
-      if (workspaceMode === 'share' || workspaceMode === 'branch') {
+      if (useZit) {
+        zitInfo = await Promise.resolve(
+          this.provisionZitWorkspace({
+            name: spec.name,
+            cwd: callerWorkspacePath,
+            intent: spec.brief || spec.name,
+          }),
+        );
+        workspacePath = zitInfo.workspacePath;
+      } else if (effectiveWorkspaceMode === 'share' || effectiveWorkspaceMode === 'branch') {
         const provisioned = await this.provisionWorkspace({
           name: spec.name,
-          mode: workspaceMode,
+          mode: effectiveWorkspaceMode,
           cwd: callerWorkspacePath,
           swarmId: this.id,
         });
@@ -552,31 +1003,40 @@ export class SwarmManager {
         worktreeInfo = provisioned.worktreeInfo;
       }
 
-      const timestamp = this.nowIso();
+      const nowMs = this.now();
+      const timestamp = new Date(nowMs).toISOString();
       const record: SwarmWorkerRecord = {
         name: spec.name,
         addedBy: caller,
         provider: resolvedModel.provider,
         model: resolvedModel.model,
         state: 'waiting',
-        workspaceMode,
+        workspaceMode: effectiveWorkspaceMode,
         workspacePath,
         ...(worktreeInfo ? { worktreeInfo } : {}),
+        ...(zitInfo ? { zitInfo } : {}),
         runId: randomUUID(),
         conversationHistory: cloneHistory(forkedHistory),
         pendingMentions: [],
         activeAbortController: null,
         turnsCompleted: 0,
         tokensUsed: 0,
+        costUsd: 0,
+        lastProgressAt: nowMs,
+        liveEvents: [],
         createdAt: timestamp,
         updatedAt: timestamp,
       };
 
       this.members.set(record.name, record);
       this.registerAgentRun(record, spec.brief || `Swarm worker ${record.name}`);
+      if (record.conversationHistory.length > 0) {
+        void this.store?.saveWorkerHistory(record.name, record.conversationHistory);
+      }
       created.push(record);
     }
 
+    this.persistRoster();
     this.notify();
 
     for (let i = 0; i < created.length; i += 1) {
@@ -591,12 +1051,12 @@ export class SwarmManager {
     return {
       ok: true,
       action: 'add',
-      summary: `Added ${names.join(', ')} (${resolvedModel.provider}/${resolvedModel.model}, workspace=${workspaceMode}).`,
+      summary: `Added ${names.join(', ')} (${resolvedModel.provider}/${resolvedModel.model}, workspace=${effectiveWorkspaceMode}).`,
       data: {
         names,
         provider: resolvedModel.provider,
         model: resolvedModel.model,
-        workspaceMode,
+        workspaceMode: effectiveWorkspaceMode,
       },
     };
   }
@@ -617,6 +1077,7 @@ export class SwarmManager {
       this.coordinatorProvider = resolved.provider;
       this.coordinatorModel = resolved.model;
       await this.options.onCoordinatorModelChange?.(resolved.provider, resolved.model);
+      this.persistRoster();
       this.post(
         'system',
         `Coordinator switched model to ${resolved.provider}/${resolved.model}.`,
@@ -722,6 +1183,7 @@ export class SwarmManager {
       switchedNames.push(member.name);
     }
 
+    this.persistRoster();
     this.post(
       'system',
       `Switched ${switchedNames.join(', ')} to ${lastResolved.provider}/${lastResolved.model}.`,
@@ -798,7 +1260,17 @@ export class SwarmManager {
       await this.cleanupWorkspace(worktreeInfo);
     }
 
+    if (member.zitInfo) {
+      const zitInfo = member.zitInfo;
+      member.zitInfo = undefined;
+      await Promise.resolve(this.finishZitWorkspace(zitInfo, 'Swarm worker killed')).catch(
+        () => undefined,
+      );
+    }
+
+    this.nudgedStalledWorkers.delete(member.name);
     this.finishAgentRun(member.runId, 'cancelled', `Killed by ${caller}`);
+    this.persistRoster();
     this.post('system', `Worker ${member.name} was killed by ${caller}.`, 'system');
 
     return {
@@ -824,6 +1296,7 @@ export class SwarmManager {
     }
 
     this.title = nextTitle;
+    this.persistRoster();
     this.notify();
 
     return {
@@ -831,6 +1304,43 @@ export class SwarmManager {
       action: 'title',
       summary: `Updated swarm title to "${this.title}".`,
       data: { title: this.title },
+    };
+  }
+
+  private handlePlan(input: SwarmActionInput, caller: string): SwarmActionResult {
+    if (caller !== 'coordinator') {
+      return {
+        ok: false,
+        action: 'plan',
+        summary: 'Permission denied: only the coordinator can update the swarm plan.',
+      };
+    }
+
+    const plan = input.plan;
+    if (
+      !plan
+      || !plan.goal
+      || typeof plan.goal.title !== 'string'
+      || typeof plan.goal.line !== 'string'
+      || !plan.tasks
+      || typeof plan.tasks !== 'object'
+      || !Array.isArray(plan.threads)
+    ) {
+      return {
+        ok: false,
+        action: 'plan',
+        summary: 'A valid plan with goal, tasks, and threads is required.',
+      };
+    }
+
+    this.setPlan(plan);
+    const taskCount = Object.keys(this.plan!.tasks).length;
+    const threadCount = this.plan!.threads.length;
+    return {
+      ok: true,
+      action: 'plan',
+      summary: `Updated swarm plan "${this.plan!.goal.title}" (${taskCount} task(s), ${threadCount} thread(s)).`,
+      data: { plan: this.plan },
     };
   }
 
@@ -912,6 +1422,10 @@ export class SwarmManager {
       return;
     }
 
+    if (this.enforceBudgetForWorker(member)) {
+      return;
+    }
+
     const turnPromise = this.runWorkerLoop(member).finally(() => {
       this.activeTurns.delete(turnPromise);
     });
@@ -924,74 +1438,118 @@ export class SwarmManager {
       && member.state !== 'killed'
       && member.pendingMentions.length > 0
     ) {
+      if (this.enforceBudgetForWorker(member)) {
+        break;
+      }
+
       const batch = member.pendingMentions.splice(0);
       const controller = new AbortController();
       member.activeAbortController = controller;
       member.state = 'working';
       member.lastError = undefined;
       member.lastActivity = 'working';
+      member.lastProgressAt = this.now();
       member.updatedAt = this.nowIso();
+      this.nudgedStalledWorkers.delete(member.name);
       this.options.agentRunStore?.progress(member.runId, {
         status: 'running',
         activity: 'working',
       });
       this.notify();
 
-      try {
-        const result = await this.options.workerExecutor({
-          worker: member,
-          mentions: batch,
-          recentBoard: this.board.slice(-20),
-          swarmTitle: this.title,
-          signal: controller.signal,
-          executeSwarmAction: (actionInput, actionCaller) =>
-            this.executeAction(actionInput, actionCaller),
-          postToBoard: (postAuthor, postBody) => this.post(postAuthor, postBody, 'post'),
-          onProgress: (activity) => {
-            if (member.state === 'working') {
-              member.lastActivity = activity;
-              member.updatedAt = this.nowIso();
-              this.options.agentRunStore?.progress(member.runId, { activity });
-              this.notify();
+      let retriedWithFallback = false;
+      for (;;) {
+        try {
+          const result = await this.options.workerExecutor({
+            worker: member,
+            mentions: batch,
+            recentBoard: this.board.slice(-20),
+            swarmTitle: this.title,
+            signal: controller.signal,
+            executeSwarmAction: (actionInput, actionCaller) =>
+              this.executeAction(actionInput, actionCaller),
+            postToBoard: (postAuthor, postBody) => this.post(postAuthor, postBody, 'post'),
+            onProgress: (activity) => {
+              if (member.state === 'working') {
+                member.lastActivity = activity;
+                member.lastProgressAt = this.now();
+                member.updatedAt = this.nowIso();
+                this.nudgedStalledWorkers.delete(member.name);
+                this.options.agentRunStore?.progress(member.runId, { activity });
+                this.notify();
+              }
+            },
+            onWorkerEvent: (event) => {
+              if (member.state === 'working') {
+                this.recordWorkerEvent(member.name, event);
+              }
+            },
+          });
+
+          if (member.activeAbortController === controller) {
+            member.activeAbortController = null;
+          }
+          if (!this.active || this.isKilled(member)) {
+            break;
+          }
+
+          const turnTokens = Math.max(0, result.tokensUsed);
+          member.conversationHistory = cloneHistory(result.history);
+          member.tokensUsed += turnTokens;
+          member.costUsd += this.estimateCostUsd(member.provider, member.model, turnTokens);
+          member.turnsCompleted += 1;
+          member.lastActivity = undefined;
+          member.lastProgressAt = this.now();
+          member.updatedAt = this.nowIso();
+
+          void this.store?.saveWorkerHistory(member.name, member.conversationHistory);
+          this.persistRoster();
+
+          if (!result.postedToBoard && result.response.trim()) {
+            this.post(member.name, result.response.trim(), 'post');
+          }
+
+          this.enforceBudgetForWorker(member);
+          break;
+        } catch (error) {
+          if (!this.active || this.isKilled(member)) {
+            if (member.activeAbortController === controller) {
+              member.activeAbortController = null;
             }
-          },
-        });
+            break;
+          }
 
-        if (member.activeAbortController === controller) {
-          member.activeAbortController = null;
-        }
-        if (!this.active || this.isKilled(member)) {
+          if (
+            !retriedWithFallback
+            && !controller.signal.aborted
+            && isQuotaOrRateLimitError(error)
+            && this.tryApplyFallbackModel(member)
+          ) {
+            retriedWithFallback = true;
+            member.lastProgressAt = this.now();
+            member.updatedAt = this.nowIso();
+            continue;
+          }
+
+          if (member.activeAbortController === controller) {
+            member.activeAbortController = null;
+          }
+
+          const errorMessage = error instanceof Error ? error.message : String(error);
+          member.lastError = errorMessage;
+          member.lastActivity = undefined;
+          member.lastProgressAt = this.now();
+          member.updatedAt = this.nowIso();
+          this.persistRoster();
+
+          if (!controller.signal.aborted) {
+            this.post(
+              member.name,
+              `@${member.addedBy} Error during turn: ${errorMessage}`,
+              'status',
+            );
+          }
           break;
-        }
-
-        member.conversationHistory = cloneHistory(result.history);
-        member.tokensUsed += Math.max(0, result.tokensUsed);
-        member.turnsCompleted += 1;
-        member.lastActivity = undefined;
-        member.updatedAt = this.nowIso();
-
-        if (!result.postedToBoard && result.response.trim()) {
-          this.post(member.name, result.response.trim(), 'post');
-        }
-      } catch (error) {
-        if (member.activeAbortController === controller) {
-          member.activeAbortController = null;
-        }
-        if (!this.active || this.isKilled(member)) {
-          break;
-        }
-
-        const errorMessage = error instanceof Error ? error.message : String(error);
-        member.lastError = errorMessage;
-        member.lastActivity = undefined;
-        member.updatedAt = this.nowIso();
-
-        if (!controller.signal.aborted) {
-          this.post(
-            member.name,
-            `@${member.addedBy} Error during turn: ${errorMessage}`,
-            'status',
-          );
         }
       }
 
@@ -1002,9 +1560,129 @@ export class SwarmManager {
           status: 'pending',
           activity: 'waiting',
         });
+        this.persistRoster();
         this.notify();
       }
     }
+  }
+
+  private tryApplyFallbackModel(member: SwarmWorkerRecord): boolean {
+    const fallbackConfig = this.options.fallbackModel;
+    if (!fallbackConfig || !fallbackConfig.model.trim()) {
+      return false;
+    }
+
+    const resolved = fallbackConfig.provider
+      ? { provider: fallbackConfig.provider, model: fallbackConfig.model.trim() }
+      : this.resolveModelSelection(fallbackConfig.model.trim(), member.provider);
+
+    if (member.provider === resolved.provider && member.model === resolved.model) {
+      return false;
+    }
+
+    const previous = `${member.provider}/${member.model}`;
+    member.provider = resolved.provider;
+    member.model = resolved.model;
+    member.updatedAt = this.nowIso();
+    this.options.agentRunStore?.progress(member.runId, {
+      provider: resolved.provider,
+      model: resolved.model,
+    });
+    this.persistRoster();
+    this.post(
+      'system',
+      `Worker @${member.name} hit rate limit/quota on ${previous}; auto-switched to ${resolved.provider}/${resolved.model} and retrying.`,
+      'system',
+    );
+    return true;
+  }
+
+  private getTotalUsage(): { totalTokensUsed: number; totalCostUsd: number } {
+    let totalTokensUsed = 0;
+    let totalCostUsd = 0;
+    for (const member of this.members.values()) {
+      totalTokensUsed += member.tokensUsed;
+      totalCostUsd += member.costUsd;
+    }
+    return { totalTokensUsed, totalCostUsd };
+  }
+
+  private isSwarmBudgetExceeded(totalTokensUsed: number, totalCostUsd: number): boolean {
+    if (!this.budget) return false;
+    if (this.budget.maxTokens !== undefined && totalTokensUsed >= this.budget.maxTokens) {
+      return true;
+    }
+    if (this.budget.maxCostUsd !== undefined && totalCostUsd >= this.budget.maxCostUsd) {
+      return true;
+    }
+    return false;
+  }
+
+  private checkBudgetExceeded(member: SwarmWorkerRecord): string | null {
+    if (!this.budget) return null;
+    if (
+      this.budget.perWorkerMaxTokens !== undefined
+      && member.tokensUsed >= this.budget.perWorkerMaxTokens
+    ) {
+      return `worker token limit (${member.tokensUsed}/${this.budget.perWorkerMaxTokens})`;
+    }
+    if (
+      this.budget.perWorkerMaxCostUsd !== undefined
+      && member.costUsd >= this.budget.perWorkerMaxCostUsd
+    ) {
+      return `worker cost limit ($${member.costUsd.toFixed(4)}/$${this.budget.perWorkerMaxCostUsd.toFixed(4)})`;
+    }
+    const { totalTokensUsed, totalCostUsd } = this.getTotalUsage();
+    if (this.budget.maxTokens !== undefined && totalTokensUsed >= this.budget.maxTokens) {
+      return `swarm token limit (${totalTokensUsed}/${this.budget.maxTokens})`;
+    }
+    if (this.budget.maxCostUsd !== undefined && totalCostUsd >= this.budget.maxCostUsd) {
+      return `swarm cost limit ($${totalCostUsd.toFixed(4)}/$${this.budget.maxCostUsd.toFixed(4)})`;
+    }
+    return null;
+  }
+
+  private enforceBudgetForWorker(member: SwarmWorkerRecord): boolean {
+    const reason = this.checkBudgetExceeded(member);
+    if (!reason) {
+      if (member.budgetExceeded) {
+        member.budgetExceeded = false;
+      }
+      return false;
+    }
+    if (!member.budgetExceeded) {
+      member.budgetExceeded = true;
+      member.updatedAt = this.nowIso();
+      this.persistRoster();
+      this.post(
+        'system',
+        `Budget exceeded for @${member.name}: ${reason}. @coordinator increase budget or stop workers to continue.`,
+        'system',
+      );
+    }
+    return true;
+  }
+
+  private maybeStartWatchdog(): void {
+    if (this.options.watchdog && this.options.watchdog.enabled !== false) {
+      this.startWatchdog();
+    }
+  }
+
+  private persistRoster(): void {
+    if (!this.store || !this.id) {
+      return;
+    }
+    void this.store.saveRoster({
+      id: this.id,
+      title: this.title,
+      coordinatorProvider: this.coordinatorProvider,
+      coordinatorModel: this.coordinatorModel,
+      boardSeq: this.boardSeq,
+      ...(this.budget ? { budget: { ...this.budget } } : {}),
+      ...(this.preferZit ? { defaultZit: true } : {}),
+      members: [...this.members.values()].map(serializeWorkerForRoster),
+    });
   }
 
   private isKilled(member: SwarmWorkerRecord): boolean {

@@ -11,6 +11,7 @@ import type {
   SwarmMemberState,
   SwarmPlan,
   SwarmSnapshot,
+  SwarmWorkerEventKind,
 } from '../../core/swarm/types.js';
 import { sanitizeAnnouncementText } from '../../announcements/AnnouncementContent.js';
 import { useTheme } from '../theme/ThemeContext.js';
@@ -61,9 +62,59 @@ interface SwarmStateSummary {
 const MENTION_SPLIT_PATTERN = /(@[a-z0-9][a-z0-9_-]{0,23}\b)/gi;
 const MENTION_EXACT_PATTERN = /^@[a-z0-9][a-z0-9_-]{0,23}$/i;
 const TAB_ORDER: readonly SwarmPanelTab[] = ['roster', 'board', 'plan'];
+const MAX_VISIBLE_LIVE_EVENTS = 6;
 
 function clean(value: string): string {
   return sanitizeAnnouncementText(value, { maxCharacters: 8192, preserveParagraphs: true });
+}
+
+function formatTokens(tokens: number): string {
+  const safe = Number.isFinite(tokens) && tokens > 0 ? tokens : 0;
+  if (safe >= 1_000_000) {
+    return `${(safe / 1_000_000).toFixed(1)}M`;
+  }
+  if (safe >= 1_000) {
+    return `${(safe / 1_000).toFixed(1)}k`;
+  }
+  return String(Math.round(safe));
+}
+
+function formatUsd(costUsd: number): string {
+  const safe = Number.isFinite(costUsd) && costUsd > 0 ? costUsd : 0;
+  if (safe > 0 && safe < 0.01) {
+    return `$${safe.toFixed(4)}`;
+  }
+  return `$${safe.toFixed(2)}`;
+}
+
+function formatHeaderBurn(snapshot: SwarmSnapshot): string {
+  const tokensUsed = snapshot.totalTokensUsed ?? 0;
+  const costUsd = snapshot.totalCostUsd ?? 0;
+  const tokenLimit = snapshot.budget?.maxTokens;
+  const costLimit = snapshot.budget?.maxCostUsd;
+  const tokenPart =
+    tokenLimit !== undefined
+      ? `${formatTokens(tokensUsed)} / ${formatTokens(tokenLimit)} tok`
+      : `${formatTokens(tokensUsed)} tok`;
+  const costPart =
+    costLimit !== undefined
+      ? `${formatUsd(costUsd)} / ${formatUsd(costLimit)}`
+      : formatUsd(costUsd);
+  return `${tokenPart} · ${costPart}`;
+}
+
+function getLiveEventIndicator(kind: SwarmWorkerEventKind): MemberStateIndicator {
+  switch (kind) {
+    case 'tool':
+      return { icon: '⚙', token: 'accent' };
+    case 'edit':
+      return { icon: '✎', token: 'success' };
+    case 'thinking':
+      return { icon: '…', token: 'muted' };
+    case 'status':
+    default:
+      return { icon: '•', token: 'warning' };
+  }
 }
 
 function getMemberStateIndicator(state: SwarmMemberState): MemberStateIndicator {
@@ -316,12 +367,22 @@ export const SwarmPanel = memo(
       [selectedMember, snapshot.board],
     );
 
+    const workerLiveEvents = useMemo(
+      () => selectedMember?.liveEvents ?? [],
+      [selectedMember],
+    );
+    const visibleLiveEvents = useMemo(
+      () => workerLiveEvents.slice(-MAX_VISIBLE_LIVE_EVENTS),
+      [workerLiveEvents],
+    );
+
     const planLines = useMemo(
       () => (snapshot.plan ? buildPlanLines(snapshot.plan) : []),
       [snapshot.plan],
     );
 
-    const detailPostsPageSize = Math.max(1, availableRows - 5);
+    const liveEventRows = Math.max(1, visibleLiveEvents.length);
+    const detailPostsPageSize = Math.max(1, availableRows - 5 - liveEventRows);
     const maxDetailOffset = Math.max(0, workerPosts.length - detailPostsPageSize);
     const boardPageSize = Math.max(1, Math.floor(availableRows / 2));
     const maxBoardOffset = Math.max(0, snapshot.board.length - boardPageSize);
@@ -477,6 +538,7 @@ export const SwarmPanel = memo(
     );
 
     const swarmTitle = clean(snapshot.title || snapshot.id);
+    const headerBurn = formatHeaderBurn(snapshot);
     const rosterLimit = isInteractive ? availableRows : snapshot.members.length;
     const rosterStart = Math.max(0, selectedIndex - rosterLimit + 1);
     const visibleMembers = snapshot.members.slice(rosterStart, rosterStart + rosterLimit);
@@ -485,9 +547,15 @@ export const SwarmPanel = memo(
 
     return (
       <Box flexDirection="column" marginTop={1} marginBottom={1} width={terminalColumns}>
-        <Box gap={1}>
+        <Box gap={1} flexWrap="wrap">
           <Text bold>Swarm: {swarmTitle}</Text>
           <Text>{theme.fg(snapshot.active ? 'success' : 'muted', summary.label)}</Text>
+          <Text color={colors.muted}>{headerBurn}</Text>
+          {snapshot.budgetExceeded ? (
+            <Text color={colors.error} bold>
+              BUDGET EXCEEDED
+            </Text>
+          ) : null}
         </Box>
 
         {mode === 'confirm-kill' ? (
@@ -536,7 +604,8 @@ export const SwarmPanel = memo(
                   Workspace: {selectedMember.workspaceMode} · {clean(selectedMember.workspacePath)}
                 </Text>
                 <Text color={colors.muted}>
-                  Turns: {selectedMember.turnsCompleted} · Tokens: {selectedMember.tokensUsed} · Pending mentions:{' '}
+                  Turns: {selectedMember.turnsCompleted} · Tokens: {selectedMember.tokensUsed}
+                  {selectedMember.costUsd > 0 ? ` · Cost: ${formatUsd(selectedMember.costUsd)}` : ''} · Pending mentions:{' '}
                   {selectedMember.pendingMentions}
                 </Text>
                 {selectedMember.lastActivity ? (
@@ -545,6 +614,27 @@ export const SwarmPanel = memo(
                 {selectedMember.lastError ? (
                   <Text color={colors.error}>Error: {clean(selectedMember.lastError)}</Text>
                 ) : null}
+                <Box flexDirection="column" marginTop={1}>
+                  <Text bold>Live Activity ({workerLiveEvents.length})</Text>
+                  {visibleLiveEvents.length === 0 ? (
+                    <Text color={colors.muted}>
+                      {selectedMember.state === 'working'
+                        ? 'Waiting for live worker events...'
+                        : 'No live activity recorded.'}
+                    </Text>
+                  ) : (
+                    visibleLiveEvents.map((event) => {
+                      const indicator = getLiveEventIndicator(event.kind);
+                      return (
+                        <Box key={event.id} gap={1}>
+                          <Text>{theme.fg(indicator.token, indicator.icon)}</Text>
+                          <Text color={colors.muted}>[{formatPostTimestamp(event.timestamp)}]</Text>
+                          <Text>{clean(event.text)}</Text>
+                        </Box>
+                      );
+                    })
+                  )}
+                </Box>
                 <Box flexDirection="column" marginTop={1}>
                   <Text bold>Recent posts ({workerPosts.length})</Text>
                   {workerPosts.length === 0 ? (
@@ -608,11 +698,16 @@ export const SwarmPanel = memo(
                           {clean(member.name)}
                         </Text>
                         <Text color={colors.muted}>[{clean(member.model)}]</Text>
-                        <Text color={colors.muted}>({member.workspaceMode})</Text>
+                        <Text color={member.workspaceMode === 'zit' ? colors.accent : colors.muted}>
+                          ({member.workspaceMode})
+                        </Text>
                         {isHelperWorker(member) ? (
                           <Text color={colors.accent}>← {clean(member.addedBy)}</Text>
                         ) : null}
                         <Text color={colors.muted}>{turnsLabel}</Text>
+                        {member.costUsd > 0 ? (
+                          <Text color={colors.muted}>{formatUsd(member.costUsd)}</Text>
+                        ) : null}
                       </Box>
                     );
                   })

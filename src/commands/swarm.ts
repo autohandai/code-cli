@@ -11,9 +11,13 @@ import type {
   SwarmActionResult,
   SwarmBoardPost,
   SwarmBoardPostKind,
+  SwarmBudgetConfig,
+  SwarmDiffResult,
   SwarmMemberSnapshot,
   SwarmMemberState,
+  SwarmMergeResult,
   SwarmModelChoice,
+  SwarmPlan,
   SwarmSnapshot,
 } from '../core/swarm/types.js';
 
@@ -31,12 +35,21 @@ export const metadata: SlashCommand = {
     { name: 'model', description: 'switch model for a worker, group, all, or coordinator' },
     { name: 'kill', description: 'permanently terminate a worker and remove its worktree' },
     { name: 'title', description: 'set the swarm title' },
+    { name: 'diff', description: 'inspect per-worktree/Zit diff for one or all isolated workers' },
+    { name: 'merge', description: 'land a worker worktree or Zit workspace into the main workspace' },
+    { name: 'budget', description: 'show or set swarm token/USD budgets' },
+    { name: 'plan', description: 'show the active swarm goal and work threads' },
     { name: 'shutdown', description: 'shut down the active swarm and clean up worktrees' },
   ],
 };
 
 export interface SwarmStartOptions {
   title?: string;
+}
+
+export interface SwarmMergeCommandOptions {
+  testCommand?: string;
+  killAfter?: boolean;
 }
 
 export interface SwarmManagerLike {
@@ -46,6 +59,9 @@ export interface SwarmManagerLike {
   getSnapshot(): SwarmSnapshot;
   executeAction(input: SwarmActionInput, caller: string): Promise<SwarmActionResult> | SwarmActionResult;
   post(author: string, body: string, kind?: SwarmBoardPostKind): SwarmBoardPost | Promise<SwarmBoardPost>;
+  diffWorker?(name?: string): Promise<SwarmDiffResult[]> | SwarmDiffResult[];
+  mergeWorker?(name: string, options?: SwarmMergeCommandOptions): Promise<SwarmMergeResult> | SwarmMergeResult;
+  setBudget?(budget: SwarmBudgetConfig | undefined): void | Promise<void>;
 }
 
 export interface SwarmCommandContext {
@@ -75,6 +91,10 @@ function formatUsage(): string {
     `  ${chalk.cyan('/swarm model <model>')}            Switch model for the coordinator`,
     `  ${chalk.cyan('/swarm kill <name>')}              Terminate a worker and remove its worktree`,
     `  ${chalk.cyan('/swarm title <title>')}            Set the swarm title`,
+    `  ${chalk.cyan('/swarm diff [worker]')}            Inspect per-worktree/Zit diff for one or all isolated workers`,
+    `  ${chalk.cyan('/swarm merge <worker> [--test <cmd>] [--keep]')}  Land a worker worktree or Zit workspace`,
+    `  ${chalk.cyan('/swarm budget [maxTokens|off] [maxCostUsd]')}     Show or set swarm token/USD budgets`,
+    `  ${chalk.cyan('/swarm plan')}                     Show the active swarm goal and work threads`,
     `  ${chalk.cyan('/swarm shutdown')}                 Shut down the active swarm and clean up worktrees`,
   ].join('\n');
 }
@@ -93,11 +113,51 @@ function stateColor(state: SwarmMemberState): (text: string) => string {
   }
 }
 
+function formatTokenCount(tokens: number): string {
+  const safe = Number.isFinite(tokens) && tokens > 0 ? tokens : 0;
+  if (safe >= 1_000_000) {
+    return `${(safe / 1_000_000).toFixed(1)}M`;
+  }
+  if (safe >= 1_000) {
+    return `${(safe / 1_000).toFixed(1)}k`;
+  }
+  return String(Math.round(safe));
+}
+
+function formatUsd(costUsd: number): string {
+  const safe = Number.isFinite(costUsd) && costUsd > 0 ? costUsd : 0;
+  if (safe > 0 && safe < 0.01) {
+    return `$${safe.toFixed(4)}`;
+  }
+  return `$${safe.toFixed(2)}`;
+}
+
+function formatBudgetLimits(budget: SwarmBudgetConfig | undefined): string | null {
+  if (!budget) {
+    return null;
+  }
+  const parts: string[] = [];
+  if (budget.maxTokens !== undefined) {
+    parts.push(`${formatTokenCount(budget.maxTokens)} tok`);
+  }
+  if (budget.maxCostUsd !== undefined) {
+    parts.push(formatUsd(budget.maxCostUsd));
+  }
+  if (budget.perWorkerMaxTokens !== undefined) {
+    parts.push(`${formatTokenCount(budget.perWorkerMaxTokens)} tok/worker`);
+  }
+  if (budget.perWorkerMaxCostUsd !== undefined) {
+    parts.push(`${formatUsd(budget.perWorkerMaxCostUsd)}/worker`);
+  }
+  return parts.length > 0 ? parts.join(' · ') : null;
+}
+
 function formatMemberRow(member: SwarmMemberSnapshot): string {
   const color = stateColor(member.state);
   const modelLabel = member.provider ? `${member.provider}/${member.model}` : member.model;
   const turnsLabel = `${member.turnsCompleted} ${member.turnsCompleted === 1 ? 'turn' : 'turns'}`;
-  return `  ${color('●')} ${chalk.white(member.name)}  ${color(member.state)}  ${chalk.gray(modelLabel)}  ${chalk.gray(`workspace:${member.workspaceMode}`)}  ${chalk.gray(turnsLabel)}`;
+  const costSuffix = member.costUsd > 0 ? `  ${chalk.gray(formatUsd(member.costUsd))}` : '';
+  return `  ${color('●')} ${chalk.white(member.name)}  ${color(member.state)}  ${chalk.gray(modelLabel)}  ${chalk.gray(`workspace:${member.workspaceMode}`)}  ${chalk.gray(turnsLabel)}${costSuffix}`;
 }
 
 function formatSwarmStatus(snapshot: SwarmSnapshot): string {
@@ -105,11 +165,22 @@ function formatSwarmStatus(snapshot: SwarmSnapshot): string {
   const coordinatorModel = snapshot.coordinatorProvider
     ? `${snapshot.coordinatorProvider}/${snapshot.coordinatorModel}`
     : snapshot.coordinatorModel;
+  const tokensUsed = snapshot.totalTokensUsed ?? 0;
+  const costUsd = snapshot.totalCostUsd ?? 0;
+  const budgetSummary = formatBudgetLimits(snapshot.budget);
+  const burnLine = `${chalk.gray('Burn:')} ${formatTokenCount(tokensUsed)} tok · ${formatUsd(costUsd)}${
+    budgetSummary ? ` ${chalk.gray(`(limit: ${budgetSummary})`)}` : ''
+  }`;
   const lines: string[] = [
     chalk.bold(`Swarm: ${title}`),
     `${chalk.gray('Coordinator:')} ${coordinatorModel}`,
     `${chalk.gray('Members:')} ${snapshot.members.length}  ${chalk.gray('Board posts:')} ${snapshot.board.length}`,
+    burnLine,
   ];
+
+  if (snapshot.budgetExceeded) {
+    lines.push(chalk.red.bold('⚠ BUDGET EXCEEDED — swarm budget limit reached.'));
+  }
 
   if (snapshot.members.length === 0) {
     lines.push('', chalk.gray('  No workers spawned yet.'));
@@ -121,6 +192,265 @@ function formatSwarmStatus(snapshot: SwarmSnapshot): string {
   }
 
   return lines.join('\n');
+}
+
+function formatDiffResults(results: readonly SwarmDiffResult[]): string {
+  if (results.length === 0) {
+    return 'No isolated workers to diff.';
+  }
+
+  const sections: string[] = [];
+  for (const entry of results) {
+    const header = `${chalk.bold(entry.worker)} ${chalk.gray(`(${entry.workspaceMode} · ${entry.workspacePath})`)}`;
+    if (!entry.hasChanges) {
+      sections.push(`${header}\n  ${chalk.gray('No changes.')}`);
+      continue;
+    }
+    const parts = [header];
+    const stat = entry.stat.trim();
+    const diff = entry.diff.trim();
+    if (stat) {
+      parts.push(stat);
+    }
+    if (diff) {
+      parts.push(diff);
+    }
+    sections.push(parts.join('\n'));
+  }
+
+  return sections.join('\n\n');
+}
+
+function formatMergeResult(result: SwarmMergeResult): string {
+  const lines: string[] = [
+    result.ok ? chalk.green(result.summary) : chalk.yellow(result.summary),
+  ];
+
+  if (result.changeId) {
+    lines.push(`${chalk.gray('Backend:')} ${result.backend} (${result.changeId})`);
+  }
+
+  if (result.conflicts && result.conflicts.length > 0) {
+    lines.push(chalk.red('Conflicts:'));
+    for (const file of result.conflicts) {
+      lines.push(`  - ${file}`);
+    }
+  }
+
+  if (result.testOutput?.trim()) {
+    lines.push('', chalk.gray('Test output:'), result.testOutput.trim());
+  }
+
+  return lines.join('\n');
+}
+
+function formatBudgetStatus(snapshot: SwarmSnapshot): string {
+  const tokensUsed = snapshot.totalTokensUsed ?? 0;
+  const costUsd = snapshot.totalCostUsd ?? 0;
+  const limits = formatBudgetLimits(snapshot.budget);
+  const lines: string[] = [
+    chalk.bold('Swarm Budget:'),
+    `  ${chalk.gray('Burn:')} ${formatTokenCount(tokensUsed)} tok (${tokensUsed}) · ${formatUsd(costUsd)}`,
+    `  ${chalk.gray('Limits:')} ${limits ?? 'none'}`,
+  ];
+  if (snapshot.budgetExceeded) {
+    lines.push(`  ${chalk.red.bold('⚠ BUDGET EXCEEDED')}`);
+  }
+  return lines.join('\n');
+}
+
+function formatSwarmPlan(plan: SwarmPlan): string {
+  const lines: string[] = [
+    chalk.bold(plan.goal.title),
+    plan.goal.line,
+  ];
+  const referencedTasks = new Set<string>();
+
+  if (plan.threads.length === 0) {
+    lines.push('', chalk.gray('No threads defined in plan.'));
+  } else {
+    lines.push('');
+    for (const thread of plan.threads) {
+      const goalSuffix = thread.goal ? ` — ${thread.goal}` : '';
+      lines.push(`▸ ${chalk.cyan(thread.title)}${goalSuffix}`);
+      if (thread.tasks.length === 0) {
+        lines.push(chalk.gray('  (no assigned tasks)'));
+        continue;
+      }
+      for (const taskKey of thread.tasks) {
+        referencedTasks.add(taskKey);
+        const description = plan.tasks[taskKey];
+        lines.push(description ? `  • ${taskKey}: ${description}` : `  • ${taskKey}`);
+      }
+    }
+  }
+
+  const unreferencedTasks = Object.entries(plan.tasks).filter(([key]) => !referencedTasks.has(key));
+  if (unreferencedTasks.length > 0) {
+    lines.push('', chalk.bold('Tasks:'));
+    for (const [key, description] of unreferencedTasks) {
+      lines.push(`  • ${key}: ${description}`);
+    }
+  }
+
+  return lines.join('\n');
+}
+
+function parsePositiveInt(raw: string): number | null {
+  if (!/^\d+$/.test(raw)) {
+    return null;
+  }
+  const parsed = Number.parseInt(raw, 10);
+  if (!Number.isSafeInteger(parsed) || parsed <= 0) {
+    return null;
+  }
+  return parsed;
+}
+
+function parsePositiveUsd(raw: string): number | null {
+  const cleaned = raw.startsWith('$') ? raw.slice(1) : raw;
+  if (!/^\d+(?:\.\d+)?$/.test(cleaned)) {
+    return null;
+  }
+  const parsed = Number.parseFloat(cleaned);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return null;
+  }
+  return parsed;
+}
+
+type MergeArgsParseResult =
+  | { ok: true; worker: string; options: SwarmMergeCommandOptions }
+  | { ok: false; error: string };
+
+function parseMergeArgs(rest: readonly string[]): MergeArgsParseResult {
+  const usage = 'Usage: /swarm merge <worker> [--test <cmd>] [--keep]';
+  let worker: string | undefined;
+  let testCommand: string | undefined;
+  let keep = false;
+
+  for (let i = 0; i < rest.length; i += 1) {
+    const token = rest[i]!.trim();
+    if (!token) {
+      continue;
+    }
+    if (token === '--keep') {
+      keep = true;
+      continue;
+    }
+    if (token === '--test') {
+      const next = rest[i + 1]?.trim();
+      if (!next || next.startsWith('--')) {
+        return { ok: false, error: `Missing command for --test. ${usage}` };
+      }
+      testCommand = next;
+      i += 1;
+      continue;
+    }
+    if (token.startsWith('--test=')) {
+      const value = token.slice('--test='.length).trim();
+      if (!value) {
+        return { ok: false, error: `Missing command for --test. ${usage}` };
+      }
+      testCommand = value;
+      continue;
+    }
+    if (token.startsWith('-')) {
+      return { ok: false, error: `Unknown option "${token}". ${usage}` };
+    }
+    if (worker !== undefined) {
+      return { ok: false, error: usage };
+    }
+    worker = token;
+  }
+
+  if (!worker) {
+    return { ok: false, error: usage };
+  }
+
+  const options: SwarmMergeCommandOptions = {};
+  if (testCommand !== undefined) {
+    options.testCommand = testCommand;
+  }
+  if (keep) {
+    options.killAfter = false;
+  }
+
+  return { ok: true, worker, options };
+}
+
+type BudgetArgsParseResult =
+  | { ok: true; mode: 'show' }
+  | { ok: true; mode: 'clear' }
+  | { ok: true; mode: 'set'; budget: SwarmBudgetConfig }
+  | { ok: false; error: string };
+
+function parseBudgetArgs(rest: readonly string[]): BudgetArgsParseResult {
+  const usage = 'Usage: /swarm budget [maxTokens|off] [maxCostUsd] or /swarm budget --tokens <n> --usd <n>';
+  const tokens = rest.map((arg) => arg.trim()).filter((arg) => arg.length > 0);
+
+  if (tokens.length === 0) {
+    return { ok: true, mode: 'show' };
+  }
+
+  if (tokens.length === 1) {
+    const lower = tokens[0]!.toLowerCase();
+    if (lower === 'off' || lower === 'clear') {
+      return { ok: true, mode: 'clear' };
+    }
+  }
+
+  const hasFlag = tokens.some((token) => token.startsWith('--'));
+  if (hasFlag) {
+    const budget: SwarmBudgetConfig = {};
+    for (let i = 0; i < tokens.length; i += 1) {
+      const token = tokens[i]!;
+      if (token === '--tokens' || token.startsWith('--tokens=')) {
+        const raw = token === '--tokens' ? tokens[++i] : token.slice('--tokens='.length);
+        const parsed = raw ? parsePositiveInt(raw) : null;
+        if (parsed === null) {
+          return { ok: false, error: `Invalid token budget "${raw ?? ''}". ${usage}` };
+        }
+        budget.maxTokens = parsed;
+        continue;
+      }
+      if (token === '--usd' || token.startsWith('--usd=')) {
+        const raw = token === '--usd' ? tokens[++i] : token.slice('--usd='.length);
+        const parsed = raw ? parsePositiveUsd(raw) : null;
+        if (parsed === null) {
+          return { ok: false, error: `Invalid USD budget "${raw ?? ''}". ${usage}` };
+        }
+        budget.maxCostUsd = parsed;
+        continue;
+      }
+      return { ok: false, error: `Unknown option "${token}". ${usage}` };
+    }
+
+    if (budget.maxTokens === undefined && budget.maxCostUsd === undefined) {
+      return { ok: false, error: usage };
+    }
+    return { ok: true, mode: 'set', budget };
+  }
+
+  if (tokens.length > 2) {
+    return { ok: false, error: usage };
+  }
+
+  const maxTokens = parsePositiveInt(tokens[0]!);
+  if (maxTokens === null) {
+    return { ok: false, error: `Invalid token budget "${tokens[0]}". ${usage}` };
+  }
+
+  const budget: SwarmBudgetConfig = { maxTokens };
+  if (tokens.length === 2) {
+    const maxCostUsd = parsePositiveUsd(tokens[1]!);
+    if (maxCostUsd === null) {
+      return { ok: false, error: `Invalid USD budget "${tokens[1]}". ${usage}` };
+    }
+    budget.maxCostUsd = maxCostUsd;
+  }
+
+  return { ok: true, mode: 'set', budget };
 }
 
 function formatBoardPosts(posts: SwarmBoardPost[], total: number): string {
@@ -310,6 +640,75 @@ export async function handler(ctx: SwarmCommandContext, args: string[] = []): Pr
       }
       const result = await ctx.swarmManager.executeAction({ action: 'title', title }, 'coordinator');
       return result.ok ? chalk.green(result.summary) : chalk.yellow(result.summary);
+    }
+
+    case 'diff': {
+      if (!ctx.swarmManager.isActive()) {
+        return chalk.yellow('No active swarm. Start one with /swarm <goal>.');
+      }
+      if (!ctx.swarmManager.diffWorker) {
+        return chalk.yellow('Swarm diff is not supported by this manager.');
+      }
+      if (rest.length > 1) {
+        return chalk.yellow('Usage: /swarm diff [worker]');
+      }
+      const workerName = rest[0]?.trim() || undefined;
+      try {
+        const results = await ctx.swarmManager.diffWorker(workerName);
+        return formatDiffResults(results);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return chalk.yellow(message);
+      }
+    }
+
+    case 'merge': {
+      if (!ctx.swarmManager.isActive()) {
+        return chalk.yellow('No active swarm. Start one with /swarm <goal>.');
+      }
+      if (!ctx.swarmManager.mergeWorker) {
+        return chalk.yellow('Swarm merge is not supported by this manager.');
+      }
+      const parsed = parseMergeArgs(rest);
+      if (!parsed.ok) {
+        return chalk.yellow(parsed.error);
+      }
+      const result = await ctx.swarmManager.mergeWorker(parsed.worker, parsed.options);
+      return formatMergeResult(result);
+    }
+
+    case 'budget': {
+      if (!ctx.swarmManager.isActive()) {
+        return chalk.yellow('No active swarm. Start one with /swarm <goal>.');
+      }
+      const parsed = parseBudgetArgs(rest);
+      if (!parsed.ok) {
+        return chalk.yellow(parsed.error);
+      }
+      if (parsed.mode === 'show') {
+        return formatBudgetStatus(ctx.swarmManager.getSnapshot());
+      }
+      if (!ctx.swarmManager.setBudget) {
+        return chalk.yellow('Swarm budget updates are not supported by this manager.');
+      }
+      if (parsed.mode === 'clear') {
+        await ctx.swarmManager.setBudget(undefined);
+        return chalk.green('Swarm budget cleared.');
+      }
+      await ctx.swarmManager.setBudget(parsed.budget);
+      const summary = formatBudgetLimits(parsed.budget) ?? 'updated';
+      return chalk.green(`Swarm budget updated: ${summary}.`);
+    }
+
+    case 'plan': {
+      if (!ctx.swarmManager.isActive()) {
+        return chalk.yellow('No active swarm. Start one with /swarm <goal>.');
+      }
+      const snapshot = ctx.swarmManager.getSnapshot();
+      if (!snapshot.plan) {
+        return 'No swarm plan set yet. The coordinator can publish one with the swarm plan action.';
+      }
+      return formatSwarmPlan(snapshot.plan);
     }
 
     case 'shutdown':

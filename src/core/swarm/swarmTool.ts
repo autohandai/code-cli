@@ -13,13 +13,13 @@ export type SwarmToolName = (typeof SWARM_TOOL_NAMES)[number];
 export const SWARM_TOOL_DEFINITION: ToolDefinition = {
   name: 'swarm' as unknown as ToolDefinition['name'],
   description:
-    'Coordinate a multi-agent message-board swarm. Actions: status (list roster & board count), models (list selectable models), add (spawn one worker, n homogeneous copies, or sharded tasks with optional model/fork/workspace and public @mention brief), model (switch waiting/stopped worker, <name>-<k> group, all managed workers, or self while preserving history), kill (permanently end a worker and remove its share/branch worktree), title (set swarm title, coordinator only).',
+    'Coordinate a multi-agent message-board swarm. Actions: status (list roster & board count), models (list selectable models), add (spawn one worker, n homogeneous copies, or sharded tasks with optional model/fork/workspace including inherit/share/branch/zit and public @mention brief), model (switch waiting/stopped worker, <name>-<k> group, all managed workers, or self while preserving history), kill (permanently end a worker and remove its isolated worktree or zit workspace), title (set swarm title, coordinator only), plan (set structured swarm plan with goal, tasks, and threads, coordinator only).',
   parameters: {
     type: 'object',
     properties: {
       action: {
         type: 'string',
-        enum: ['status', 'models', 'add', 'model', 'kill', 'title'],
+        enum: ['status', 'models', 'add', 'model', 'kill', 'title', 'plan'],
         description: 'Swarm action to perform.',
       },
       name: {
@@ -50,7 +50,7 @@ export const SWARM_TOOL_DEFINITION: ToolDefinition = {
       },
       workspace: {
         type: 'string',
-        enum: ['inherit', 'share', 'branch'],
+        enum: ['inherit', 'share', 'branch', 'zit'],
         description: 'Workspace isolation mode for add (default: inherit).',
       },
       all: {
@@ -60,6 +60,11 @@ export const SWARM_TOOL_DEFINITION: ToolDefinition = {
       title: {
         type: 'string',
         description: 'New swarm title for title action (coordinator only).',
+      },
+      plan: {
+        type: 'object',
+        description:
+          'Structured swarm plan ({ goal: { title, line }, tasks: Record<string, string>, threads: [{ id, title, goal, tasks }] }) for plan action (coordinator only).',
       },
     },
     required: ['action'],

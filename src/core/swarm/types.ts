@@ -6,18 +6,63 @@
 
 import type { LLMMessage } from '../../types.js';
 import type { SessionWorktreeInfo } from '../../utils/sessionWorktree.js';
+import type { SessionZitInfo } from '../../utils/sessionZit.js';
 
 export type SwarmMemberState = 'waiting' | 'working' | 'stopped' | 'killed';
 
-export type SwarmWorkspaceMode = 'inherit' | 'share' | 'branch';
+export type SwarmWorkspaceMode = 'inherit' | 'share' | 'branch' | 'zit';
 
-export type SwarmActionName = 'status' | 'models' | 'add' | 'model' | 'kill' | 'title';
+export type SwarmActionName = 'status' | 'models' | 'add' | 'model' | 'kill' | 'title' | 'plan';
 
 export type SwarmBoardPostKind = 'brief' | 'post' | 'system' | 'status';
 
+export type SwarmWorkerEventKind = 'tool' | 'edit' | 'thinking' | 'status';
+
 export const MAX_SWARM_BOARD_POSTS = 500;
+export const MAX_SWARM_WORKER_EVENTS = 40;
 export const MAX_SWARM_WORKER_NAME_LENGTH = 24;
 export const SWARM_WORKER_NAME_PATTERN = /^[a-z0-9][a-z0-9_-]{0,23}$/;
+
+export interface SwarmWorkerEvent {
+  id: string;
+  timestamp: string;
+  kind: SwarmWorkerEventKind;
+  text: string;
+}
+
+export interface SwarmBudgetConfig {
+  maxTokens?: number;
+  maxCostUsd?: number;
+  perWorkerMaxTokens?: number;
+  perWorkerMaxCostUsd?: number;
+}
+
+export interface SwarmWatchdogConfig {
+  enabled?: boolean;
+  stallTimeoutMs?: number;
+  deadlockTimeoutMs?: number;
+  checkIntervalMs?: number;
+}
+
+export interface SwarmDiffResult {
+  worker: string;
+  workspaceMode: SwarmWorkspaceMode;
+  workspacePath: string;
+  stat: string;
+  diff: string;
+  hasChanges: boolean;
+}
+
+export interface SwarmMergeResult {
+  ok: boolean;
+  worker: string;
+  merged: boolean;
+  backend: 'worktree' | 'zit';
+  changeId?: string | null;
+  conflicts?: string[];
+  testOutput?: string;
+  summary: string;
+}
 
 export interface SwarmBoardPost {
   id: string;
@@ -56,7 +101,11 @@ export interface SwarmMemberSnapshot {
   runId: string;
   turnsCompleted: number;
   tokensUsed: number;
+  costUsd: number;
   pendingMentions: number;
+  liveEvents: SwarmWorkerEvent[];
+  budgetExceeded?: boolean;
+  zitWorkspaceId?: string;
   lastActivity?: string;
   lastError?: string;
   createdAt: string;
@@ -72,6 +121,11 @@ export interface SwarmSnapshot {
   members: SwarmMemberSnapshot[];
   board: SwarmBoardPost[];
   plan?: SwarmPlan;
+  totalTokensUsed: number;
+  totalCostUsd: number;
+  budget?: SwarmBudgetConfig;
+  budgetExceeded?: boolean;
+  defaultZit?: boolean;
   updatedAt: number;
 }
 
@@ -86,6 +140,7 @@ export interface SwarmActionInput {
   workspace?: SwarmWorkspaceMode;
   all?: boolean;
   title?: string;
+  plan?: SwarmPlan;
 }
 
 export interface SwarmActionResult {
@@ -104,12 +159,17 @@ export interface SwarmWorkerRecord {
   workspaceMode: SwarmWorkspaceMode;
   workspacePath: string;
   worktreeInfo?: SessionWorktreeInfo;
+  zitInfo?: SessionZitInfo;
   runId: string;
   conversationHistory: LLMMessage[];
   pendingMentions: SwarmBoardPost[];
   activeAbortController: AbortController | null;
   turnsCompleted: number;
   tokensUsed: number;
+  costUsd: number;
+  lastProgressAt: number;
+  liveEvents: SwarmWorkerEvent[];
+  budgetExceeded?: boolean;
   lastActivity?: string;
   lastError?: string;
   createdAt: string;
