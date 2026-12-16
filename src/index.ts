@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 import { UNATTENDED_APPROVAL_EXIT_CODE } from './permissions/unattended.js';
+import type { ExtensionRegistry } from './extensions/ExtensionRegistry.js';
+import type { ExtensionRuntimeHost } from './extensions/ExtensionRuntimeHost.js';
 process.title = 'Autohand Code';
 // Set terminal window/icon title (OSC 0 - works in Ghostty, iTerm2, and most terminals)
 const requestsStructuredCommandOutput = process.argv.some((arg) => (
@@ -3297,12 +3299,33 @@ function argvOptionValue(argv: string[], option: string): string | undefined {
   return argv.find((value) => value.startsWith(prefix))?.slice(prefix.length);
 }
 
+interface ExtensionRegistryModuleLike {
+  ExtensionRegistry: new (options: { userRoot: string; projectRoot: string }) => {
+    load(): Promise<Awaited<ReturnType<ExtensionRegistry['load']>>>;
+  };
+}
+
+interface ExtensionRuntimeModuleLike {
+  extensionRuntimeHost: ExtensionRuntimeHost;
+  registerExtensionCliFlags(command: Command, runtimeHost: ExtensionRuntimeHost): void;
+}
+
+interface SlashCommandsModuleLike {
+  SLASH_COMMANDS: ReadonlyArray<{ command: string }>;
+}
+
+interface ProviderFactoryModuleLike {
+  ProviderFactory: {
+    getProviderNames(): string[];
+  };
+}
+
 export interface PrepareRuntimeExtensionsOptions {
   userRoot?: string;
-  loadRegistryModule?: () => Promise<typeof import('./extensions/ExtensionRegistry.js')>;
-  loadRuntimeModule?: () => Promise<typeof import('./extensions/ExtensionRuntimeHost.js')>;
-  loadSlashModule?: () => Promise<typeof import('./core/slashCommands.js')>;
-  loadProviderFactoryModule?: () => Promise<typeof import('./providers/ProviderFactory.js')>;
+  loadRegistryModule?: () => Promise<ExtensionRegistryModuleLike>;
+  loadRuntimeModule?: () => Promise<ExtensionRuntimeModuleLike>;
+  loadSlashModule?: () => Promise<SlashCommandsModuleLike>;
+  loadProviderFactoryModule?: () => Promise<ProviderFactoryModuleLike>;
 }
 
 export async function prepareRuntimeExtensionsForCli(
@@ -3331,7 +3354,7 @@ export async function prepareRuntimeExtensionsForCli(
   ]);
   runtimeModule.extensionRuntimeHost.setReservedCapabilities({
     reservedCommands: [
-      ...slashModule.SLASH_COMMANDS.map((item) => item.command),
+      ...slashModule.SLASH_COMMANDS.map((item: { command: string }) => item.command),
       '/chrome',
     ],
     reservedProviders: ProviderFactory.getProviderNames(),
