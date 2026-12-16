@@ -13,21 +13,72 @@ export interface SkillMentionInfo {
   source: string;
 }
 
-export function buildFileMentionSuggestions(files: string[], seed: string, limit = MENTION_SUGGESTION_LIMIT): string[] {
+interface NormalizedFileEntry {
+  readonly file: string;
+  readonly normalizedPath: string;
+  readonly filenameLower: string;
+}
+
+interface CachedFileMentionIndex {
+  readonly filesRef: WeakRef<readonly string[]>;
+  readonly length: number;
+  readonly entries: readonly NormalizedFileEntry[];
+}
+
+let cachedFileMentionIndex: CachedFileMentionIndex | null = null;
+
+function normalizeFilePath(file: string): NormalizedFileEntry {
+  const lower = file.toLowerCase();
+  const normalizedPath = lower.includes('\\') ? lower.replace(/\\/g, '/') : lower;
+  const lastSlashIndex = normalizedPath.lastIndexOf('/');
+  const filenameLower = lastSlashIndex === -1 ? normalizedPath : normalizedPath.slice(lastSlashIndex + 1);
+  return {
+    file,
+    normalizedPath,
+    filenameLower,
+  };
+}
+
+function getNormalizedFileEntries(files: readonly string[]): readonly NormalizedFileEntry[] {
+  if (
+    cachedFileMentionIndex !== null &&
+    cachedFileMentionIndex.filesRef.deref() === files &&
+    cachedFileMentionIndex.length === files.length
+  ) {
+    return cachedFileMentionIndex.entries;
+  }
+
+  const entries = files.map(normalizeFilePath);
+  cachedFileMentionIndex = {
+    filesRef: new WeakRef(files),
+    length: files.length,
+    entries,
+  };
+  return entries;
+}
+
+export function buildFileMentionSuggestions(
+  files: readonly string[],
+  seed: string,
+  limit = MENTION_SUGGESTION_LIMIT
+): string[] {
   const trimmedSeed = seed.trim();
   if (!trimmedSeed) {
+    if (cachedFileMentionIndex !== null && cachedFileMentionIndex.filesRef.deref() !== files) {
+      cachedFileMentionIndex = null;
+    }
     return files.slice(0, limit);
   }
 
   const normalizedSeed = trimmedSeed.toLowerCase().replace(/\\/g, '/');
   const wantsPathPrefix = normalizedSeed.includes('/');
+  const entries = getNormalizedFileEntries(files);
 
   type Ranked = { file: string; rank: number; index: number };
   const ranked: Ranked[] = [];
 
-  files.forEach((file, index) => {
-    const normalizedPath = file.toLowerCase().replace(/\\/g, '/');
-    const filenameLower = normalizedPath.split('/').pop() ?? normalizedPath;
+  for (let index = 0; index < entries.length; index++) {
+    const { file, normalizedPath, filenameLower } = entries[index];
 
     const pathStartsWith = normalizedPath.startsWith(normalizedSeed);
     const pathContains = normalizedPath.includes(normalizedSeed);
@@ -35,10 +86,10 @@ export function buildFileMentionSuggestions(files: string[], seed: string, limit
     const exactFilename = filenameLower === normalizedSeed;
 
     if (wantsPathPrefix && !pathContains) {
-      return;
+      continue;
     }
     if (!pathContains && !filenameContains) {
-      return;
+      continue;
     }
 
     let rank: number;
@@ -53,7 +104,7 @@ export function buildFileMentionSuggestions(files: string[], seed: string, limit
     }
 
     ranked.push({ file, rank, index });
-  });
+  }
 
   return ranked
     .sort((a, b) => a.rank - b.rank || a.index - b.index)
