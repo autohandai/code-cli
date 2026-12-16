@@ -2265,6 +2265,14 @@ export class AutohandAgent {
     return this.laneRuntime;
   }
 
+  public getSwarmManager(): SwarmManager | undefined {
+    return this.swarmManager;
+  }
+
+  public getDreamEngine(): DreamEngine | undefined {
+    return this.dreamEngine;
+  }
+
   /**
    * Get the skills registry for skill management
    */

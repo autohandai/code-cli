@@ -1382,6 +1382,14 @@ export async function initializeAgentForRPC(
     if (Array.isArray(sessionStartHookResults) && sessionStartHookResults.length > 0) {
       invalidateSharedGitStatus(host.runtime, host.runtime?.workspaceRoot);
     }
+
+    const dreamDisabledByMode =
+      host.runtime?.options?.bare === true
+      || host.runtime?.options?.ephemeral === true
+      || host.runtime?.options?.daemon === false;
+    if (!dreamDisabledByMode) {
+      host.dreamEngine?.start?.();
+    }
   }
 
 /**

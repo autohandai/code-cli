@@ -2602,6 +2602,17 @@ export function initializeAgentDependencies(
           'First call the `swarm` tool with `action: "add"` to spawn specialized workers with clear, non-overlapping briefs (`workspace: "inherit"` for readers/reviewers; `"share"`, `"branch"`, or `"zit"` for parallel editors), and call `swarm` with `action: "plan"` to populate the Swarm Plan tab.',
           'Do not execute the entire goal solo when workers can own distinct slices in parallel. Use `swarm_post` with `@<worker>` or `@all` mentions to coordinate on the shared board, wait for worker reports via `@coordinator` mentions, synthesize verified results, and present the final outcome to the user.',
         ].join('\n');
+        if (host.runtime.isRpcMode || host.runtime.isAcpMode) {
+          if (host.isInstructionActive) {
+            host.pendingInkInstructions.push(createQueuedAgentInstruction({
+              text: prompt,
+              echoInTranscript: false,
+            }));
+          } else {
+            void host.runInstruction(prompt, { echoInTranscript: false }).catch(() => {});
+          }
+          return;
+        }
         host.pendingInkInstructions.push(createQueuedAgentInstruction({
           text: prompt,
           echoInTranscript: false,

@@ -42,6 +42,10 @@ import type {
 } from '@agentclientprotocol/sdk';
 import { methods, PROTOCOL_VERSION, RequestError } from '@agentclientprotocol/sdk';
 
+import type { SwarmManager } from '../../core/swarm/SwarmManager.js';
+import type { SwarmActionInput } from '../../core/swarm/types.js';
+import type { DreamEngine } from '../../core/dream/DreamEngine.js';
+import type { DreamSnapshot } from '../../core/dream/types.js';
 import { AutohandAgent } from '../../core/agent.js';
 import { isLikelyFilePathSlashInput } from '../../core/slashInputDetection.js';
 import { ConversationManager } from '../../core/conversationManager.js';
@@ -286,6 +290,25 @@ interface AcpSessionEntry {
   readonly lifecycle: AcpSessionLifecycle;
   stopForwardingHooks?: () => void;
   stopForwardingLanes?: () => void;
+  stopForwardingSwarm?: () => void;
+  stopForwardingDream?: () => void;
+}
+
+type SwarmDreamCapableAgent = AutohandAgent & {
+  getSwarmManager?: () => SwarmManager | undefined;
+  getDreamEngine?: () => (DreamEngine & {
+    subscribe?: (listener: (snapshot: DreamSnapshot) => void) => () => void;
+  }) | undefined;
+};
+
+function getAgentSwarmManager(agent: AutohandAgent): SwarmManager | undefined {
+  return (agent as SwarmDreamCapableAgent).getSwarmManager?.();
+}
+
+function getAgentDreamEngine(agent: AutohandAgent): (DreamEngine & {
+  subscribe?: (listener: (snapshot: DreamSnapshot) => void) => () => void;
+}) | undefined {
+  return (agent as SwarmDreamCapableAgent).getDreamEngine?.();
 }
 
 /** Namespaced ACP extension methods for background lanes (`cli_lanes`). */
@@ -298,6 +321,34 @@ export const ACP_LANE_METHODS = {
 
 /** Sent for every new entry in a lane's transcript, the lane's state included. */
 export const ACP_LANE_UPDATE_NOTIFICATION = '_autohand/lanes/update';
+
+/** Namespaced ACP extension methods for `/swarm`. */
+export const ACP_SWARM_METHODS = {
+  STATUS: '_autohand/swarm/status',
+  START: '_autohand/swarm/start',
+  ACTION: '_autohand/swarm/action',
+  POST: '_autohand/swarm/post',
+  DIFF: '_autohand/swarm/diff',
+  MERGE: '_autohand/swarm/merge',
+  SHUTDOWN: '_autohand/swarm/shutdown',
+} as const;
+
+/** Sent whenever the swarm state snapshot changes. */
+export const ACP_SWARM_UPDATE_NOTIFICATION = '_autohand/swarm/update';
+
+/** Namespaced ACP extension methods for `/dream`. */
+export const ACP_DREAM_METHODS = {
+  STATUS: '_autohand/dream/status',
+  NOW: '_autohand/dream/now',
+  REVIEW: '_autohand/dream/review',
+  KEEP: '_autohand/dream/keep',
+  DISMISS: '_autohand/dream/dismiss',
+  PRUNE: '_autohand/dream/prune',
+  CONFIG: '_autohand/dream/config',
+} as const;
+
+/** Sent whenever the dream engine state snapshot changes. */
+export const ACP_DREAM_UPDATE_NOTIFICATION = '_autohand/dream/update';
 
 /** Desktop supplies its selected account to this ACP process independently of the CLI login. */
 function applyAcpAccountCredential(config: LoadedConfig): LoadedConfig {
@@ -630,6 +681,12 @@ export class AutohandAcpAdapter implements Agent {
     entry.stopForwardingLanes = agent.getLaneRuntime?.()?.subscribe((lane, event) => {
       void this.emitHookSafe(ACP_LANE_UPDATE_NOTIFICATION, { sessionId: managedSessionId, lane, event });
     });
+    entry.stopForwardingSwarm = getAgentSwarmManager(agent)?.subscribe((snapshot) => {
+      void this.emitHookSafe(ACP_SWARM_UPDATE_NOTIFICATION, { sessionId: managedSessionId, swarm: snapshot });
+    });
+    entry.stopForwardingDream = getAgentDreamEngine(agent)?.subscribe?.((snapshot) => {
+      void this.emitHookSafe(ACP_DREAM_UPDATE_NOTIFICATION, { sessionId: managedSessionId, dream: snapshot });
+    });
     entry.configOptions.push(...buildConfigOptions(config, await this.availableModelIds(config)));
 
     agent.setOutputListener((event: AgentOutputEvent) => {
@@ -957,6 +1014,8 @@ export class AutohandAcpAdapter implements Agent {
     if (!entry || entry.lifecycle.state === 'closed') {
       throw RequestError.invalidParams({ message: 'Session not found' });
     }
+
+    getAgentDreamEngine(entry.agent)?.recordUserActivity?.();
 
     let workflowExecution;
     let workflowHooks;
@@ -1309,11 +1368,19 @@ export class AutohandAcpAdapter implements Agent {
 
   // The current SDK dispatches the former session/set_model RPC through its extension hook.
   async extMethod(method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
-    if (method !== 'session/set_model') return this.laneExtMethod(method, params);
-    if (typeof params?.sessionId !== 'string' || typeof params.modelId !== 'string') {
-      throw RequestError.invalidParams({ message: 'Expected sessionId and modelId strings' });
+    if (method === 'session/set_model') {
+      if (typeof params?.sessionId !== 'string' || typeof params.modelId !== 'string') {
+        throw RequestError.invalidParams({ message: 'Expected sessionId and modelId strings' });
+      }
+      return this.unstable_setSessionModel({ sessionId: params.sessionId, modelId: params.modelId });
     }
-    return this.unstable_setSessionModel({ sessionId: params.sessionId, modelId: params.modelId });
+    if ((Object.values(ACP_SWARM_METHODS) as string[]).includes(method)) {
+      return this.swarmExtMethod(method, params);
+    }
+    if ((Object.values(ACP_DREAM_METHODS) as string[]).includes(method)) {
+      return this.dreamExtMethod(method, params);
+    }
+    return this.laneExtMethod(method, params);
   }
 
   async unstable_setSessionModel(
@@ -1598,12 +1665,131 @@ export class AutohandAcpAdapter implements Agent {
     return { ok: delivery.ok, receipt: delivery.receipt };
   }
 
+  private async swarmExtMethod(method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const sessionId = typeof params.sessionId === 'string' ? params.sessionId : '';
+    const entry = this.sessions.get(sessionId);
+    if (!entry) throw RequestError.invalidParams({ sessionId }, 'Session not found');
+    const swarmManager = getAgentSwarmManager(entry.agent);
+    if (!swarmManager) throw RequestError.invalidParams(undefined, 'Swarm is unavailable in this session');
+
+    if (method === ACP_SWARM_METHODS.STATUS) {
+      return { swarm: swarmManager.getSnapshot() };
+    }
+    if (method === ACP_SWARM_METHODS.START) {
+      const goal = typeof params.goal === 'string' ? params.goal.trim() : '';
+      if (!goal) throw RequestError.invalidParams(undefined, 'goal is required');
+      const title = typeof params.title === 'string' && params.title.trim() ? params.title.trim() : undefined;
+      if (!swarmManager.isActive()) {
+        swarmManager.start(title ? { title } : undefined);
+      } else if (title) {
+        await swarmManager.executeAction({ action: 'title', title }, 'coordinator');
+      }
+      await entry.agent.handleSlashCommand('/swarm', [goal]);
+      return { ok: true, swarm: swarmManager.getSnapshot() };
+    }
+    if (method === ACP_SWARM_METHODS.ACTION) {
+      if (typeof params.action !== 'string' || !params.action.trim()) {
+        throw RequestError.invalidParams(undefined, 'action is required');
+      }
+      const actionInput: Record<string, unknown> = { ...params };
+      delete actionInput.sessionId;
+      const result = await swarmManager.executeAction(actionInput as unknown as SwarmActionInput, 'coordinator');
+      return { result, swarm: swarmManager.getSnapshot() };
+    }
+    if (method === ACP_SWARM_METHODS.POST) {
+      const message = typeof params.message === 'string' ? params.message.trim() : '';
+      if (!message) throw RequestError.invalidParams(undefined, 'message is required');
+      const post = swarmManager.post('user', message, 'post');
+      return { post, swarm: swarmManager.getSnapshot() };
+    }
+    if (method === ACP_SWARM_METHODS.DIFF) {
+      const worker = typeof params.worker === 'string' && params.worker.trim() ? params.worker.trim() : undefined;
+      const diffs = await swarmManager.diffWorker(worker);
+      return { diffs };
+    }
+    if (method === ACP_SWARM_METHODS.MERGE) {
+      const worker = typeof params.worker === 'string' ? params.worker.trim() : '';
+      if (!worker) throw RequestError.invalidParams(undefined, 'worker is required');
+      const options: { testCommand?: string; killAfter?: boolean } = {};
+      if (typeof params.testCommand === 'string' && params.testCommand.trim()) {
+        options.testCommand = params.testCommand.trim();
+      }
+      if (typeof params.killAfter === 'boolean') {
+        options.killAfter = params.killAfter;
+      }
+      const result = await swarmManager.mergeWorker(worker, options);
+      return { result };
+    }
+    if (method === ACP_SWARM_METHODS.SHUTDOWN) {
+      await swarmManager.shutdown();
+      return { ok: true, swarm: swarmManager.getSnapshot() };
+    }
+    throw RequestError.methodNotFound(method);
+  }
+
+  private async dreamExtMethod(method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const sessionId = typeof params.sessionId === 'string' ? params.sessionId : '';
+    const entry = this.sessions.get(sessionId);
+    if (!entry) throw RequestError.invalidParams({ sessionId }, 'Session not found');
+    const dreamEngine = getAgentDreamEngine(entry.agent);
+    if (!dreamEngine) throw RequestError.invalidParams(undefined, 'Dream engine is unavailable in this session');
+
+    if (method === ACP_DREAM_METHODS.STATUS) {
+      return { dream: dreamEngine.getSnapshot() };
+    }
+    if (method === ACP_DREAM_METHODS.NOW) {
+      const summary = await dreamEngine.triggerNow();
+      return { summary, dream: dreamEngine.getSnapshot() };
+    }
+    if (method === ACP_DREAM_METHODS.REVIEW) {
+      const entries = await dreamEngine.listReviewableDreams({ includeStale: false, autoExpire: true });
+      return { entries };
+    }
+    if (method === ACP_DREAM_METHODS.KEEP) {
+      const id = typeof params.id === 'string' ? params.id.trim() : '';
+      if (!id) throw RequestError.invalidParams(undefined, 'id is required');
+      const ok = await dreamEngine.keepDream(id);
+      return { ok };
+    }
+    if (method === ACP_DREAM_METHODS.DISMISS) {
+      const id = typeof params.id === 'string' ? params.id.trim() : '';
+      if (!id) throw RequestError.invalidParams(undefined, 'id is required');
+      const ok = await dreamEngine.dismissDream(id);
+      return { ok };
+    }
+    if (method === ACP_DREAM_METHODS.PRUNE) {
+      const { expiredCount, expiredIds } = await dreamEngine.pruneStaleDreams();
+      return { expiredCount, expiredIds };
+    }
+    if (method === ACP_DREAM_METHODS.CONFIG) {
+      const hasEnabled = typeof params.enabled === 'boolean';
+      const hasIdleTimeout = typeof params.idleTimeoutMinutes === 'number' && Number.isFinite(params.idleTimeoutMinutes);
+      if (!hasEnabled && !hasIdleTimeout) {
+        throw RequestError.invalidParams(undefined, 'enabled (boolean) or idleTimeoutMinutes (number) is required');
+      }
+      if (hasEnabled) {
+        dreamEngine.setEnabled(params.enabled as boolean);
+      }
+      if (hasIdleTimeout) {
+        dreamEngine.setIdleTimeoutMinutes(params.idleTimeoutMinutes as number);
+      }
+      return { dream: dreamEngine.getSnapshot() };
+    }
+    throw RequestError.methodNotFound(method);
+  }
+
   private retireSession(entry: AcpSessionEntry): void {
     entry.lifecycle.close();
     entry.stopForwardingHooks?.();
     entry.stopForwardingHooks = undefined;
     entry.stopForwardingLanes?.();
     entry.stopForwardingLanes = undefined;
+    entry.stopForwardingSwarm?.();
+    entry.stopForwardingSwarm = undefined;
+    entry.stopForwardingDream?.();
+    entry.stopForwardingDream = undefined;
+    getAgentDreamEngine(entry.agent)?.dispose?.();
+    void getAgentSwarmManager(entry.agent)?.shutdown?.().catch(() => {});
   }
 
   private forgetSession(sessionId: string): void {

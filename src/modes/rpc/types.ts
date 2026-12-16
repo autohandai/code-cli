@@ -22,6 +22,20 @@ import type {
   PruneArtifactsResult,
 } from '../../autoresearch/analysis.js';
 import type { DecisionRecord, EvaluationRecord } from '../../autoresearch/ledger.js';
+import type {
+  SwarmActionInput,
+  SwarmActionResult,
+  SwarmBoardPost,
+  SwarmBoardPostKind,
+  SwarmDiffResult,
+  SwarmMergeResult,
+  SwarmSnapshot,
+} from '../../core/swarm/types.js';
+import type {
+  DreamCycleSummary,
+  DreamReviewEntry,
+  DreamSnapshot,
+} from '../../core/dream/types.js';
 
 // ============================================================================
 // Blueprint answer-only contract
@@ -289,6 +303,22 @@ export const RPC_METHODS = {
   GOAL_QUEUE: 'autohand.goal.queue',
   GOAL_START_QUEUED: 'autohand.goal.startQueued',
   GOAL_LIST_TEMPLATES: 'autohand.goal.listTemplates',
+  // Swarm control
+  SWARM_STATUS: 'autohand.swarm.status',
+  SWARM_START: 'autohand.swarm.start',
+  SWARM_ACTION: 'autohand.swarm.action',
+  SWARM_POST: 'autohand.swarm.post',
+  SWARM_DIFF: 'autohand.swarm.diff',
+  SWARM_MERGE: 'autohand.swarm.merge',
+  SWARM_SHUTDOWN: 'autohand.swarm.shutdown',
+  // Dream reflection control
+  DREAM_STATUS: 'autohand.dream.status',
+  DREAM_NOW: 'autohand.dream.now',
+  DREAM_REVIEW: 'autohand.dream.review',
+  DREAM_KEEP: 'autohand.dream.keep',
+  DREAM_DISMISS: 'autohand.dream.dismiss',
+  DREAM_PRUNE: 'autohand.dream.prune',
+  DREAM_CONFIG: 'autohand.dream.config',
 } as const;
 
 /**
@@ -383,6 +413,9 @@ export const RPC_NOTIFICATIONS = {
   HOOK_CONTEXT_OVERFLOW: 'autohand.hook.contextOverflow',
   HOOK_CONTEXT_WARNING: 'autohand.hook.contextWarning',
   HOOK_CONTEXT_CRITICAL: 'autohand.hook.contextCritical',
+  // Swarm and Dream lifecycle notifications
+  SWARM_UPDATE: 'autohand.swarmUpdate',
+  DREAM_UPDATE: 'autohand.dreamUpdate',
 } as const;
 
 // ============================================================================
@@ -1612,3 +1645,98 @@ export interface McpSetServersResult {
 // ============================================================================
 // Setup Wizard Types
 // ============================================================================
+
+// ============================================================================
+// Swarm & Dream RPC Types
+// ============================================================================
+
+export interface SwarmStartParams {
+  title?: string;
+  goal?: string;
+}
+
+export type SwarmActionParams = SwarmActionInput & {
+  caller?: string;
+};
+
+export interface SwarmPostParams {
+  body: string;
+  author?: string;
+  kind?: SwarmBoardPostKind;
+}
+
+export interface SwarmDiffParams {
+  name?: string;
+}
+
+export interface SwarmMergeParams {
+  name: string;
+  testCommand?: string;
+  killAfter?: boolean;
+  summary?: string;
+}
+
+export interface SwarmShutdownResult {
+  success: boolean;
+}
+
+export type SwarmStatusResult = SwarmSnapshot;
+export type SwarmStartResult = SwarmSnapshot;
+export type SwarmActionRpcResult = SwarmActionResult;
+export type SwarmPostResult = SwarmBoardPost;
+export type SwarmDiffRpcResult = SwarmDiffResult[];
+export type SwarmMergeRpcResult = SwarmMergeResult;
+
+export interface SwarmUpdateNotificationParams {
+  snapshot: SwarmSnapshot;
+  timestamp: string;
+}
+
+export interface DreamReviewParams {
+  includeStale?: boolean;
+  autoExpire?: boolean;
+}
+
+export interface DreamKeepParams {
+  id: string;
+}
+
+export interface DreamDismissParams {
+  id: string;
+}
+
+export interface DreamConfigParams {
+  enabled?: boolean;
+  idleTimeoutMinutes?: number;
+}
+
+export type DreamStatusResult = DreamSnapshot;
+
+export interface DreamNowResult {
+  summary: DreamCycleSummary | null;
+  snapshot: DreamSnapshot;
+}
+
+export interface DreamReviewResult {
+  entries: DreamReviewEntry[];
+  snapshot: DreamSnapshot;
+}
+
+export interface DreamEntryActionResult {
+  success: boolean;
+  id: string;
+  snapshot: DreamSnapshot;
+}
+
+export interface DreamPruneResult {
+  expiredCount: number;
+  expiredIds: string[];
+  snapshot: DreamSnapshot;
+}
+
+export type DreamConfigResult = DreamSnapshot;
+
+export interface DreamUpdateNotificationParams {
+  snapshot: DreamSnapshot;
+  timestamp: string;
+}

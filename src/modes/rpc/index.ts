@@ -58,6 +58,15 @@ import type {
   McpInvokeResponseParams,
   LearnRecommendParams,
   LearnGenerateParams,
+  SwarmStartParams,
+  SwarmActionParams,
+  SwarmPostParams,
+  SwarmDiffParams,
+  SwarmMergeParams,
+  DreamReviewParams,
+  DreamKeepParams,
+  DreamDismissParams,
+  DreamConfigParams,
 } from './types.js';
 import {
   RPC_METHODS,
@@ -1524,6 +1533,111 @@ async function handleSingleRequest(
 
       case RPC_METHODS.GOAL_LIST_TEMPLATES: {
         result = await adapter.handleGoalListTemplates();
+        break;
+      }
+
+      case RPC_METHODS.SWARM_STATUS: {
+        result = adapter.handleSwarmStatus();
+        break;
+      }
+
+      case RPC_METHODS.SWARM_START: {
+        result = adapter.handleSwarmStart(params as SwarmStartParams | undefined);
+        break;
+      }
+
+      case RPC_METHODS.SWARM_ACTION: {
+        const actionParams = params as Partial<SwarmActionParams> | undefined;
+        if (!actionParams?.action) {
+          if (shouldRespond) {
+            return createErrorResponse(id!, JSON_RPC_ERROR_CODES.INVALID_PARAMS, 'Missing required parameter: action');
+          }
+          return null;
+        }
+        result = await adapter.handleSwarmAction(actionParams as SwarmActionParams);
+        break;
+      }
+
+      case RPC_METHODS.SWARM_POST: {
+        const postParams = params as Partial<SwarmPostParams> | undefined;
+        if (!postParams?.body || !postParams.body.trim()) {
+          if (shouldRespond) {
+            return createErrorResponse(id!, JSON_RPC_ERROR_CODES.INVALID_PARAMS, 'Missing required parameter: body');
+          }
+          return null;
+        }
+        result = adapter.handleSwarmPost(postParams as SwarmPostParams);
+        break;
+      }
+
+      case RPC_METHODS.SWARM_DIFF: {
+        result = await adapter.handleSwarmDiff(params as SwarmDiffParams | undefined);
+        break;
+      }
+
+      case RPC_METHODS.SWARM_MERGE: {
+        const mergeParams = params as Partial<SwarmMergeParams> | undefined;
+        if (!mergeParams?.name || !mergeParams.name.trim()) {
+          if (shouldRespond) {
+            return createErrorResponse(id!, JSON_RPC_ERROR_CODES.INVALID_PARAMS, 'Missing required parameter: name');
+          }
+          return null;
+        }
+        result = await adapter.handleSwarmMerge(mergeParams as SwarmMergeParams);
+        break;
+      }
+
+      case RPC_METHODS.SWARM_SHUTDOWN: {
+        result = await adapter.handleSwarmShutdown();
+        break;
+      }
+
+      case RPC_METHODS.DREAM_STATUS: {
+        result = adapter.handleDreamStatus();
+        break;
+      }
+
+      case RPC_METHODS.DREAM_NOW: {
+        result = await adapter.handleDreamNow();
+        break;
+      }
+
+      case RPC_METHODS.DREAM_REVIEW: {
+        result = await adapter.handleDreamReview(params as DreamReviewParams | undefined);
+        break;
+      }
+
+      case RPC_METHODS.DREAM_KEEP: {
+        const keepParams = params as Partial<DreamKeepParams> | undefined;
+        if (!keepParams?.id || !keepParams.id.trim()) {
+          if (shouldRespond) {
+            return createErrorResponse(id!, JSON_RPC_ERROR_CODES.INVALID_PARAMS, 'Missing required parameter: id');
+          }
+          return null;
+        }
+        result = await adapter.handleDreamKeep(keepParams as DreamKeepParams);
+        break;
+      }
+
+      case RPC_METHODS.DREAM_DISMISS: {
+        const dismissParams = params as Partial<DreamDismissParams> | undefined;
+        if (!dismissParams?.id || !dismissParams.id.trim()) {
+          if (shouldRespond) {
+            return createErrorResponse(id!, JSON_RPC_ERROR_CODES.INVALID_PARAMS, 'Missing required parameter: id');
+          }
+          return null;
+        }
+        result = await adapter.handleDreamDismiss(dismissParams as DreamDismissParams);
+        break;
+      }
+
+      case RPC_METHODS.DREAM_PRUNE: {
+        result = await adapter.handleDreamPrune();
+        break;
+      }
+
+      case RPC_METHODS.DREAM_CONFIG: {
+        result = adapter.handleDreamConfig((params ?? {}) as DreamConfigParams);
         break;
       }
 

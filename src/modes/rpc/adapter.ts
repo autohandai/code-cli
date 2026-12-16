@@ -144,6 +144,28 @@ import type {
   HookContextOverflowNotificationParams,
   HookContextWarningNotificationParams,
   HookContextCriticalNotificationParams,
+  SwarmStartParams,
+  SwarmActionParams,
+  SwarmPostParams,
+  SwarmDiffParams,
+  SwarmMergeParams,
+  SwarmStatusResult,
+  SwarmStartResult,
+  SwarmActionRpcResult,
+  SwarmPostResult,
+  SwarmDiffRpcResult,
+  SwarmMergeRpcResult,
+  SwarmShutdownResult,
+  DreamReviewParams,
+  DreamKeepParams,
+  DreamDismissParams,
+  DreamConfigParams,
+  DreamStatusResult,
+  DreamNowResult,
+  DreamReviewResult,
+  DreamEntryActionResult,
+  DreamPruneResult,
+  DreamConfigResult,
 } from './types.js';
 import { normalizePermissionPromptResponse, type PermissionPromptResponse } from '../../permissions/types.js';
 import {
@@ -388,6 +410,8 @@ export class RPCAdapter {
   private browserV2PromptInjected = false;
   private shutdownPromise: Promise<void> | null = null;
   private hookLifecycleUnsubscribe: (() => void) | null = null;
+  private swarmUnsubscribe: (() => void) | null = null;
+  private dreamUnsubscribe: (() => void) | null = null;
   private hookSessionErrorPrompt: symbol | null = null;
   private sessionStartedAt = 0;
   private automodeManager: AutomodeManager | null = null;
@@ -470,6 +494,30 @@ export class RPCAdapter {
     const hookManager = agent.getHookManager?.();
     this.hookLifecycleUnsubscribe = hookManager?.subscribeLifecycle?.((context) => {
       this.handleHookLifecycle(context);
+    }) ?? null;
+
+    this.swarmUnsubscribe?.();
+    const swarmManager = agent.getSwarmManager?.();
+    this.swarmUnsubscribe = swarmManager?.subscribe?.((snapshot) => {
+      if (this.notificationsSealed) {
+        return;
+      }
+      writeNotification(RPC_NOTIFICATIONS.SWARM_UPDATE, {
+        snapshot,
+        timestamp: createTimestamp(),
+      });
+    }) ?? null;
+
+    this.dreamUnsubscribe?.();
+    const dreamEngine = agent.getDreamEngine?.();
+    this.dreamUnsubscribe = dreamEngine?.subscribe?.((snapshot) => {
+      if (this.notificationsSealed) {
+        return;
+      }
+      writeNotification(RPC_NOTIFICATIONS.DREAM_UPDATE, {
+        snapshot,
+        timestamp: createTimestamp(),
+      });
     }) ?? null;
 
     // Emit agent start notification
@@ -612,6 +660,180 @@ export class RPCAdapter {
     return { ok: false, message: GOAL_FEATURE_DISABLED_MESSAGE };
   }
 
+  handleSwarmStatus(): SwarmStatusResult {
+    const swarmManager = this.agent?.getSwarmManager?.();
+    if (!swarmManager) {
+      throw new Error('Swarm manager not initialized');
+    }
+    return swarmManager.getSnapshot();
+  }
+
+  handleSwarmStart(params?: SwarmStartParams): SwarmStartResult {
+    const swarmManager = this.agent?.getSwarmManager?.();
+    if (!swarmManager) {
+      throw new Error('Swarm manager not initialized');
+    }
+    const title = params?.title?.trim() || params?.goal?.trim();
+    return swarmManager.start(title ? { title } : undefined);
+  }
+
+  async handleSwarmAction(params: SwarmActionParams): Promise<SwarmActionRpcResult> {
+    const swarmManager = this.agent?.getSwarmManager?.();
+    if (!swarmManager) {
+      throw new Error('Swarm manager not initialized');
+    }
+    const { caller, ...actionInput } = params;
+    return swarmManager.executeAction(actionInput, caller ?? 'coordinator');
+  }
+
+  handleSwarmPost(params: SwarmPostParams): SwarmPostResult {
+    const swarmManager = this.agent?.getSwarmManager?.();
+    if (!swarmManager) {
+      throw new Error('Swarm manager not initialized');
+    }
+    if (!params.body || !params.body.trim()) {
+      throw new Error('Missing required parameter: body');
+    }
+    return swarmManager.post(
+      params.author ?? 'coordinator',
+      params.body,
+      params.kind ?? 'post',
+    );
+  }
+
+  async handleSwarmDiff(params?: SwarmDiffParams): Promise<SwarmDiffRpcResult> {
+    const swarmManager = this.agent?.getSwarmManager?.();
+    if (!swarmManager) {
+      throw new Error('Swarm manager not initialized');
+    }
+    return swarmManager.diffWorker(params?.name);
+  }
+
+  async handleSwarmMerge(params: SwarmMergeParams): Promise<SwarmMergeRpcResult> {
+    const swarmManager = this.agent?.getSwarmManager?.();
+    if (!swarmManager) {
+      throw new Error('Swarm manager not initialized');
+    }
+    if (!params.name || !params.name.trim()) {
+      throw new Error('Missing required parameter: name');
+    }
+    return swarmManager.mergeWorker(params.name, {
+      ...(params.testCommand !== undefined ? { testCommand: params.testCommand } : {}),
+      ...(params.killAfter !== undefined ? { killAfter: params.killAfter } : {}),
+      ...(params.summary !== undefined ? { summary: params.summary } : {}),
+    });
+  }
+
+  async handleSwarmShutdown(): Promise<SwarmShutdownResult> {
+    const swarmManager = this.agent?.getSwarmManager?.();
+    if (!swarmManager) {
+      throw new Error('Swarm manager not initialized');
+    }
+    await swarmManager.shutdown();
+    return { success: true };
+  }
+
+  handleDreamStatus(): DreamStatusResult {
+    const dreamEngine = this.agent?.getDreamEngine?.();
+    if (!dreamEngine) {
+      throw new Error('Dream engine not initialized');
+    }
+    return dreamEngine.getSnapshot();
+  }
+
+  async handleDreamNow(): Promise<DreamNowResult> {
+    const dreamEngine = this.agent?.getDreamEngine?.();
+    if (!dreamEngine) {
+      throw new Error('Dream engine not initialized');
+    }
+    const summary = await dreamEngine.triggerNow();
+    return {
+      summary,
+      snapshot: dreamEngine.getSnapshot(),
+    };
+  }
+
+  async handleDreamReview(params?: DreamReviewParams): Promise<DreamReviewResult> {
+    const dreamEngine = this.agent?.getDreamEngine?.();
+    if (!dreamEngine) {
+      throw new Error('Dream engine not initialized');
+    }
+    const entries = await dreamEngine.listReviewableDreams({
+      ...(params?.includeStale !== undefined ? { includeStale: params.includeStale } : {}),
+      ...(params?.autoExpire !== undefined ? { autoExpire: params.autoExpire } : {}),
+    });
+    return {
+      entries,
+      snapshot: dreamEngine.getSnapshot(),
+    };
+  }
+
+  async handleDreamKeep(params: DreamKeepParams): Promise<DreamEntryActionResult> {
+    const dreamEngine = this.agent?.getDreamEngine?.();
+    if (!dreamEngine) {
+      throw new Error('Dream engine not initialized');
+    }
+    if (!params.id || !params.id.trim()) {
+      throw new Error('Missing required parameter: id');
+    }
+    const success = await dreamEngine.keepDream(params.id);
+    return {
+      success,
+      id: params.id,
+      snapshot: dreamEngine.getSnapshot(),
+    };
+  }
+
+  async handleDreamDismiss(params: DreamDismissParams): Promise<DreamEntryActionResult> {
+    const dreamEngine = this.agent?.getDreamEngine?.();
+    if (!dreamEngine) {
+      throw new Error('Dream engine not initialized');
+    }
+    if (!params.id || !params.id.trim()) {
+      throw new Error('Missing required parameter: id');
+    }
+    const success = await dreamEngine.dismissDream(params.id);
+    return {
+      success,
+      id: params.id,
+      snapshot: dreamEngine.getSnapshot(),
+    };
+  }
+
+  async handleDreamPrune(): Promise<DreamPruneResult> {
+    const dreamEngine = this.agent?.getDreamEngine?.();
+    if (!dreamEngine) {
+      throw new Error('Dream engine not initialized');
+    }
+    const result = await dreamEngine.pruneStaleDreams();
+    return {
+      ...result,
+      snapshot: dreamEngine.getSnapshot(),
+    };
+  }
+
+  handleDreamConfig(params: DreamConfigParams): DreamConfigResult {
+    const dreamEngine = this.agent?.getDreamEngine?.();
+    if (!dreamEngine) {
+      throw new Error('Dream engine not initialized');
+    }
+    if (typeof params.enabled === 'boolean') {
+      dreamEngine.setEnabled(params.enabled);
+      this.config.dream = {
+        ...this.config.dream,
+        enabled: params.enabled,
+      };
+    }
+    if (typeof params.idleTimeoutMinutes === 'number') {
+      dreamEngine.setIdleTimeoutMinutes(params.idleTimeoutMinutes);
+      this.config.dream = {
+        ...this.config.dream,
+        idleTimeoutMinutes: params.idleTimeoutMinutes,
+      };
+    }
+    return dreamEngine.getSnapshot();
+  }
+
   /**
    * Get message history
    */
@@ -634,6 +856,7 @@ export class RPCAdapter {
    * the full agent run before the JSON-RPC request is acknowledged.
    */
   startPrompt(requestId: JsonRpcId, params: PromptParams): PromptResult {
+    this.agent?.getDreamEngine?.()?.recordUserActivity?.();
     const prompt = this.beginPrompt();
     let resolveStart!: () => void;
     const settled = new Promise<void>((resolve) => {
@@ -828,6 +1051,7 @@ export class RPCAdapter {
    * Returns result for JSON-RPC response
    */
   async handlePrompt(requestId: JsonRpcId, params: PromptParams): Promise<PromptResult> {
+    this.agent?.getDreamEngine?.()?.recordUserActivity?.();
     const prompt = this.beginPrompt();
     return this.trackPromptWork(this.runAcceptedPrompt(requestId, params, prompt));
   }
@@ -1258,6 +1482,7 @@ export class RPCAdapter {
    * Handle abort request (can be notification with null id for instant abort)
    */
   handleAbort(_requestId: JsonRpcId | null): AbortResult {
+    this.agent?.getDreamEngine?.()?.recordUserActivity?.();
     const prompt = this.activePrompt;
     writeRpcDebugLine(`handleAbort activePrompt=${!!prompt}`);
 
@@ -3204,6 +3429,12 @@ export class RPCAdapter {
       this.lifecycle.send('shutdown');
       this.hookLifecycleUnsubscribe?.();
       this.hookLifecycleUnsubscribe = null;
+      this.swarmUnsubscribe?.();
+      this.swarmUnsubscribe = null;
+      this.dreamUnsubscribe?.();
+      this.dreamUnsubscribe = null;
+      this.agent?.getDreamEngine?.()?.dispose?.();
+      const swarmShutdown = this.agent?.getSwarmManager?.()?.shutdown?.().catch(() => {}) ?? Promise.resolve();
       this.stopKeepalive();
       const pendingPromptStarts = this.cancelPendingPromptStarts();
 
@@ -3256,6 +3487,7 @@ export class RPCAdapter {
       agent?.setOutputListener(undefined);
       const resourceShutdown = agent?.shutdownRuntimeResources().catch(() => {}) ?? Promise.resolve();
       const cleanup = Promise.allSettled([
+        swarmShutdown,
         resourceShutdown,
         ...pendingPromptStarts,
         ...(promptWork ? [promptWork] : []),
