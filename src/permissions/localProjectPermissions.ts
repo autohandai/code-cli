@@ -14,6 +14,7 @@ import type {
   TelemetrySettings,
   HooksSettings,
   McpSettings,
+  DreamSettings,
 } from '../types.js';
 
 const LOCAL_SETTINGS_FILE = 'settings.local.json';
@@ -36,6 +37,8 @@ export interface LocalProjectSettings {
   hooks?: HooksSettings;
   /** Project MCP servers, appended to (and able to override) global servers by name */
   mcp?: McpSettings;
+  /** Idle background reflection (dream) settings override */
+  dream?: DreamSettings;
 }
 
 function normalizePermissionSettings(settings: PermissionSettings | undefined): PermissionSettings | undefined {

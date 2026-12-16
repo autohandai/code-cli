@@ -55,6 +55,7 @@ For local repository scanning and credential reuse during workflow uploads, see
 - [Hooks Settings](#hooks-settings)
 - [MCP Settings](#mcp-settings)
 - [Chrome Extension Settings](#chrome-extension-settings)
+- [Dream Settings](#dream-settings)
 - [Complete Example](#complete-example)
 
 ---
@@ -2855,6 +2856,41 @@ autohand --no-browser       # Start with browser bridge disabled
 /browser                   # Open browser integration panel
 /browser disconnect        # Close the browser bridge connection
 ```
+
+---
+
+## Dream Settings
+
+Control idle background reflection (`/dream`), which distills durable insights from recent repository activity into memory while the session is idle.
+
+```json
+{
+  "dream": {
+    "enabled": true,
+    "idleTimeoutMinutes": 10,
+    "maxMemoriesPerDream": 3,
+    "scope": "project"
+  }
+}
+```
+
+| Key                   | Type      | Default     | Description                                                                 |
+| --------------------- | --------- | ----------- | --------------------------------------------------------------------------- |
+| `enabled`             | `boolean` | `true`      | Enable or disable automatic idle background reflection                      |
+| `idleTimeoutMinutes`  | `number`  | `10`        | Minutes of inactivity before triggering a dream cycle (finite number >= 1)  |
+| `maxMemoriesPerDream` | `number`  | `3`         | Maximum memories saved per dream cycle (integer `1`–`10`)                   |
+| `scope`               | `string`  | `"project"` | Memory storage scope for dream insights: `"project"` or `"user"`            |
+
+### CLI Flags
+
+```bash
+autohand --dream            # Enable idle background reflection for this session
+autohand --dream on         # Explicitly enable idle background reflection
+autohand --dream off        # Disable idle background reflection for this session
+autohand --no-dream         # Disable idle background reflection for this session
+```
+
+Dream mode is automatically disabled when running with `--bare`, `--ephemeral`, or `--no-daemon`.
 
 ---
 

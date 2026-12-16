@@ -9,7 +9,7 @@ import type { DeprecatedBrowserOption } from '../browser/compatibility.js';
 
 import { SEARCH_PROVIDERS } from '../search/providers.js';
 
-export interface RootCliOptions extends CLIOptions {
+export interface RootCliOptions extends Omit<CLIOptions, 'dream'> {
   _authConfig?: LoadedConfig;
   dir?: string;
   mode?: string;
@@ -28,6 +28,11 @@ export interface RootCliOptions extends CLIOptions {
   offline?: boolean;
   tracesOn?: boolean;
   tracesOff?: boolean;
+  dream?: boolean | string;
+}
+
+export interface NormalizedRootCliOptions extends Omit<RootCliOptions, 'dream'> {
+  dream?: boolean;
 }
 
 export interface InitialCliOptionsNormalization {
@@ -93,6 +98,13 @@ export function normalizeInitialCliOptions(
   } else {
     options.syncSettings = syncSettings;
   }
+  const dream = parseBooleanOption(options.dream);
+  if (dream === 'invalid') {
+    result.invalidOption ??= `Invalid value for --dream: ${JSON.stringify(options.dream)}. Expected on/off or true/false.`;
+    options.dream = undefined;
+  } else {
+    options.dream = dream;
+  }
   if (options.systemPrompt) {
     options.sysPrompt = options.systemPrompt;
   }
@@ -110,10 +122,15 @@ export function normalizeInitialCliOptions(
     options.syncSettings = false;
     options.contextCompact = false;
     options.browser = false;
+    options.dream = false;
+  }
+  if (options.ephemeral) {
+    options.dream = false;
   }
   if (options.daemon === false) {
     options.syncSettings = false;
     options.browser = false;
+    options.dream = false;
   }
   return result;
 }

@@ -841,6 +841,14 @@ function mergeWorkspaceSettings(
     };
   }
 
+  // Merge dream settings
+  if (workspaceSettings.dream) {
+    merged.dream = {
+      ...merged.dream,
+      ...workspaceSettings.dream,
+    };
+  }
+
   // Merge permissions settings
   if (workspaceSettings.permissions) {
     // PermissionManager keeps lists in their original scopes. Flattening these
@@ -956,6 +964,7 @@ const WORKSPACE_OVERLAY_OBJECT_KEYS: readonly WorkspaceOverlayObjectKey[] = [
   "network",
   "telemetry",
   "permissions",
+  "dream",
 ];
 
 interface OverlaySections {
@@ -965,6 +974,7 @@ interface OverlaySections {
   network?: AutohandConfig["network"];
   telemetry?: AutohandConfig["telemetry"];
   permissions?: AutohandConfig["permissions"];
+  dream?: AutohandConfig["dream"];
 }
 
 function cloneOverlaySections(config: AutohandConfig): OverlaySections {
@@ -975,6 +985,7 @@ function cloneOverlaySections(config: AutohandConfig): OverlaySections {
     network: config.network,
     telemetry: config.telemetry,
     permissions: config.permissions,
+    dream: config.dream,
   });
 }
 
@@ -1499,7 +1510,7 @@ function validateShellSettings(config: AutohandConfig, configPath: string): void
   }
 }
 
-function validateConfig(config: AutohandConfig, configPath: string): void {
+export function validateConfig(config: AutohandConfig, configPath: string): void {
   validateShellSettings(config, configPath);
   if (config.tools !== undefined) {
     if (!isPlainObject(config.tools)) throw new Error(`tools must be an object in ${configPath}`);
@@ -1757,6 +1768,44 @@ function validateConfig(config: AutohandConfig, configPath: string): void {
     }
     if (config.agent.useMemories !== undefined && typeof config.agent.useMemories !== "boolean") {
       throw new Error(`agent.useMemories must be boolean in ${configPath}`);
+    }
+  }
+
+  // Validate dream config
+  if (config.dream !== undefined) {
+    if (!isPlainObject(config.dream)) {
+      throw new Error(`dream must be an object in ${configPath}`);
+    }
+    if (config.dream.enabled !== undefined && typeof config.dream.enabled !== "boolean") {
+      throw new Error(`dream.enabled must be boolean in ${configPath}`);
+    }
+    if (
+      config.dream.idleTimeoutMinutes !== undefined &&
+      (
+        typeof config.dream.idleTimeoutMinutes !== "number" ||
+        !Number.isFinite(config.dream.idleTimeoutMinutes) ||
+        config.dream.idleTimeoutMinutes < 1
+      )
+    ) {
+      throw new Error(`dream.idleTimeoutMinutes must be a positive finite number >= 1 in ${configPath}`);
+    }
+    if (
+      config.dream.maxMemoriesPerDream !== undefined &&
+      (
+        typeof config.dream.maxMemoriesPerDream !== "number" ||
+        !Number.isSafeInteger(config.dream.maxMemoriesPerDream) ||
+        config.dream.maxMemoriesPerDream < 1 ||
+        config.dream.maxMemoriesPerDream > 10
+      )
+    ) {
+      throw new Error(`dream.maxMemoriesPerDream must be an integer between 1 and 10 in ${configPath}`);
+    }
+    if (
+      config.dream.scope !== undefined &&
+      config.dream.scope !== "project" &&
+      config.dream.scope !== "user"
+    ) {
+      throw new Error(`dream.scope must be 'project' or 'user' in ${configPath}`);
     }
   }
 

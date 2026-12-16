@@ -97,6 +97,7 @@ import {
   normalizePromptAndProtocolOptions,
   normalizeSearchEngineOption,
   normalizeTmuxWorktreeOption,
+  type NormalizedRootCliOptions,
   type RootCliOptions,
   validateZitOption,
 } from './startup/cliOptions.js';
@@ -491,6 +492,8 @@ program
   .option('--login', 'Sign in to your Autohand account', false)
   .option('--logout', 'Sign out of your Autohand account', false)
   .option('--sync-settings [bool]', 'Enable/disable settings sync (default: false)')
+  .option('--dream [state]', 'Enable or disable idle background reflection (on/off)')
+  .option('--no-dream', 'Disable idle background reflection')
   .option('--patch', 'Generate git patch without applying changes (requires --prompt)', false)
   .option('--output <file>', 'Output file for patch (default: stdout, used with --patch)')
   .option('--mode <mode>', 'Run mode: interactive (default), rpc, or acp', 'interactive')
@@ -557,13 +560,13 @@ program
     '  autohand --auto-commit -p "Fix lint"',
     '',
   ].join('\n'))
-  .action(async (positionalPrompt: string | undefined, opts: RootCliOptions) => {
-    if (opts.config && /\.ya?ml$/i.test(opts.config)) {
+  .action(async (positionalPrompt: string | undefined, rawOpts: RootCliOptions) => {
+    if (rawOpts.config && /\.ya?ml$/i.test(rawOpts.config)) {
       const { launchFactoryConfig } = await import('./commands/factoryConfig.js');
       const cliOptions = program.options
         .filter(option => program.getOptionValueSource(option.attributeName()) === 'cli')
         .map(option => ({ name: option.attributeName(), flags: option.flags }));
-      const factory = await launchFactoryConfig(opts.config, { positionalPrompt, cliOptions });
+      const factory = await launchFactoryConfig(rawOpts.config, { positionalPrompt, cliOptions });
       if (factory.kind === 'rejected') {
         console.error(chalk.red(factory.message));
         process.exitCode = 1;
@@ -577,16 +580,16 @@ program
     // Clear screen immediately for Cursor-like behavior (before any output)
     if (
       process.stdout.isTTY
-      && opts.mode !== 'rpc'
-      && opts.mode !== 'acp'
+      && rawOpts.mode !== 'rpc'
+      && rawOpts.mode !== 'acp'
       && process.env.AUTOHAND_NO_BANNER !== '1'
-      && opts.outputFormat === undefined
-      && opts.json === undefined
+      && rawOpts.outputFormat === undefined
+      && rawOpts.json === undefined
     ) {
       process.stdout.write('\x1b[3J\x1b[2J\x1b[H');
     }
 
-    const normalization = normalizeInitialCliOptions(opts);
+    const normalization = normalizeInitialCliOptions(rawOpts);
     if (normalization.invalidOption) {
       console.error(chalk.red(normalization.invalidOption));
       process.exit(2);
@@ -594,6 +597,11 @@ program
     if (normalization.deprecatedBrowserOption) {
       console.warn(chalk.yellow(formatDeprecatedBrowserOptionWarning(normalization.deprecatedBrowserOption)));
     }
+
+    const opts: NormalizedRootCliOptions = {
+      ...rawOpts,
+      dream: typeof rawOpts.dream === 'boolean' ? rawOpts.dream : undefined,
+    };
 
     if (opts.tracesOn || opts.tracesOff) {
       const enabled = opts.tracesOn === true;
