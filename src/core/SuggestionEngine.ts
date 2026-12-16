@@ -61,6 +61,7 @@ export interface SuggestionEngineOptions {
 export class SuggestionEngine {
   private suggestion: string | null = null;
   private abortController: AbortController | null = null;
+  private generation = 0;
   private readonly toolConstraint: string;
   private readonly debugLogger?: (message: string) => void;
   private readonly isEnabled: () => boolean;
@@ -82,7 +83,11 @@ export class SuggestionEngine {
     gitStatus?: string;
     recentFiles: string[];
     recentCommits?: string;
-  }): Promise<void> {
+  }, options?: { signal?: AbortSignal }): Promise<void> {
+    if (options?.signal?.aborted) {
+      return;
+    }
+
     const contextParts: string[] = [];
     if (context.gitStatus) {
       contextParts.push(`Git status:\n${context.gitStatus}`);
@@ -102,7 +107,7 @@ export class SuggestionEngine {
     await this.executeWithTimeout([
       { role: 'system', content: STARTUP_SUGGESTION_PROMPT + this.toolConstraint },
       { role: 'user', content: contextParts.join('\n\n') },
-    ]);
+    ], options?.signal);
   }
 
   async generate(history: LLMMessage[]): Promise<void> {
@@ -131,6 +136,7 @@ export class SuggestionEngine {
   }
 
   cancel(): void {
+    this.generation += 1;
     if (this.abortController) {
       this.abortController.abort();
       this.abortController = null;
@@ -149,8 +155,12 @@ export class SuggestionEngine {
     this.suggestion = null;
   }
 
-  private async executeWithTimeout(messages: LLMMessage[]): Promise<void> {
+  private async executeWithTimeout(messages: LLMMessage[], externalSignal?: AbortSignal): Promise<void> {
     this.cancel();
+    const requestGeneration = this.generation;
+    if (externalSignal?.aborted) {
+      return;
+    }
     if (!this.isEnabled()) {
       this.suggestion = null;
       return;
@@ -163,6 +173,17 @@ export class SuggestionEngine {
     const timeout = setTimeout(() => controller.abort(), SUGGESTION_TIMEOUT_MS);
     const startTime = Date.now();
     let removeAbortListener = () => {};
+    let removeExternalAbortListener = () => {};
+
+    if (externalSignal) {
+      const onExternalAbort = () => controller.abort();
+      if (externalSignal.aborted) {
+        controller.abort();
+      } else {
+        externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+        removeExternalAbortListener = () => externalSignal.removeEventListener('abort', onExternalAbort);
+      }
+    }
 
     try {
       const abortPromise = new Promise<never>((_, reject) => {
@@ -182,17 +203,22 @@ export class SuggestionEngine {
       });
 
       const suggest = this.options?.suggest;
+      const providerPromise = suggest
+        ? suggest(messages, controller.signal).then(content => ({ content: content ?? '' }))
+        : this.llm.complete({
+            messages,
+            maxTokens: 60,
+            temperature: 0.7,
+            signal: controller.signal,
+          });
+      void providerPromise.catch(() => undefined);
+
       const response = await Promise.race([
-        suggest ? suggest(messages, controller.signal).then(content => ({ content: content ?? '' })) : this.llm.complete({
-          messages,
-          maxTokens: 60,
-          temperature: 0.7,
-          signal: controller.signal,
-        }),
+        providerPromise,
         abortPromise,
       ]);
 
-      if (controller.signal.aborted) {
+      if (controller.signal.aborted || requestGeneration !== this.generation) {
         if (debug) this.debugLogger?.(`[SUGGESTION] Aborted after ${Date.now() - startTime}ms`);
         return;
       }
@@ -207,7 +233,7 @@ export class SuggestionEngine {
       this.suggestion = sanitizeSuggestion(raw);
       if (debug) this.debugLogger?.(`[SUGGESTION] Generated "${this.suggestion}" in ${Date.now() - startTime}ms`);
     } catch (err) {
-      if (!controller.signal.aborted) {
+      if (!controller.signal.aborted && requestGeneration === this.generation) {
         this.suggestion = null;
       }
       if (debug) {
@@ -216,6 +242,7 @@ export class SuggestionEngine {
       }
     } finally {
       removeAbortListener();
+      removeExternalAbortListener();
       clearTimeout(timeout);
       if (this.abortController === controller) {
         this.abortController = null;

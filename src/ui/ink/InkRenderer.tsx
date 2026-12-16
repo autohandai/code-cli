@@ -558,6 +558,8 @@ export class InkRenderer {
   private state: AgentUIState;
   private options: InkRendererOptions;
   private toolIdCounter = 0;
+  private pendingSuggestionId = 0;
+  private suggestionRefreshSeq = 0;
   private wrapperRef: React.RefObject<AgentUIWrapperHandle | null>;
   private notificationContentsByKey = new Map<string, string>();
   /** Pending live command output buffers (accumulated between flushes) */
@@ -1780,17 +1782,21 @@ export class InkRenderer {
   }
 
   setPendingSuggestion(pendingSuggestion?: Promise<void>): void {
+    const pendingId = ++this.pendingSuggestionId;
     if (!pendingSuggestion) {
       return;
     }
 
     pendingSuggestion.then(() => {
+      if (pendingId !== this.pendingSuggestionId) {
+        return;
+      }
       const currentInput = this.wrapperRef.current?.getState().currentInput ?? this.state.currentInput;
       if (currentInput.trim().length > 0 || !this.options.suggestionProvider?.()) {
         return;
       }
 
-      this.updateState({ suggestionRefreshId: Date.now() });
+      this.updateState({ suggestionRefreshId: ++this.suggestionRefreshSeq });
     }).catch(() => {});
   }
 

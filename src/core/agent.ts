@@ -472,6 +472,7 @@ export class AutohandAgent {
   private sessionWorktreeState: (SessionWorktreeInfo & { originalWorkspaceRoot: string }) | null = null;
   private suggestionEngine: SuggestionEngine | null = null;
   private pendingSuggestion: Promise<void> | null = null;
+  private startupSuggestionController: AbortController | null = null;
   private isStartupSuggestion = false;
   private shellSuggestionProvider!: ShellSuggestionProvider;
   private instructionRunner!: InstructionRunner;

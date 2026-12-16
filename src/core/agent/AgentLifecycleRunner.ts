@@ -118,6 +118,23 @@ export interface ExecuteAgentInstructionTurnOptions {
   executionPolicy?: RunInstructionOptions;
 }
 
+export function preemptPendingStartupSuggestion(host: AgentLifecycleHost): void {
+  const controller = host.startupSuggestionController as AbortController | null | undefined;
+  if (!controller && !host.isStartupSuggestion) {
+    return;
+  }
+
+  host.startupSuggestionController = null;
+  host.isStartupSuggestion = false;
+  host.pendingSuggestion = null;
+
+  callResourceCleanupSync(() => controller?.abort());
+  callResourceCleanupSync(() => host.suggestionEngine?.cancel?.());
+  callResourceCleanupSync(() => host.suggestionEngine?.clear?.());
+  callResourceCleanupSync(() => host.persistentInput?.setPendingSuggestion?.(undefined));
+  callResourceCleanupSync(() => host.inkRenderer?.setPendingSuggestion?.(undefined));
+}
+
 export async function executeAgentInstructionTurn(
   host: AgentLifecycleHost,
   instruction: string,
@@ -145,6 +162,8 @@ export async function executeAgentInstructionTurn(
     }
     return host.runInstruction(instruction);
   };
+
+  preemptPendingStartupSuggestion(host);
 
   if (options.postTurnAction?.kind !== 'review-lifecycle') {
     return execute();
@@ -603,32 +622,43 @@ export async function runAgentInteractive(host: AgentLifecycleHost, initialInstr
       const engine = host.suggestionEngine;
       const workspaceRoot = host.runtime.workspaceRoot;
       const collector = host.workspaceFileCollector;
+      const startupController = new AbortController();
+      host.startupSuggestionController = startupController;
       host.isStartupSuggestion = true;
       host.pendingSuggestion = (async () => {
-        const [gitStatus, recentCommits] = await runWithConcurrency<string | undefined>([
-          {
-            label: 'git_status',
-            run: () => readSharedGitStatus(host.runtime, workspaceRoot, {
-              signal: host.runtimeResourceShutdownController?.signal,
-            }),
-          },
-          {
-            label: 'git_log',
-            run: () => execFileAsync('git', ['log', '--oneline', '-5'], {
-              cwd: workspaceRoot,
-              encoding: 'utf8',
-              signal: host.runtimeResourceShutdownController?.signal,
-            })
-              .then(({ stdout }) => String(stdout || '').trim() || undefined)
-              .catch(() => undefined),
-          },
-        ], host.getParallelismLimit());
-        const recentFiles = collector.getCachedFiles().slice(0, 20);
-        await engine.generateFromProjectContext({
-          gitStatus,
-          recentCommits,
-          recentFiles,
-        });
+        try {
+          const [gitStatus, recentCommits] = await runWithConcurrency<string | undefined>([
+            {
+              label: 'git_status',
+              run: () => readSharedGitStatus(host.runtime, workspaceRoot, {
+                signal: host.runtimeResourceShutdownController?.signal,
+              }),
+            },
+            {
+              label: 'git_log',
+              run: () => execFileAsync('git', ['log', '--oneline', '-5'], {
+                cwd: workspaceRoot,
+                encoding: 'utf8',
+                signal: host.runtimeResourceShutdownController?.signal,
+              })
+                .then(({ stdout }) => String(stdout || '').trim() || undefined)
+                .catch(() => undefined),
+            },
+          ], host.getParallelismLimit());
+          if (startupController.signal.aborted) {
+            return;
+          }
+          const recentFiles = collector.getCachedFiles().slice(0, 20);
+          await engine.generateFromProjectContext({
+            gitStatus,
+            recentCommits,
+            recentFiles,
+          }, { signal: startupController.signal });
+        } finally {
+          if (host.startupSuggestionController === startupController) {
+            host.startupSuggestionController = null;
+          }
+        }
       })();
       host.persistentInput.setPendingSuggestion(host.pendingSuggestion);
       host.inkRenderer?.setPendingSuggestion?.(host.pendingSuggestion);
@@ -700,6 +730,10 @@ function abortAgentRuntimeWork(host: AgentLifecycleHost): void {
     const turnMemoryReflectionAbortController = host.turnMemoryReflectionAbortController;
     host.turnMemoryReflectionAbortController = null;
     callResourceCleanupSync(() => turnMemoryReflectionAbortController?.abort());
+    const startupSuggestionController = host.startupSuggestionController as AbortController | null | undefined;
+    host.startupSuggestionController = null;
+    host.isStartupSuggestion = false;
+    callResourceCleanupSync(() => startupSuggestionController?.abort());
     callResourceCleanupSync(() => host.shellSuggestionProvider?.abort());
     callResourceCleanupSync(() => host.suggestionEngine?.cancel());
     host.pendingSuggestion = null;

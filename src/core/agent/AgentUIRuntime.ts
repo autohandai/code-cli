@@ -46,6 +46,7 @@ import { withCommandCoordination } from '../../session/peers/CommandCoordination
 
 import type { UsageNotice } from '../../billing/usageNotice.js';
 import { invalidateSharedGitStatus } from './SharedGitStatus.js';
+import { preemptPendingStartupSuggestion } from './AgentLifecycleRunner.js';
 
 export interface AgentUIRuntimeHost {
   [key: string]: any;
@@ -792,6 +793,9 @@ export async function handleAgentInkSubmittedInstruction(host: AgentUIRuntimeHos
     // The renderer drops an identical submission from the same input burst.
     // Echoing it would show a command that never runs.
     if (host.inkRenderer?.isDuplicateQueuedInstruction?.(text)) return;
+    if (!text.trim().startsWith('/')) {
+      preemptPendingStartupSuggestion(host);
+    }
     echoInkSubmittedInstructionImmediately(host, text);
     if (metadata?.peerReferences.length) host.inkRenderer?.addQueuedInstruction(text, metadata);
     else host.inkRenderer?.addQueuedInstruction(text);
