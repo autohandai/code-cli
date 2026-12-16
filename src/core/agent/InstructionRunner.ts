@@ -23,7 +23,7 @@ import {
 import type { PermissionManager } from '../../permissions/PermissionManager.js';
 import type { AgentOutputEvent, AgentRuntime, TurnOutcome, TurnUsage, McpServerConfigEntry } from '../../types.js';
 import type { Intent, IntentResult } from '../IntentDetector.js';
-import { isSimpleChatInstruction } from './simpleChat.js';
+import { isSimpleChatTurn } from './simpleChat.js';
 import { writeAutohandDebugLine } from '../../utils/debugLog.js';
 import { GoalManager } from '../../goals/GoalManager.js';
 import type { SessionMessage, SessionTurnUsageInput } from '../../session/types.js';
@@ -198,6 +198,7 @@ export interface AgentInstructionHost {
    */
   showTurnStarting?(): () => void;
   buildTurnContext(instruction: string): Promise<string>;
+  ensureMcpToolsReady?(signal: AbortSignal): Promise<boolean>;
   setUIStatus(status: string): void;
   saveUserMessage(instruction: string): Promise<void>;
   updateContextUsage(history: unknown[]): void;
@@ -309,11 +310,7 @@ export class InstructionRunner {
     }
 
     const host = this.host;
-    const simpleChat = !host.runtime.isCommandMode && !host.runtime.isRpcMode
-      && !host.runtime.options?.prompt && !host.runtime.options?.sysPrompt && !host.runtime.options?.appendSysPrompt
-      && !options.intent && !options.mobileTurn && options.echoInTranscript !== false
-      && !options.mentionedFiles?.length && !options.peerReferences?.length
-      && isSimpleChatInstruction(instruction) && !host.getImageManager?.()?.getAll().length;
+    const simpleChat = isSimpleChatTurn(host, instruction, options);
     const deepResearch: DeepResearchInstructionState = {
       runId: extractDeepResearchRunId(instruction),
       finalized: false,
@@ -611,11 +608,19 @@ export class InstructionRunner {
     host.activeAbortController = abortController;
     const snapshot = prepareSessionGitSnapshot(host.runtime, host.runtimeResourceShutdownController?.signal);
     const waitForSnapshot = () => waitForSessionBaseline(snapshot, abortController.signal);
-    // A standalone reply cannot edit the workspace. Steering it into the tool
-    // loop must pass the same baseline check as any other instruction.
+    const waitForToolsReady = async (): Promise<boolean> => {
+      const [snapshotReady, mcpReady] = await Promise.all([
+        waitForSnapshot(),
+        host.ensureMcpToolsReady ? host.ensureMcpToolsReady(abortController.signal) : Promise.resolve(true),
+      ]);
+      return snapshotReady && mcpReady;
+    };
+    // A standalone reply cannot edit the workspace or call MCP tools. Steering it
+    // into the tool loop must pass the same baseline and MCP tool checks as any
+    // other instruction.
     if (simpleChat) {
-      loopControl.beforeTools = waitForSnapshot;
-    } else if (!await waitForSnapshot()) {
+      loopControl.beforeTools = waitForToolsReady;
+    } else if (!await waitForToolsReady()) {
       turn.settle();
       reportInterruptedBeforeStart();
       return endBeforeStart();

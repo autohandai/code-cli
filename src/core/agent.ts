@@ -204,6 +204,8 @@ import {
   attachAgentSession,
   clearAgentQueuesAndAbort,
   ensureAgentInitComplete,
+  ensureAgentMcpToolsReady,
+  type EnsureAgentInitCompleteOptions,
   initializeAgentForRPC,
   initializeAgentManagers,
   installAgentExitSignalHandlers,
@@ -810,8 +812,12 @@ export class AutohandAgent {
    * Called once when user submits their first instruction (prompt is closed).
    * Also fires the session-start hook here so output renders cleanly.
    */
-  private async ensureInitComplete(): Promise<void> {
-    return ensureAgentInitComplete(this, this.runtimeResourceShutdownController?.signal);
+  private async ensureInitComplete(options?: EnsureAgentInitCompleteOptions): Promise<void> {
+    return ensureAgentInitComplete(this, this.runtimeResourceShutdownController?.signal, options);
+  }
+
+  private async ensureMcpToolsReady(signal?: AbortSignal): Promise<boolean> {
+    return ensureAgentMcpToolsReady(this, signal, { showWorkingStatus: false });
   }
 
   /**

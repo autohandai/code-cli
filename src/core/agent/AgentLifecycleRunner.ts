@@ -72,6 +72,7 @@ import type { ReviewRequest } from '../../review/reviewRequest.js';
 import { matchesComputerControlIntent } from '../../skills/computerControlIntent.js';
 import { resolveComputerUseMcpServerName } from '../../computer/cuaDriver.js';
 import { invalidateSharedGitStatus, readSharedGitStatus } from './SharedGitStatus.js';
+import { isSimpleChatTurn } from './simpleChat.js';
 
 const execFileAsync = promisify(execFile);
 const RUNTIME_RESOURCE_SHUTDOWN_TIMEOUT_MS = 2_500;
@@ -986,22 +987,124 @@ export async function performAgentBackgroundInit(
     }
   }
 
-function describeStartupWait(host: AgentLifecycleHost): string | null {
-    const pendingMcp = host.mcpStartupCoordinator?.describePendingConnections?.() ?? null;
-    if (pendingMcp) return pendingMcp;
+function describeStartupWait(host: AgentLifecycleHost, waitForMcp = true): string | null {
+    if (waitForMcp) {
+      const pendingMcp = host.mcpStartupCoordinator?.describePendingConnections?.() ?? null;
+      if (pendingMcp) return pendingMcp;
+    }
     return startupInitPhase(host) === 'initializing' ? STARTUP_WAIT_STATUS : null;
   }
 
-function waitForMcpFirstTurnDeadline(mcpReady: Promise<void>): Promise<void> {
+function waitForMcpFirstTurnDeadline(
+  mcpReady: Promise<void>,
+  signal?: AbortSignal,
+): Promise<boolean> {
+    if (signal?.aborted) return Promise.resolve(false);
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const deadline = new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, MCP_FIRST_TURN_DEADLINE_MS);
-      timer.unref?.();
-    });
-    return Promise.race([mcpReady, deadline]).finally(() => {
+    let onAbort: (() => void) | undefined;
+    const raceParticipants: Promise<boolean>[] = [
+      mcpReady.then(() => true, () => true),
+      new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(true), MCP_FIRST_TURN_DEADLINE_MS);
+        timer.unref?.();
+      }),
+    ];
+    if (signal) {
+      raceParticipants.push(new Promise<boolean>((resolve) => {
+        onAbort = () => resolve(false);
+        signal.addEventListener('abort', onAbort, { once: true });
+      }));
+    }
+    return Promise.race(raceParticipants).finally(() => {
       if (timer) clearTimeout(timer);
+      if (signal && onAbort) signal.removeEventListener('abort', onAbort);
     });
   }
+
+interface McpFirstTurnWaitState {
+  mcpReady: Promise<void>;
+  settled: boolean;
+}
+
+const mcpFirstTurnWaits = new WeakMap<AgentLifecycleHost, McpFirstTurnWaitState>();
+
+export interface EnsureAgentMcpToolsReadyOptions {
+  showWorkingStatus?: boolean;
+}
+
+export interface EnsureAgentInitCompleteOptions {
+  waitForMcp?: boolean;
+}
+
+async function waitForMcpToolsReadyInternal(
+  host: AgentLifecycleHost,
+  signal: AbortSignal | undefined,
+  statusMode: 'working' | 'status' | 'none',
+): Promise<boolean> {
+  const mcpReady = host.mcpReady;
+  if (!mcpReady || isRuntimeResourceShutdownStarted(host)) {
+    return !signal?.aborted;
+  }
+
+  let state = mcpFirstTurnWaits.get(host);
+  if (!state || state.mcpReady !== mcpReady) {
+    state = { mcpReady, settled: false };
+    mcpFirstTurnWaits.set(host, state);
+  }
+
+  if (state.settled) {
+    host.flushMcpStartupSummaryIfPending?.();
+    return true;
+  }
+
+  const shutdownSignal = host.runtimeResourceShutdownController?.signal;
+  const effectiveSignal = signal && shutdownSignal && signal !== shutdownSignal
+    ? AbortSignal.any([signal, shutdownSignal])
+    : signal ?? shutdownSignal;
+
+  if (effectiveSignal?.aborted) {
+    return false;
+  }
+
+  const pendingMcp = statusMode === 'none'
+    ? null
+    : (host.mcpStartupCoordinator?.describePendingConnections?.() ?? null);
+  if (pendingMcp) {
+    if (statusMode === 'working') {
+      host.ui?.setWorking?.(true, pendingMcp);
+    } else {
+      host.setUIStatus?.(pendingMcp);
+    }
+  }
+
+  try {
+    const completed = await waitForMcpFirstTurnDeadline(mcpReady, effectiveSignal);
+    if (!completed || effectiveSignal?.aborted) {
+      return false;
+    }
+    state.settled = true;
+    if (!isRuntimeResourceShutdownStarted(host)) {
+      host.flushMcpStartupSummaryIfPending?.();
+    }
+    return true;
+  } finally {
+    if (statusMode === 'working' && pendingMcp) {
+      host.ui?.setWorking?.(false);
+    }
+  }
+}
+
+export async function ensureAgentMcpToolsReady(
+  host: AgentLifecycleHost,
+  signal?: AbortSignal,
+  options: EnsureAgentMcpToolsReadyOptions = {},
+): Promise<boolean> {
+  return waitForMcpToolsReadyInternal(
+    host,
+    signal,
+    options.showWorkingStatus === true ? 'working' : 'status',
+  );
+}
 
 /**
  * Startup init is tracked by two host facts so plain test hosts stay simple:
@@ -1018,39 +1121,60 @@ export function startupInitPhase(host: AgentLifecycleHost): StartupInitPhase {
   return host.initDone ? 'awaitingFirstTurn' : 'initializing';
 }
 
-export function ensureAgentInitComplete(
+export async function ensureAgentInitComplete(
   host: AgentLifecycleHost,
   signal?: AbortSignal,
+  options: EnsureAgentInitCompleteOptions = {},
 ): Promise<void> {
+  const waitForMcp = options.waitForMcp ?? true;
   const inFlight = initFinalizations.get(host);
-  if (inFlight) return inFlight;
-  if (!host.initReady) return Promise.resolve();
-  const finalization = finalizeAgentInit(host, signal).finally(() => {
+  if (inFlight) {
+    await inFlight;
+    if (waitForMcp) {
+      await ensureAgentMcpToolsReady(host, signal, { showWorkingStatus: true });
+    }
+    return;
+  }
+  if (!host.initReady) {
+    if (waitForMcp) {
+      await ensureAgentMcpToolsReady(host, signal, { showWorkingStatus: true });
+    }
+    return;
+  }
+  const finalization = finalizeAgentInit(host, signal, waitForMcp).finally(() => {
     initFinalizations.delete(host);
   });
   initFinalizations.set(host, finalization);
-  return finalization;
+  await finalization;
 }
 
 async function finalizeAgentInit(
   host: AgentLifecycleHost,
   signal?: AbortSignal,
+  waitForMcp = true,
 ): Promise<void> {
-    const waitStatus = describeStartupWait(host);
+    let waitStatus = describeStartupWait(host, waitForMcp);
     if (waitStatus) host.ui?.setWorking?.(true, waitStatus);
     try {
       await awaitLifecycleStep(host.initReady, signal);
       host.initReady = null;
       if (isRuntimeResourceShutdownStarted(host)) return;
 
-      // Connection starts while the user is typing. The first model request gets
+      // Connection starts while the user is typing. The first tool-capable request gets
       // a short window to see the final tool set; a server that is still silent
       // after that registers later through syncMcpTools instead of holding the turn.
-      if (host.mcpReady) {
-        await awaitLifecycleStep(waitForMcpFirstTurnDeadline(host.mcpReady), signal);
+      if (waitForMcp && host.mcpReady) {
+        const pendingMcp = host.mcpStartupCoordinator?.describePendingConnections?.() ?? null;
+        if (pendingMcp && pendingMcp !== waitStatus) {
+          waitStatus = pendingMcp;
+          host.ui?.setWorking?.(true, waitStatus);
+        }
+        const mcpReadyOk = await waitForMcpToolsReadyInternal(host, signal, 'none');
+        if (!mcpReadyOk) return;
+      } else {
+        host.flushMcpStartupSummaryIfPending?.();
       }
       if (isRuntimeResourceShutdownStarted(host)) return;
-      host.flushMcpStartupSummaryIfPending();
 
       // Fire session-start hook now that the prompt is closed and stdout is clean
       const session = host.sessionManager.getCurrentSession();
@@ -1968,7 +2092,14 @@ export async function runAgentInteractiveLoop(host: AgentLifecycleHost): Promise
         // Ensure background init is complete before processing user input.
         // Slash commands depend on initialized managers too; for example,
         // /skills reads the registry populated during startup.
-        await host.ensureInitComplete();
+        // A tool-free greeting can proceed while MCP servers finish connecting.
+        const isToolFreeGreeting = isSimpleChatTurn(host, instruction, {
+          intent: executionPolicy?.intent,
+          mobileTurn,
+          echoInTranscript,
+          peerReferences,
+        });
+        await host.ensureInitComplete({ waitForMcp: !isToolFreeGreeting });
         await waitForComputerControlTools(host, instruction);
         host.flushMcpStartupSummaryIfPending();
 
