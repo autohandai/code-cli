@@ -3297,16 +3297,37 @@ function argvOptionValue(argv: string[], option: string): string | undefined {
   return argv.find((value) => value.startsWith(prefix))?.slice(prefix.length);
 }
 
-async function prepareRuntimeExtensionsForCli(command: Command, argv: string[]): Promise<void> {
+export interface PrepareRuntimeExtensionsOptions {
+  userRoot?: string;
+  loadRegistryModule?: () => Promise<typeof import('./extensions/ExtensionRegistry.js')>;
+  loadRuntimeModule?: () => Promise<typeof import('./extensions/ExtensionRuntimeHost.js')>;
+  loadSlashModule?: () => Promise<typeof import('./core/slashCommands.js')>;
+  loadProviderFactoryModule?: () => Promise<typeof import('./providers/ProviderFactory.js')>;
+}
+
+export async function prepareRuntimeExtensionsForCli(
+  command: Command,
+  argv: string[],
+  options: PrepareRuntimeExtensionsOptions = {},
+): Promise<void> {
   if (argv.includes('--bare') || argv.includes('--no-daemon') || isDiscoveryInvocation(command, argv)) {
     return;
   }
   const workspaceRoot = path.resolve(argvOptionValue(argv, '--path') ?? argvOptionValue(argv, '--dir') ?? process.cwd());
-  const [{ ExtensionRegistry }, runtimeModule, slashModule, { ProviderFactory }] = await Promise.all([
-    import('./extensions/ExtensionRegistry.js'),
-    import('./extensions/ExtensionRuntimeHost.js'),
-    import('./core/slashCommands.js'),
-    import('./providers/ProviderFactory.js'),
+  const userRoot = options.userRoot ?? AUTOHAND_PATHS.extensions;
+  const projectRoot = path.join(workspaceRoot, PROJECT_DIR_NAME, 'extensions');
+  const loadRegistryModule = options.loadRegistryModule ?? (() => import('./extensions/ExtensionRegistry.js'));
+  const loadRuntimeModule = options.loadRuntimeModule ?? (() => import('./extensions/ExtensionRuntimeHost.js'));
+  const loadSlashModule = options.loadSlashModule ?? (() => import('./core/slashCommands.js'));
+  const loadProviderFactoryModule = options.loadProviderFactoryModule ?? (() => import('./providers/ProviderFactory.js'));
+
+  const [snapshot, runtimeModule, slashModule, { ProviderFactory }] = await Promise.all([
+    loadRegistryModule().then(({ ExtensionRegistry }) =>
+      new ExtensionRegistry({ userRoot, projectRoot }).load(),
+    ),
+    loadRuntimeModule(),
+    loadSlashModule(),
+    loadProviderFactoryModule(),
   ]);
   runtimeModule.extensionRuntimeHost.setReservedCapabilities({
     reservedCommands: [
@@ -3318,10 +3339,6 @@ async function prepareRuntimeExtensionsForCli(command: Command, argv: string[]):
       .flatMap((option) => [option.short, option.long])
       .filter((flag): flag is string => typeof flag === 'string'),
   });
-  const snapshot = await new ExtensionRegistry({
-    userRoot: AUTOHAND_PATHS.extensions,
-    projectRoot: path.join(workspaceRoot, PROJECT_DIR_NAME, 'extensions'),
-  }).load();
   await runtimeModule.extensionRuntimeHost.sync(snapshot);
   runtimeModule.registerExtensionCliFlags(command, runtimeModule.extensionRuntimeHost);
 }
