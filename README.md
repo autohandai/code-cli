@@ -378,84 +378,331 @@ Node installs use `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` for requests, inclu
 
 `/undo` restores every recorded agent file change from the last turn, newest first. It stops on the first unsafe restore and keeps the turn. Shell commands are not undone; restored sessions without a file journal are kept. `/export` redacts credentials and saves bare filenames under `~/.autohand/exports/` (or `$AUTOHAND_HOME/exports/`). Use an absolute or `./`-prefixed path to choose another location.
 
-| Command            | Description                                                                      |
-| ------------------ | -------------------------------------------------------------------------------- |
-| `/help`            | Display available commands                                                       |
-| `/?`               | Alias for /help                                                                  |
-| `/quit`            | Exit the session                                                                 |
-| `/exit`            | Exit the session                                                                 |
-| `/model`           | Switch LLM models                                                                |
-| `/new`             | Start fresh conversation                                                         |
-| `/clear`           | Compact context, retaining requests, learnings, changes and final answer           |
-| `/undo`            | Restore agent file changes from the last turn and remove it                      |
-| `/session`         | Show current session details                                                     |
-| `/sessions`        | List past sessions                                                               |
-| `/resume`          | Resume a previous session                                                        |
-| `/memory`          | View/manage stored memories                                                      |
-| `/memories`        | Turn memory use and generation on or off, or reset local memories                |
-| `/init`            | Create `AGENTS.md` file                                                          |
-| `/agents`          | Show active Autohand CLI instances                                               |
-| `/agents definitions` | List configured sub-agents                                                    |
-| `/agents-new`      | Create new agent via wizard                                                      |
-| `/skills`          | List and manage skills                                                           |
-| `/skills new`      | Create a new skill                                                               |
-| `/skills use`      | Activate a skill                                                                 |
-| `/skills install`  | Install a community skill                                                        |
-| `/skills search`   | Search for skills                                                                |
-| `/skills trending` | List trending skills                                                             |
-| `/skills remove`   | Remove an installed skill                                                        |
-| `/learn`           | Get skill recommendations                                                        |
-| `/feedback`        | Send feedback                                                                    |
-| `/formatters`      | List code formatters                                                             |
-| `/lint`            | List code linters                                                                |
-| `/completion`      | Generate shell completion scripts                                                |
-| `/export`          | Export a redacted session to Markdown/JSON/HTML                                             |
-| `/status`          | Show workspace status                                                            |
-| `/usage`           | Show token activity by day, week, or month                                       |
-| `/login`           | Authenticate with Autohand Code API                                              |
-| `/logout`          | Sign out                                                                         |
-| `/permissions`     | Manage tool permissions                                                          |
-| `/hooks`           | Manage git hooks                                                                 |
-| `/experiments`     | Toggle experimental feature switches                                             |
-| `/settings`        | View configuration settings                                                      |
-| `/theme`           | Change UI theme                                                                  |
-| `/language`        | Change display language                                                          |
-| `/cc`              | Toggle context compaction                                                        |
-| `/search`          | Search the web                                                                   |
-| `/deep-research`   | Run cited research; use `status` for progress (`/deep-search` alias)             |
-| `/publish-research`| Preview and publish a saved research report with explicit confirmation             |
-| `/automode`        | Manage auto-mode                                                                 |
-| `/autoresearch`    | Run replayable benchmark loops with history, replay, comparison, and Pareto analysis |
-| `/goal`            | Set a session-attached persistent goal and continue until it reaches a terminal state |
-| `/goal writer`     | Draft one or more well-specified goals with the built-in `$goal-writer` skill    |
-| `/goals`, `/goals view` | Open the live goals view with compact summaries and statuses                  |
-| `/goal view`       | Alias for `/goals view`                                                          |
-| `/goals edit <id> <objective>` | Update this session's goal or a queued goal by ID                     |
-| `/goals queue [objective]` | List queued goals and their IDs, or add an objective to the queue          |
-| `/goals pause`     | Pause this session's current goal                                               |
-| `/goals resume`    | Resume this session's goal, or start queued work when it has no current goal     |
-| `/goals complete`  | Mark the current goal complete and advance queued work when completion requirements are met |
-| `/goals clear`     | Clear this session's current goal while retaining queued work                   |
-| `/goals templates` | List reusable goal templates                                                    |
-| `/squad`           | Select an agent in the running Squad app; `/squad app` opens or installs it       |
-| `/go`              | Pair this session with the Autohand Code iOS app                                 |
-| `/devices`         | View the phone paired with this session; `/devices unpair` disconnects it         |
-| `/sync`            | Sync settings across devices                                                     |
-| `/add-dir`         | Add additional workspace directory                                               |
-| `/plan`            | Create a task plan                                                               |
-| `/about`           | Show information about Autohand Code CLI                                         |
-| `/whatsnew`        | View and dismiss active CLI announcements                                        |
-| `/ide`             | Open in IDE                                                                      |
-| `/history`         | View command history                                                             |
-| `/mcp`             | Manage MCP servers                                                               |
-| `/mcp install`     | Install validated Official MCP Registry servers (stdio and HTTP)                |
-| `/team`            | Manage team collaboration                                                        |
-| `/tasks`           | List team tasks                                                                  |
-| `/message`         | Message the selected Squad agent or a local CLI teammate                          |
-| `/import`          | Import data from Claude, Codex, Gemini, Cursor, OpenCode, Kimi, Grok hooks, and other agents |
-| `/repeat`          | Repeat previous actions                                                          |
-| `/browser`         | Browser integration                                                              |
-| `/review`          | Code review                                                                      |
+| Command | Description |
+| --- | --- |
+| `/?` | Alias for /help |
+| `/about` | Show information about Autohand |
+| `/account` | List your Autohand accounts or switch the one this CLI uses |
+| `/add-dir` | Add directories to workspace scope |
+| `/agents` | Show active Autohand CLI agents |
+| `/agents new` | Create a new sub-agent from a description |
+| `/android` | Open /mobile for Android pairing |
+| `/automode` | Manage autonomous mode |
+| `/autoresearch` | Run autonomous experiment loops: edit, benchmark, keep or revert, repeat. |
+| `/browser` | Continue the current session in the Autohand browser extension |
+| `/bug` | Report a bug: opens a GitHub issue with your environment and this session attached |
+| `/bug-report` | Report a bug: opens a GitHub issue with your environment and this session attached |
+| `/cc` | Toggle context compaction on/off |
+| `/changelog` | View recent GitHub release notes |
+| `/clear` | Compact current context while retaining a session handoff |
+| `/clone` | Duplicate the active session branch into a new session |
+| `/cloud` | Start or resume a durable hosted agent (Pro, Pro+, Max) |
+| `/completion` | Generate shell completion scripts |
+| `/credits` | Show your reset credit balance |
+| `/deep-research` | Research a topic deeply and save a cited project report |
+| `/deep-search` | Alias for /deep-research |
+| `/deslop` | Remove unnecessary generated complexity with behavior-preserving tests |
+| `/devices` | View the phone paired with this session, or unpair it |
+| `/discovery` | Preview useful workflows from the current workspace |
+| `/dream` | Manage idle repository reflection and dream memory suggestions |
+| `/exit` | Exit Autohand |
+| `/experiments` | List and toggle Autohand experiments |
+| `/export` | Export session data |
+| `/extensions` | Validate, install, inspect, and manage Code extensions |
+| `/feedback` | Submit feedback about the CLI |
+| `/fork` | Branch a new session from the active session or an earlier user message |
+| `/formatters` | List available code formatters |
+| `/go` | Pair this session with the Autohand Code iOS app |
+| `/goal` | Create, inspect, refine, pause, resume, complete, clear, and queue persistent goals |
+| `/goals` | Open the live goals queue and manage persistent goals |
+| `/handoff` | Continue this session in Cloud, Web, or the Autohand Code iOS app |
+| `/handoff cloud` | Continue this conversation and repository in a cloud agent |
+| `/handoff session` | Handoff this session to the Autohand Code iOS app |
+| `/handoff web` | Continue this conversation in Autohand Web (--workspace includes repository changes, --new starts a new Web conversation) |
+| `/help` | Describe available slash commands and tips |
+| `/history` | Session History |
+| `/hooks` | Browse and create lifecycle hooks |
+| `/ide` | Connect to a running IDE |
+| `/import` | Import data from other coding agents |
+| `/init` | Create AGENTS.md file |
+| `/ios` | Open /mobile for iOS pairing |
+| `/lane` | View a background lane by name, or `/lane main` to return |
+| `/lanes` | List background lanes (cli_lanes experiment) |
+| `/language` | Change display language |
+| `/learn` | Analyze your project and recommend skills |
+| `/lint` | List available code linters |
+| `/login` | Sign in to your Autohand account |
+| `/logout` | Sign out of your Autohand account |
+| `/mcp` | Manage MCP (Model Context Protocol) servers |
+| `/mcp install` | Browse and install community MCP servers |
+| `/memories` | Configure memory use and generation, and reset local memories |
+| `/memory` | Manage project and user memory |
+| `/message` | Message a local teammate or a selected Squad agent |
+| `/mobile` | Pair this session with the Autohand mobile app (iOS or Android) |
+| `/model` | Choose what model and reasoning effort to use |
+| `/new` | Start a fresh conversation (saves current session) |
+| `/open` | Open the current cloud session in Web or Desktop |
+| `/peers` | Discover local peers, send messages, and open your inbox |
+| `/permissions` | Display current permission settings |
+| `/plan` | Toggle plan mode for read-only exploration before execution |
+| `/pr-review` | Review a local diff or explicit pull request with evidence-backed findings |
+| `/ps` | List background shell processes started by the agent |
+| `/publish-research` | Validate, preview, and publish a saved research report |
+| `/quit` | Exit Autohand |
+| `/readiness` | Review repository findings and choose whether to act |
+| `/rename` | Name the current session so /sessions and /resume show what it is for |
+| `/repeat` | Schedule a recurring prompt at a fixed interval |
+| `/resets` | Show resets remaining on your Autohand account |
+| `/resume` | Resume a previous session |
+| `/review` | Run the Autohand review workflow against changes, code, architecture, security, performance, or forensics |
+| `/search` | Configure web search provider (autohand, browser-profile, exa, google, brave, duckduckgo, parallel, keenable) |
+| `/session` | Show the current session details |
+| `/sessions` | List saved sessions |
+| `/settings` | Configure autohand settings |
+| `/setup` | Run the setup wizard to configure or reconfigure Autohand |
+| `/share` | Share session |
+| `/skills` | Discover and install skills for your project |
+| `/skills install` | Browse and install community skills |
+| `/skills new` | Create a new skill from a description |
+| `/skills remove` | Remove an installed skill |
+| `/skills search` | Search community skills |
+| `/skills trending` | Show trending community skills |
+| `/skills use` | Activate a skill |
+| `/skills-new` | Create a new skill from a description |
+| `/squad` | Select a Squad agent, read its conversation, or open the app |
+| `/status` | Show Autohand status including version, model, API connectivity, and usage |
+| `/statusbar` | Configure status bar sections and layout |
+| `/statusline` | Configure status line display |
+| `/stop` | Stop a background shell process started by the agent |
+| `/swarm` | Coordinate a message-board swarm of specialized agents |
+| `/sync` | Manage settings sync |
+| `/tasks` | Show team task list with status and owners |
+| `/team` | Manage agent teams (create, status, shutdown) |
+| `/tester` | Plan verification, run project tests, and capture real browser evidence |
+| `/theme` | Change terminal color theme |
+| `/tools` | List, inspect, disable, rename, or delete persisted meta-tools |
+| `/tree` | Show the fork and clone tree for this project |
+| `/undo` | Revert agent file edits from the last turn and remove that turn |
+| `/upgrade` | Open the console to upgrade your Autohand plan |
+| `/usage` | Explore usage, sessions, skills, extensions, and trace insights |
+| `/whatityped` | Choose a previously typed message from any directory |
+| `/whatsnew` | View and dismiss CLI announcements |
+| `/yolo` | Toggle YOLO mode — auto-approve all actions |
+
+Commands with subcommands:
+
+| Command | Subcommand | Description |
+| --- | --- | --- |
+| `/agents` | `help` | Show agent commands and keyboard controls |
+| `/agents` | `--live` | Watch live Autohand session heartbeats |
+| `/agents` | `view` | Inspect this session’s agent runs, results, and usage |
+| `/agents` | `provider` | Set the default provider/model or specify an agent for an override |
+| `/agents` | `orchestration` | Show Autohand AI orchestration status or pass on or off to change it |
+| `/agents` | `definitions` | List configured sub-agent definitions |
+| `/agents` | `new` | Create a new sub-agent from a description |
+| `/automode` | `on` | Enable interactive auto-mode for this session |
+| `/automode` | `off` | Disable interactive auto-mode for this session |
+| `/automode` | `status` | Show current loop state |
+| `/automode` | `pause` | Pause the active loop |
+| `/automode` | `resume` | Resume paused loop |
+| `/automode` | `cancel` | Cancel the active loop |
+| `/autoresearch` | `off` | Leave auto-research mode and stop auto-resume |
+| `/autoresearch` | `clear` | Delete session state after explicit confirmation |
+| `/autoresearch` | `export` | Open the experiment dashboard |
+| `/autoresearch` | `finalize` | Write a reviewable finalization plan for kept runs |
+| `/autoresearch` | `status` | Show current session state and stats |
+| `/autoresearch` | `history` | List immutable attempts, replayability, decisions, and materialization |
+| `/autoresearch` | `replay` | Replay an attempt with its original or current evaluator |
+| `/autoresearch` | `rescore` | Append decisions using stored measurements and the current policy |
+| `/autoresearch` | `compare` | Compare samples, aggregates, constraints, and decisions |
+| `/autoresearch` | `pareto` | List constraint-passing non-dominated candidates |
+| `/autoresearch` | `pin` | Protect candidate artifacts from automatic retention |
+| `/autoresearch` | `unpin` | Release candidate artifacts for automatic retention |
+| `/autoresearch` | `prune` | Preview artifact retention, applying only with --yes |
+| `/deep-research` | `status` | Show vital progress for the active deep research run |
+| `/deep-search` | `status` | Show vital progress for the active deep research run |
+| `/deslop` | `help` | Show cleanup scope and safety contract |
+| `/devices` | `unpair` | Disconnect the paired phone from this session |
+| `/dream` | `on` | Enable idle dreaming for this session |
+| `/dream` | `off` | Disable dreaming and stop any active reflection |
+| `/dream` | `now` | Start an async dream reflection immediately |
+| `/dream` | `status` | Show current dream state, idle timeout, and saved insight count |
+| `/dream` | `list` | List saved dream improvement memories |
+| `/dream` | `interval` | Update the idle timeout in minutes (e.g. /dream interval 15) |
+| `/dream` | `review` | Review unreviewed dream insights interactively or as a list |
+| `/dream` | `keep` | Promote a dream insight to permanent project memory (e.g. /dream keep <id>) |
+| `/dream` | `dismiss` | Dismiss a dream insight and record a negative preference (e.g. /dream dismiss <id>) |
+| `/dream` | `prune` | Expire stale dream insights whose anchored files changed or were removed |
+| `/experiments` | `list` | List experiments and current state |
+| `/experiments` | `status` | Show one experiment |
+| `/experiments` | `enable` | Enable an experiment |
+| `/experiments` | `disable` | Disable an experiment |
+| `/experiments` | `refresh` | Download remote feature flags from the Autohand API |
+| `/extensions` | `list` | List installed extensions |
+| `/extensions` | `show` | Inspect an installed extension |
+| `/extensions` | `validate` | Validate a local extension package |
+| `/extensions` | `install` | Install a local extension package |
+| `/extensions` | `enable` | Enable an installed extension |
+| `/extensions` | `disable` | Disable an installed extension |
+| `/extensions` | `remove` | Remove an installed extension |
+| `/extensions` | `reload` | Reload extensions in this running session |
+| `/extensions` | `doctor` | Diagnose extension packages |
+| `/goal` | `writer` | Interview the user and draft a stronger goal before creating it |
+| `/goal` | `view` | Open the live goal queue view |
+| `/goal` | `edit` | Edit an active or queued goal by ID |
+| `/goal` | `queue` | List queued goals or enqueue a goal |
+| `/goal` | `pause` | Pause the current goal |
+| `/goal` | `blocked` | Stop with a reason, resumption condition, and optional checkpoint JSON |
+| `/goal` | `waiting` | Wait for an external condition with optional checkpoint JSON |
+| `/goal` | `checkpoint` | Save progress and the next step as JSON |
+| `/goal` | `resume` | Resume a paused or queued goal |
+| `/goal` | `complete` | Mark the current goal complete |
+| `/goal` | `clear` | Clear the current goal |
+| `/goal` | `repair` | Restore damaged goal storage from its validated backup |
+| `/goal` | `recover` | Restore an offline goal’s conversation without starting work |
+| `/goal` | `templates` | List reusable .pi-goals templates |
+| `/goals` | `writer` | Interview the user and draft a stronger goal before creating it |
+| `/goals` | `view` | Open the live goal queue view |
+| `/goals` | `edit` | Edit an active or queued goal by ID |
+| `/goals` | `queue` | List queued goals or enqueue a goal |
+| `/goals` | `pause` | Pause the current goal |
+| `/goals` | `blocked` | Stop with a reason, resumption condition, and optional checkpoint JSON |
+| `/goals` | `waiting` | Wait for an external condition with optional checkpoint JSON |
+| `/goals` | `checkpoint` | Save progress and the next step as JSON |
+| `/goals` | `resume` | Resume a paused or queued goal |
+| `/goals` | `complete` | Mark the current goal complete |
+| `/goals` | `clear` | Clear the current goal |
+| `/goals` | `repair` | Restore damaged goal storage from its validated backup |
+| `/goals` | `recover` | Restore an offline goal’s conversation without starting work |
+| `/goals` | `templates` | List reusable .pi-goals templates |
+| `/handoff` | `cloud` | Continue this conversation and repository in a hosted cloud agent |
+| `/handoff` | `web` | Continue this conversation in Autohand Web |
+| `/handoff` | `session` | Continue this session in the Autohand Code iOS app |
+| `/init` | `basic` | Write the static template without reading the repository |
+| `/learn` | `deep` | Deep-analyze project for better skill matching |
+| `/learn` | `update` | Regenerate stale LLM-generated skills |
+| `/mcp` | `connect` | Connect to a configured MCP server |
+| `/mcp` | `disconnect` | Disconnect from a server |
+| `/mcp` | `list` | List available tools from servers |
+| `/mcp` | `add` | Add a server to config |
+| `/mcp` | `remove` | Remove a server from config |
+| `/mcp` | `install` | Browse and install community MCP servers |
+| `/plan` | `on` | Enable plan mode |
+| `/plan` | `off` | Disable plan mode |
+| `/plan` | `status` | Show current plan mode status |
+| `/pr-review` | `local` | Review staged and unstaged working-tree changes (default) |
+| `/pr-review` | `staged` | Review only staged changes |
+| `/pr-review` | `help` | Show review targets and read-only policy |
+| `/readiness` | `apply` | Act on selected findings |
+| `/readiness` | `dismiss` | Skip these findings |
+| `/repeat` | `list` | Show all active recurring jobs |
+| `/repeat` | `cancel` | Cancel a recurring job by ID |
+| `/repeat` | `help` | Show usage and examples |
+| `/review` | `changes` | Changes review |
+| `/review` | `code` | Code review |
+| `/review` | `architecture` | Architecture review |
+| `/review` | `security` | Security review |
+| `/review` | `performance` | Performance review |
+| `/review` | `forensics` | Forensics review |
+| `/skills` | `use` | Activate a skill |
+| `/skills` | `install` | Browse and install community skills |
+| `/skills` | `search` | Search community skills |
+| `/skills` | `trending` | Show trending community skills |
+| `/skills` | `remove` | Remove an installed skill |
+| `/skills` | `info` | Show detailed skill info |
+| `/skills` | `new` | Create a new project skill |
+| `/skills` | `learning` | Manage automatic learning and inspect drafts |
+| `/skills` | `learn` | Draft a local skill from a prior work outcome |
+| `/skills` | `inspect` | Inspect learned revision, lineage, and evidence |
+| `/skills` | `verify` | Run independent checks on a learned revision |
+| `/skills` | `benefit` | Freeze a held-out benefit evaluation plan |
+| `/skills` | `prefer` | Evaluate a predeclared benefit plan |
+| `/skills` | `rollback` | Withdraw a learned revision |
+| `/skills` | `exclude` | Exclude a learned skill |
+| `/skills` | `forget` | Remove learning evidence without deleting packages |
+| `/squad` | `agents` | List agents in the running Squad app |
+| `/squad` | `select` | Select a Squad message recipient |
+| `/squad` | `history` | Read the selected agent conversation |
+| `/squad` | `queue` | Read the selected agent message queue |
+| `/squad` | `clear` | Clear the selected Squad recipient |
+| `/squad` | `app` | Open or install the Squad app |
+| `/squad` | `view` | Inspect recorded independent Squad runs |
+| `/swarm` | `view` | Open the interactive swarm panel |
+| `/swarm` | `hide` | Close the swarm panel |
+| `/swarm` | `status` | Show swarm roster and states |
+| `/swarm` | `board` | Show recent shared message board posts |
+| `/swarm` | `post` | Post a message to the swarm board |
+| `/swarm` | `models` | List available models for swarm workers |
+| `/swarm` | `model` | Switch model for a worker, group, all, or coordinator |
+| `/swarm` | `kill` | Permanently terminate a worker and remove its worktree |
+| `/swarm` | `title` | Set the swarm title |
+| `/swarm` | `diff` | Inspect per-worktree/Zit diff for one or all isolated workers |
+| `/swarm` | `merge` | Land a worker worktree or Zit workspace into the main workspace |
+| `/swarm` | `budget` | Show or set swarm token/USD budgets |
+| `/swarm` | `plan` | Show the active swarm goal and work threads |
+| `/swarm` | `shutdown` | Shut down the active swarm and clean up worktrees |
+| `/team` | `create` | Create a new team |
+| `/team` | `view` | Open the live team activity view |
+| `/team` | `status` | Show team status |
+| `/team` | `errors` | Inspect failed tasks and their output |
+| `/team` | `retry` | Retry one failed task by ID |
+| `/team` | `retry-failed` | Retry all failed tasks |
+| `/team` | `hide` | Hide the panel without stopping teammates |
+| `/team` | `shutdown` | Shut down all teammates |
+| `/tester` | `run` | Execute a declared package.json test script and save exit/log evidence |
+| `/tester` | `capture` | Capture localhost Playwright screenshots, trace, and animated WebP |
+| `/tester` | `help` | Show test and visual evidence usage |
+| `/tools` | `list` | List installed meta-tools |
+| `/tools` | `show` | Show one meta-tool definition |
+| `/tools` | `doctor` | Show skipped or invalid meta-tool diagnostics |
+| `/tools` | `disable` | Disable a meta-tool without deleting it |
+| `/tools` | `enable` | Re-enable a disabled meta-tool |
+| `/tools` | `rename` | Rename a persisted meta-tool |
+| `/tools` | `delete` | Delete a persisted meta-tool |
+| `/usage` | `daily` | Show daily token activity for the last 12 months |
+| `/usage` | `weekly` | Show weekly token activity for the last 52 weeks |
+| `/usage` | `monthly` | Show monthly token activity for the last 12 months |
+
+Aliases: `/deep-search` is accepted for `/deep-research`, `/bug-report` for `/bug`, `/skills-new` for `/skills new`, `/?` for `/help`, and `/exit` for `/quit`. `/ios` and `/android` open `/mobile` for that platform.
+
+`/clear` keeps the request, learnings, changes, and final answer while compacting the rest of the context. `/import` reads from `claude`, `codex`, `gemini`, `cursor`, `cline`, `continue`, `augment`, `opencode`, `kimi`, and `grok` across the `sessions`, `settings`, `skills`, `memory`, `mcp`, and `hooks` categories. `/export` writes Markdown, JSON, or HTML.
+
+### Swarm and dream syntax
+
+`/swarm` and `/dream` take arguments, so their syntax is listed here instead of in the table above.
+
+```text
+/swarm <goal>                                  Start a swarm and submit a goal to the coordinator
+/swarm                                         Open the swarm panel when active, or show this guide
+/swarm view | hide                             Open the interactive panel, or close it without stopping workers
+/swarm status                                  Show swarm roster, states, and board count
+/swarm board [limit]                           Show recent shared message-board posts (default 15)
+/swarm post <message>                          Post a message to the shared board as user
+/swarm models [--all]                          List available models for swarm workers
+/swarm model <target> <model>                  Switch model for a worker, group, all, or coordinator
+/swarm model <model>                           Switch model for the coordinator
+/swarm kill <name>                             Terminate a worker and remove its worktree
+/swarm title <title>                           Set the swarm title
+/swarm diff [worker]                           Inspect per-worktree/Zit diff for one or all isolated workers
+/swarm merge <worker> [--test <cmd>] [--keep]  Land a worker worktree or Zit workspace
+/swarm budget [maxTokens|off] [maxCostUsd]     Show or set swarm token/USD budgets
+/swarm plan                                    Show the active swarm goal and work threads
+/swarm shutdown                                Shut down the active swarm and clean up worktrees
+```
+
+```text
+/dream                    Show dream status
+/dream status             Show dream status
+/dream on                 Enable idle dreaming for this session
+/dream off                Disable dreaming and stop any active reflection
+/dream now                Start a dream reflection immediately
+/dream list               List saved dream improvement memories
+/dream review             Review unreviewed dream insights
+/dream keep <id>          Promote a dream insight to permanent project memory
+/dream dismiss <id>       Dismiss a dream insight and avoid similar suggestions
+/dream prune              Expire stale dream insights
+/dream interval <mins>    Update idle threshold in minutes (minimum 1)
+```
 
 Squad MCP is built in. Select an agent with `/squad`, then use `/message <text>`
 and `/squad history`. `/message squad <agent-id> <text>` addresses an agent
