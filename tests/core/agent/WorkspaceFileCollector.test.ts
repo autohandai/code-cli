@@ -6,6 +6,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'fs-extra';
+import type { Dirent } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
@@ -89,11 +90,31 @@ function asInternals(collector: WorkspaceFileCollector): CollectorInternals {
   return collector as unknown as CollectorInternals;
 }
 
-async function createGitWorkspace(prefix: string): Promise<string> {
+async function createTempWorkspace(prefix: string): Promise<string> {
   const workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), prefix));
   tempRoots.push(workspaceRoot);
+  return workspaceRoot;
+}
+
+async function createGitWorkspace(prefix: string): Promise<string> {
+  const workspaceRoot = await createTempWorkspace(prefix);
   await execFileAsync('git', ['init'], { cwd: workspaceRoot });
   return workspaceRoot;
+}
+
+function createUnknownDirent(name: string): Dirent {
+  return {
+    name,
+    parentPath: '',
+    path: '',
+    isFile: () => false,
+    isDirectory: () => false,
+    isSymbolicLink: () => false,
+    isBlockDevice: () => false,
+    isCharacterDevice: () => false,
+    isFIFO: () => false,
+    isSocket: () => false,
+  } as Dirent;
 }
 
 afterEach(async () => {
@@ -528,5 +549,253 @@ describe('WorkspaceFileCollector', () => {
     expect(fake.emitter.listenerCount('close')).toBeLessThanOrEqual(1);
     expect(fake.emitter.listenerCount('error')).toBe(0);
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe('WorkspaceFileCollector fallback walk (withFileTypes)', () => {
+  it('collects ordinary files without calling stat or lstat on them', async () => {
+    const workspaceRoot = await createTempWorkspace('autohand-walk-ordinary-');
+    await fs.outputFile(path.join(workspaceRoot, 'a.ts'), 'export const a = 1;\n');
+    await fs.outputFile(path.join(workspaceRoot, 'b.ts'), 'export const b = 2;\n');
+    await fs.outputFile(path.join(workspaceRoot, 'src', 'index.ts'), 'export {};\n');
+    await fs.outputFile(path.join(workspaceRoot, 'src', 'nested', 'util.ts'), 'export {};\n');
+
+    const collector = new WorkspaceFileCollector(workspaceRoot, createIgnoreFilter());
+    vi.spyOn(asInternals(collector), 'gitLsFiles').mockResolvedValue([]);
+
+    const statSpy = vi.spyOn(fs, 'stat');
+    const lstatSpy = vi.spyOn(fs, 'lstat');
+
+    const files = await collector.collectWorkspaceFiles();
+
+    expect([...files].sort()).toEqual([
+      'a.ts',
+      'b.ts',
+      path.join('src', 'index.ts'),
+      path.join('src', 'nested', 'util.ts'),
+    ]);
+    expect(statSpy).not.toHaveBeenCalled();
+
+    const lstatTargets = lstatSpy.mock.calls.map(([target]) => String(target));
+    // Only directories are rechecked with lstat before descent; zero ordinary files.
+    expect(lstatTargets.sort()).toEqual([
+      path.join(workspaceRoot, 'src'),
+      path.join(workspaceRoot, 'src', 'nested'),
+    ]);
+  });
+
+  it('skips built-in and ignoreFilter ignored directories without lstat or descent', async () => {
+    const workspaceRoot = await createTempWorkspace('autohand-walk-ignored-');
+    await fs.outputFile(path.join(workspaceRoot, 'README.md'), '# hello\n');
+    await fs.outputFile(path.join(workspaceRoot, 'src', 'app.ts'), 'export {};\n');
+    await fs.outputFile(path.join(workspaceRoot, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+    await fs.outputFile(path.join(workspaceRoot, 'node_modules', 'pkg', 'index.js'), '');
+    await fs.outputFile(path.join(workspaceRoot, 'dist', 'bundle.js'), '');
+    await fs.outputFile(path.join(workspaceRoot, 'build', 'out.js'), '');
+    await fs.outputFile(path.join(workspaceRoot, '.next', 'cache.json'), '{}');
+    await fs.outputFile(path.join(workspaceRoot, 'ignored-dir', 'secret.ts'), '');
+    await fs.outputFile(path.join(workspaceRoot, 'ignored.log'), 'log');
+
+    const filter = createIgnoreFilter(
+      (rel) => rel === 'ignored-dir' || rel.startsWith(`ignored-dir${path.sep}`) || rel === 'ignored.log',
+    );
+    const collector = new WorkspaceFileCollector(workspaceRoot, filter);
+    vi.spyOn(asInternals(collector), 'gitLsFiles').mockResolvedValue([]);
+
+    const readdirSpy = vi.spyOn(fs, 'readdir');
+    const lstatSpy = vi.spyOn(fs, 'lstat');
+
+    const files = await collector.collectWorkspaceFiles();
+
+    expect([...files].sort()).toEqual(['README.md', path.join('src', 'app.ts')]);
+
+    const readdirTargets = readdirSpy.mock.calls.map(([target]) => String(target));
+    const lstatTargets = lstatSpy.mock.calls.map(([target]) => String(target));
+    for (const skipped of ['.git', 'node_modules', 'dist', 'build', '.next', 'ignored-dir', 'ignored.log']) {
+      const fullSkipped = path.join(workspaceRoot, skipped);
+      expect(readdirTargets).not.toContain(fullSkipped);
+      expect(lstatTargets).not.toContain(fullSkipped);
+    }
+  });
+
+  it('skips symlinks to files, symlinks to directories, and broken symlinks', async () => {
+    const workspaceRoot = await createTempWorkspace('autohand-walk-symlinks-');
+    const externalDir = await createTempWorkspace('autohand-walk-external-');
+    await fs.outputFile(path.join(workspaceRoot, 'real.ts'), 'export const x = 1;\n');
+    await fs.outputFile(path.join(workspaceRoot, 'real-dir', 'nested.ts'), 'export {};\n');
+    await fs.outputFile(path.join(externalDir, 'outside.ts'), 'export {};\n');
+
+    await fs.symlink(path.join(workspaceRoot, 'real.ts'), path.join(workspaceRoot, 'link-file.ts'));
+    await fs.symlink(externalDir, path.join(workspaceRoot, 'link-dir'));
+    await fs.symlink(
+      path.join(workspaceRoot, 'does-not-exist.ts'),
+      path.join(workspaceRoot, 'broken-link.ts'),
+    );
+
+    const collector = new WorkspaceFileCollector(workspaceRoot, createIgnoreFilter());
+    vi.spyOn(asInternals(collector), 'gitLsFiles').mockResolvedValue([]);
+
+    const readdirSpy = vi.spyOn(fs, 'readdir');
+    const lstatSpy = vi.spyOn(fs, 'lstat');
+
+    const files = await collector.collectWorkspaceFiles();
+
+    expect([...files].sort()).toEqual([path.join('real-dir', 'nested.ts'), 'real.ts']);
+
+    const readdirTargets = readdirSpy.mock.calls.map(([target]) => String(target));
+    expect(readdirTargets).not.toContain(path.join(workspaceRoot, 'link-dir'));
+
+    const lstatTargets = lstatSpy.mock.calls.map(([target]) => String(target));
+    expect(lstatTargets).not.toContain(path.join(workspaceRoot, 'link-file.ts'));
+    expect(lstatTargets).not.toContain(path.join(workspaceRoot, 'link-dir'));
+    expect(lstatTargets).not.toContain(path.join(workspaceRoot, 'broken-link.ts'));
+  });
+
+  it('falls back to lstat when dirent type is unknown (DT_UNKNOWN)', async () => {
+    const workspaceRoot = await createTempWorkspace('autohand-walk-unknown-');
+    await fs.outputFile(path.join(workspaceRoot, 'unknown-file.ts'), 'export {};\n');
+    await fs.outputFile(path.join(workspaceRoot, 'unknown-dir', 'inside.ts'), 'export {};\n');
+    await fs.symlink(
+      path.join(workspaceRoot, 'unknown-file.ts'),
+      path.join(workspaceRoot, 'unknown-link.ts'),
+    );
+
+    const realReaddir = fs.readdir.bind(fs);
+    vi.spyOn(fs, 'readdir').mockImplementation(((
+      target: fs.PathLike,
+      options?: unknown,
+    ) => {
+      if (String(target) === workspaceRoot) {
+        return Promise.resolve([
+          createUnknownDirent('unknown-file.ts'),
+          createUnknownDirent('unknown-dir'),
+          createUnknownDirent('unknown-link.ts'),
+          createUnknownDirent('vanished.ts'),
+        ]);
+      }
+      return realReaddir(target, options as { withFileTypes: true });
+    }) as typeof fs.readdir);
+
+    const lstatSpy = vi.spyOn(fs, 'lstat');
+
+    const collector = new WorkspaceFileCollector(workspaceRoot, createIgnoreFilter());
+    const acc: string[] = [];
+    await asInternals(collector).walkWorkspace(
+      workspaceRoot,
+      workspaceRoot,
+      createIgnoreFilter(),
+      acc,
+      Date.now() + 5_000,
+    );
+
+    expect([...acc].sort()).toEqual([
+      path.join('unknown-dir', 'inside.ts'),
+      'unknown-file.ts',
+    ]);
+
+    const lstatTargets = lstatSpy.mock.calls.map(([target]) => String(target));
+    expect(lstatTargets).toContain(path.join(workspaceRoot, 'unknown-file.ts'));
+    expect(lstatTargets).toContain(path.join(workspaceRoot, 'unknown-dir'));
+    expect(lstatTargets).toContain(path.join(workspaceRoot, 'unknown-link.ts'));
+    expect(lstatTargets).toContain(path.join(workspaceRoot, 'vanished.ts'));
+  });
+
+  it('handles disappearing directories and directory-to-symlink swaps before descent without aborting', async () => {
+    const workspaceRoot = await createTempWorkspace('autohand-walk-race-');
+    const externalDir = await createTempWorkspace('autohand-walk-race-ext-');
+    await fs.outputFile(path.join(workspaceRoot, 'keep.ts'), 'export {};\n');
+    await fs.outputFile(path.join(workspaceRoot, 'dir-keep', 'ok.ts'), 'export {};\n');
+    await fs.outputFile(path.join(workspaceRoot, 'dir-vanish', 'gone.ts'), 'export {};\n');
+    await fs.outputFile(path.join(workspaceRoot, 'dir-swapped', 'orig.ts'), 'export {};\n');
+    await fs.outputFile(path.join(workspaceRoot, 'dir-race-after-lstat', 'late.ts'), 'export {};\n');
+    await fs.outputFile(path.join(externalDir, 'escaped.ts'), 'export {};\n');
+
+    const vanishPath = path.join(workspaceRoot, 'dir-vanish');
+    const swappedPath = path.join(workspaceRoot, 'dir-swapped');
+    const raceAfterLstatPath = path.join(workspaceRoot, 'dir-race-after-lstat');
+
+    const realReaddir = fs.readdir.bind(fs);
+    vi.spyOn(fs, 'readdir').mockImplementation((async (
+      target: fs.PathLike,
+      options?: unknown,
+    ) => {
+      const entries = await realReaddir(target, options as { withFileTypes: true });
+      if (String(target) === workspaceRoot) {
+        // Mutate directories after readdir returns dirents, before the loop rechecks them.
+        await fs.remove(vanishPath);
+        await fs.remove(swappedPath);
+        await fs.symlink(externalDir, swappedPath);
+      }
+      return entries;
+    }) as typeof fs.readdir);
+
+    const realLstat = fs.lstat.bind(fs);
+    vi.spyOn(fs, 'lstat').mockImplementation((async (target: fs.PathLike) => {
+      const stats = await realLstat(target);
+      if (String(target) === raceAfterLstatPath) {
+        await fs.remove(raceAfterLstatPath);
+      }
+      return stats;
+    }) as typeof fs.lstat);
+
+    const collector = new WorkspaceFileCollector(workspaceRoot, createIgnoreFilter());
+    const acc: string[] = [];
+    await asInternals(collector).walkWorkspace(
+      workspaceRoot,
+      workspaceRoot,
+      createIgnoreFilter(),
+      acc,
+      Date.now() + 5_000,
+    );
+
+    expect([...acc].sort()).toEqual([
+      path.join('dir-keep', 'ok.ts'),
+      'keep.ts',
+    ]);
+  });
+
+  it('returns partial results cleanly when the scan deadline is reached mid-walk', async () => {
+    const workspaceRoot = await createTempWorkspace('autohand-walk-deadline-');
+    await fs.outputFile(path.join(workspaceRoot, 'a.ts'), '1');
+    await fs.outputFile(path.join(workspaceRoot, 'b.ts'), '2');
+    await fs.outputFile(path.join(workspaceRoot, 'c.ts'), '3');
+    await fs.outputFile(path.join(workspaceRoot, 'sub', 'd.ts'), '4');
+
+    const realReaddir = fs.readdir.bind(fs);
+    const readdirSpy = vi.spyOn(fs, 'readdir').mockImplementation((async (
+      target: fs.PathLike,
+      options?: unknown,
+    ) => {
+      const entries = (await realReaddir(target, options as { withFileTypes: true })) as Dirent[];
+      // Deterministic order: a.ts, b.ts, c.ts, sub
+      return [...entries].sort((left, right) => left.name.localeCompare(right.name));
+    }) as typeof fs.readdir);
+
+    // Date.now() is called once at walkWorkspace entry and once per loop iteration:
+    // call 1 (entry): 1000 < 1050
+    // call 2 (a.ts):  1010 < 1050 -> collected
+    // call 3 (b.ts):  1020 < 1050 -> collected
+    // call 4 (c.ts):  1050 >= 1050 -> stops cleanly
+    const nowValues = [1000, 1010, 1020, 1050];
+    let nowIndex = 0;
+    vi.spyOn(Date, 'now').mockImplementation(() => {
+      const value = nowValues[Math.min(nowIndex, nowValues.length - 1)];
+      nowIndex += 1;
+      return value;
+    });
+
+    const collector = new WorkspaceFileCollector(workspaceRoot, createIgnoreFilter());
+    const acc: string[] = [];
+    await asInternals(collector).walkWorkspace(
+      workspaceRoot,
+      workspaceRoot,
+      createIgnoreFilter(),
+      acc,
+      1050,
+    );
+
+    expect(acc).toEqual(['a.ts', 'b.ts']);
+    const readdirTargets = readdirSpy.mock.calls.map(([target]) => String(target));
+    expect(readdirTargets).toEqual([workspaceRoot]);
   });
 });

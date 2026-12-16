@@ -5,6 +5,7 @@
  */
 
 import fs from 'fs-extra';
+import type { Dirent } from 'node:fs';
 import path from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
@@ -521,9 +522,9 @@ export class WorkspaceFileCollector {
     if (Date.now() >= deadline) {
       return;
     }
-    let entries: string[];
+    let entries: Dirent[];
     try {
-      entries = await fs.readdir(current);
+      entries = await fs.readdir(current, { withFileTypes: true });
     } catch {
       // Directory doesn't exist or can't be read
       return;
@@ -532,11 +533,29 @@ export class WorkspaceFileCollector {
       if (Date.now() >= deadline) {
         return;
       }
-      const full = path.join(current, entry);
+      const full = path.join(current, entry.name);
       const rel = path.relative(workspaceRoot, full);
       if (rel === '' || this.shouldSkipPath(rel) || ignoreFilter.isIgnored(rel)) {
         continue;
       }
+      if (entry.isSymbolicLink()) {
+        continue;
+      }
+      if (entry.isFile()) {
+        acc.push(rel);
+        continue;
+      }
+      if (
+        entry.isBlockDevice()
+        || entry.isCharacterDevice()
+        || entry.isFIFO()
+        || entry.isSocket()
+      ) {
+        continue;
+      }
+      // Directories are rechecked before descent so an entry removed or swapped
+      // to a symlink between readdir and descent is not followed; unknown dirent
+      // types (DT_UNKNOWN) also fall back to lstat.
       try {
         const stats = await fs.lstat(full);
         if (stats.isSymbolicLink()) {
