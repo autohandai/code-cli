@@ -1591,21 +1591,51 @@ export function AgentUI({
   peerComposerRef.current = peerComposer;
   const peersProviderRef = useRef(peersProvider);
   peersProviderRef.current = peersProvider;
-  useEffect(() => { peerComposer.update(input, cursorOffset); }, [input, cursorOffset, peersProvider, state.peerDirectoryVersion, peerComposer.update]);
+  const peerDirectoryVersionRef = useRef(state.peerDirectoryVersion);
+  peerDirectoryVersionRef.current = state.peerDirectoryVersion;
+  const immediateAutocompleteRef = useRef<{
+    bufferRevision: number;
+    peersProvider: AgentUIProps['peersProvider'];
+    peerDirectoryVersion: number | undefined;
+    filesProvider: AgentUIProps['filesProvider'];
+    slashCommands: SlashCommand[] | undefined;
+    skillsProvider: AgentUIProps['skillsProvider'];
+    skillRecheckTick: number;
+    needsSkillRecheck: boolean;
+    messageTargetsProvider: AgentUIProps['messageTargetsProvider'];
+  } | null>(null);
+  useEffect(() => {
+    const stamp = immediateAutocompleteRef.current;
+    if (
+      stamp
+      && stamp.bufferRevision === textBufferRef.current.getRevision()
+      && stamp.peersProvider === peersProvider
+      && stamp.peerDirectoryVersion === state.peerDirectoryVersion
+    ) {
+      return;
+    }
+    peerComposer.update(input, cursorOffset);
+  }, [input, cursorOffset, peersProvider, state.peerDirectoryVersion, peerComposer.update]);
   useEffect(() => { if (state.peerDraft) peerComposer.applyDraft(state.peerDraft); }, [state.peerDraft, peerComposer.applyDraft]);
 
   // Update file mention suggestions when input changes
   useEffect(() => {
     if (historyNavigationRef.current) return;
-    if (!filesProvider) {
-      clearFileMentionSuggestions();
-      return;
-    }
 
     // Guard against stale React state if the buffer has already moved ahead
     // of this render. The synchronous handler updates refs immediately.
     const buffer = textBufferRef.current;
     if (input !== buffer.getText() || cursorOffset !== getTextBufferCursorOffset(buffer)) {
+      return;
+    }
+
+    const stamp = immediateAutocompleteRef.current;
+    if (stamp && stamp.bufferRevision === buffer.getRevision() && stamp.filesProvider === filesProvider) {
+      return;
+    }
+
+    if (!filesProvider) {
+      clearFileMentionSuggestions();
       return;
     }
 
@@ -1632,15 +1662,21 @@ export function AgentUI({
   // Update slash command suggestions when input changes
   useEffect(() => {
     if (historyNavigationRef.current) return;
-    const cmds = slashCommandsRef.current;
-    if (!cmds || cmds.length === 0) {
-      clearSlashSuggestions();
-      return;
-    }
 
     // Guard against stale React state (same pattern as file mentions).
     const buffer = textBufferRef.current;
     if (input !== buffer.getText() || cursorOffset !== getTextBufferCursorOffset(buffer)) {
+      return;
+    }
+
+    const stamp = immediateAutocompleteRef.current;
+    if (stamp && stamp.bufferRevision === buffer.getRevision() && stamp.slashCommands === slashCommands) {
+      return;
+    }
+
+    const cmds = slashCommandsRef.current;
+    if (!cmds || cmds.length === 0) {
+      clearSlashSuggestions();
       return;
     }
 
@@ -1684,11 +1720,13 @@ export function AgentUI({
     setSlashSuggestions(suggestions);
     setSlashVisible(true);
     setSlashActiveIndex(0);
-  }, [input, cursorOffset, clearSlashSuggestions]);
+  }, [input, cursorOffset, slashCommands, clearSlashSuggestions]);
 
   // A `$` typed before the skills registry has loaded finds nothing; re-check
   // the pending mention for a while so the dropdown appears once skills arrive.
   const [skillRecheckTick, setSkillRecheckTick] = useState(0);
+  const skillRecheckTickRef = useRef(skillRecheckTick);
+  skillRecheckTickRef.current = skillRecheckTick;
   const skillRecheckRef = useRef<{
     timer?: ReturnType<typeof setTimeout>;
     mentionKey?: string;
@@ -1703,14 +1741,27 @@ export function AgentUI({
   // Update skill ($) mention suggestions when input changes
   useEffect(() => {
     if (historyNavigationRef.current) return;
-    const provider = skillsProviderRef.current;
-    if (!provider) {
-      clearSkillSuggestions();
-      return;
-    }
 
     const buffer = textBufferRef.current;
     if (input !== buffer.getText() || cursorOffset !== getTextBufferCursorOffset(buffer)) {
+      return;
+    }
+
+    const stamp = immediateAutocompleteRef.current;
+    if (
+      stamp
+      && !stamp.needsSkillRecheck
+      && stamp.bufferRevision === buffer.getRevision()
+      && stamp.skillsProvider === skillsProvider
+      && stamp.skillRecheckTick === skillRecheckTick
+    ) {
+      return;
+    }
+
+    const provider = skillsProviderRef.current;
+    if (!provider) {
+      clearSkillRecheck();
+      clearSkillSuggestions();
       return;
     }
 
@@ -1749,19 +1800,25 @@ export function AgentUI({
     setSkillSuggestions(suggestions);
     setSkillVisible(true);
     setSkillActiveIndex(prev => Math.min(prev, suggestions.length - 1));
-  }, [input, cursorOffset, skillRecheckTick, clearSkillRecheck, clearSkillSuggestions]);
+  }, [input, cursorOffset, skillsProvider, skillRecheckTick, clearSkillRecheck, clearSkillSuggestions]);
 
   // Update message target (:) suggestions when input changes
   useEffect(() => {
     if (historyNavigationRef.current) return;
-    const provider = messageTargetsProviderRef.current;
-    if (!provider) {
-      clearTargetSuggestions();
-      return;
-    }
 
     const buffer = textBufferRef.current;
     if (input !== buffer.getText() || cursorOffset !== getTextBufferCursorOffset(buffer)) {
+      return;
+    }
+
+    const stamp = immediateAutocompleteRef.current;
+    if (stamp && stamp.bufferRevision === buffer.getRevision() && stamp.messageTargetsProvider === messageTargetsProvider) {
+      return;
+    }
+
+    const provider = messageTargetsProviderRef.current;
+    if (!provider) {
+      clearTargetSuggestions();
       return;
     }
 
@@ -1781,7 +1838,7 @@ export function AgentUI({
     setTargetSuggestions(suggestions);
     setTargetVisible(true);
     setTargetActiveIndex(prev => Math.min(prev, suggestions.length - 1));
-  }, [input, cursorOffset, clearTargetSuggestions]);
+  }, [input, cursorOffset, messageTargetsProvider, clearTargetSuggestions]);
 
   // Stable input handler that reads mutable values from refs.
   // Empty dependency array means useInput never re-registers, eliminating
@@ -2634,12 +2691,25 @@ export function AgentUI({
     if (result === 'handled') {
       const { text: currentText, cursorOffset: currentOffset } = syncInputFromBuffer();
       if (currentText !== textBeforeKey) historyNavigationRef.current = null;
+      const bufferRevision = buffer.getRevision();
 
       // Immediate mention detection so Tab works after rapid typing even
       // before React effects have run the derived suggestion pass.
       peerComposerRef.current.update(currentText, currentOffset);
       if (currentText.trim() === '') {
         dismissAutocompleteState();
+        clearSkillRecheck();
+        immediateAutocompleteRef.current = {
+          bufferRevision,
+          peersProvider: peersProviderRef.current,
+          peerDirectoryVersion: peerDirectoryVersionRef.current,
+          filesProvider: filesProviderRef.current,
+          slashCommands: slashCommandsRef.current,
+          skillsProvider: skillsProviderRef.current,
+          skillRecheckTick: skillRecheckTickRef.current,
+          needsSkillRecheck: false,
+          messageTargetsProvider: messageTargetsProviderRef.current,
+        };
         return;
       }
 
@@ -2716,11 +2786,13 @@ export function AgentUI({
         clearSlashSuggestions();
       }
 
+      let needsSkillRecheck = false;
       const skillProvider = skillsProviderRef.current;
       if (skillProvider) {
         const skillMention = matchSkillMention(currentText, currentOffset);
         if (skillMention) {
           const skillSuggs = buildSkillSuggestions(skillMention.seed, skillProvider());
+          needsSkillRecheck = skillSuggs.length === 0;
           if (skillSuggs.length > 0) {
             skillStartIndexRef.current = skillMention.startIndex;
             skillSuggestionsRef.current = skillSuggs;
@@ -2737,6 +2809,9 @@ export function AgentUI({
         }
       } else {
         clearSkillSuggestions();
+      }
+      if (!needsSkillRecheck) {
+        clearSkillRecheck();
       }
 
       const targetProvider = messageTargetsProviderRef.current;
@@ -2757,12 +2832,25 @@ export function AgentUI({
       } else {
         clearTargetSuggestions();
       }
+
+      immediateAutocompleteRef.current = {
+        bufferRevision,
+        peersProvider: peersProviderRef.current,
+        peerDirectoryVersion: peerDirectoryVersionRef.current,
+        filesProvider: filesProviderRef.current,
+        slashCommands: slashCommandsRef.current,
+        skillsProvider: skillsProviderRef.current,
+        skillRecheckTick: skillRecheckTickRef.current,
+        needsSkillRecheck,
+        messageTargetsProvider: messageTargetsProviderRef.current,
+      };
       return;
     }
   }, [
     acceptActiveAutocompleteSuggestion,
     beginGoalEdit,
     clearFileMentionSuggestions,
+    clearSkillRecheck,
     clearSkillSuggestions,
     clearSlashSuggestions,
     clearTargetSuggestions,
