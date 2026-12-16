@@ -727,6 +727,31 @@ export function resolveInkComposerSubmitText(
   return visibleText.replace(hiddenPlaceholder, hiddenContent);
 }
 
+export function arePeerMetadataEqual(
+  a?: PeerInstructionMetadata,
+  b?: PeerInstructionMetadata,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (a.peerScope !== b.peerScope || a.peerReplyTo !== b.peerReplyTo) return false;
+  if (a.peerReferences.length !== b.peerReferences.length) return false;
+  for (let i = 0; i < a.peerReferences.length; i++) {
+    const left = a.peerReferences[i]!;
+    const right = b.peerReferences[i]!;
+    if (
+      left.peerId !== right.peerId
+      || left.instanceId !== right.instanceId
+      || left.runId !== right.runId
+      || left.alias !== right.alias
+      || left.start !== right.start
+      || left.end !== right.end
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function clearInkComposerInputForSubmit(
   buffer: TextBuffer,
   pasteState: InkPasteState,
@@ -1143,6 +1168,34 @@ export function AgentUI({
   // status updates cannot observe a stale composer draft.
   const inputSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingInputSyncRef = useRef<{ text: string; offset: number } | null>(null);
+  const lastNotifiedDraftRef = useRef<{
+    callback: AgentUIProps['onInputChange'];
+    text: string;
+    hasMetadataArg: boolean;
+    metadata: PeerInstructionMetadata | undefined;
+  } | null>(null);
+
+  const notifyParentInputChange = useCallback((callback: AgentUIProps['onInputChange'], text: string) => {
+    if (!callback) {
+      lastNotifiedDraftRef.current = null;
+      return;
+    }
+    const hasMetadataArg = Boolean(peersProviderRef.current);
+    const metadata = hasMetadataArg && text ? peerComposerRef.current.snapshotMetadata() : undefined;
+    const last = lastNotifiedDraftRef.current;
+    if (
+      last
+      && last.callback === callback
+      && last.text === text
+      && last.hasMetadataArg === hasMetadataArg
+      && arePeerMetadataEqual(last.metadata, metadata)
+    ) {
+      return;
+    }
+    lastNotifiedDraftRef.current = { callback, text, hasMetadataArg, metadata };
+    if (hasMetadataArg) callback(text, metadata);
+    else callback(text);
+  }, []);
 
   const flushInputSync = useCallback(() => {
     inputSyncTimerRef.current = null;
@@ -1151,9 +1204,8 @@ export function AgentUI({
     pendingInputSyncRef.current = null;
     setInput(pending.text);
     setCursorOffset(pending.offset);
-    if (peersProviderRef.current) onInputChangeRef.current?.(pending.text, pending.text ? peerComposerRef.current.snapshotMetadata() : undefined);
-    else onInputChangeRef.current?.(pending.text);
-  }, []);
+    notifyParentInputChange(onInputChangeRef.current, pending.text);
+  }, [notifyParentInputChange]);
 
   const syncInputFromBuffer = useCallback((): { text: string; cursorOffset: number } => {
     const buffer = textBufferRef.current;
@@ -1366,9 +1418,8 @@ export function AgentUI({
 
   // Sync input changes to parent for preservation across pause/resume
   useEffect(() => {
-    if (peersProviderRef.current) onInputChange?.(input, input ? peerComposerRef.current.snapshotMetadata() : undefined);
-    else onInputChange?.(input);
-  }, [input, onInputChange]);
+    notifyParentInputChange(onInputChange, input);
+  }, [input, onInputChange, notifyParentInputChange]);
 
   // Sync viewport on every render. Terminal resize flows through
   // useTerminalWindowSize(), which gives React a real update when stdout emits resize.
@@ -1939,7 +1990,10 @@ export function AgentUI({
       return;
     }
 
-    if (peerComposerRef.current.handleKey(key)) return;
+    if (peerComposerRef.current.handleKey(key)) {
+      notifyParentInputChange(onInputChangeRef.current, textBufferRef.current.getText());
+      return;
+    }
 
     // Cycle the interaction mode (Shift+Tab in every profile)
     if (activeKeybindings.matches('cycleMode', keyEvent)) {
@@ -2432,7 +2486,7 @@ export function AgentUI({
         clearInkComposerInputForSubmit(buffer, pasteState, {
           setInput,
           setCursorOffset,
-          onInputChange: onInputChangeRef.current,
+          onInputChange: (value) => notifyParentInputChange(onInputChangeRef.current, value),
           clearPendingInputSync: () => {
             pendingInputSyncRef.current = null;
             if (inputSyncTimerRef.current) {
@@ -2453,7 +2507,7 @@ export function AgentUI({
         clearInkComposerInputForSubmit(buffer, pasteState, {
           setInput,
           setCursorOffset,
-          onInputChange: onInputChangeRef.current,
+          onInputChange: (value) => notifyParentInputChange(onInputChangeRef.current, value),
           clearPendingInputSync: () => {
             pendingInputSyncRef.current = null;
             if (inputSyncTimerRef.current) {
@@ -2517,7 +2571,7 @@ export function AgentUI({
         clearInkComposerInputForSubmit(buffer, pasteState, {
           setInput,
           setCursorOffset,
-          onInputChange: onInputChangeRef.current,
+          onInputChange: (value) => notifyParentInputChange(onInputChangeRef.current, value),
           clearPendingInputSync: () => {
             pendingInputSyncRef.current = null;
             if (inputSyncTimerRef.current) {
@@ -2549,7 +2603,7 @@ export function AgentUI({
       clearInkComposerInputForSubmit(buffer, pasteState, {
         setInput,
         setCursorOffset,
-        onInputChange: onInputChangeRef.current,
+        onInputChange: (value) => notifyParentInputChange(onInputChangeRef.current, value),
         clearPendingInputSync: () => {
           pendingInputSyncRef.current = null;
           if (inputSyncTimerRef.current) {
