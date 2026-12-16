@@ -66,6 +66,13 @@ export interface WorkspaceFileCollectorOptions {
   scanBudgetMs?: number;
 }
 
+interface InFlightWorkspaceCollection {
+  workspaceRoot: string;
+  ignoreFilter: GitIgnoreParser;
+  generation: number;
+  promise: Promise<string[]>;
+}
+
 export function isSafeMobileWorkspaceRelativePath(value: string): boolean {
   if (
     value.length === 0
@@ -131,6 +138,8 @@ function mobileFileBefore(
 export class WorkspaceFileCollector {
   private workspaceFiles: string[] = [];
   private workspaceFilesCachedAt = 0;
+  private refreshGeneration = 0;
+  private inFlightCollection: InFlightWorkspaceCollection | null = null;
 
   constructor(
     private workspaceRoot: string,
@@ -143,6 +152,8 @@ export class WorkspaceFileCollector {
     this.ignoreFilter = ignoreFilter;
     this.workspaceFiles = [];
     this.workspaceFilesCachedAt = 0;
+    this.refreshGeneration += 1;
+    this.inFlightCollection = null;
   }
 
   /**
@@ -168,24 +179,87 @@ export class WorkspaceFileCollector {
       return this.workspaceFiles;
     }
 
+    if (forceRefresh) {
+      this.refreshGeneration += 1;
+    }
+
+    const workspaceRoot = this.workspaceRoot;
+    const ignoreFilter = this.ignoreFilter;
+    const generation = this.refreshGeneration;
+
+    if (
+      this.inFlightCollection
+      && this.inFlightCollection.workspaceRoot === workspaceRoot
+      && this.inFlightCollection.ignoreFilter === ignoreFilter
+      && this.inFlightCollection.generation === generation
+    ) {
+      return this.inFlightCollection.promise;
+    }
+
+    const entry: InFlightWorkspaceCollection = {
+      workspaceRoot,
+      ignoreFilter,
+      generation,
+      promise: Promise.resolve([]),
+    };
+
+    const promise = this.runWorkspaceCollection(workspaceRoot, ignoreFilter, generation, now)
+      .finally(() => {
+        if (this.inFlightCollection === entry) {
+          this.inFlightCollection = null;
+        }
+      });
+
+    entry.promise = promise;
+    this.inFlightCollection = entry;
+    return promise;
+  }
+
+  private isCurrentCollection(
+    workspaceRoot: string,
+    ignoreFilter: GitIgnoreParser,
+    generation: number,
+  ): boolean {
+    return (
+      this.refreshGeneration === generation
+      && this.workspaceRoot === workspaceRoot
+      && this.ignoreFilter === ignoreFilter
+    );
+  }
+
+  private async runWorkspaceCollection(
+    workspaceRoot: string,
+    ignoreFilter: GitIgnoreParser,
+    generation: number,
+    startedAt: number,
+  ): Promise<string[]> {
     // Load files silently without spinner to avoid blocking startup
     // The 30-second cache ensures this is fast on subsequent calls
-    const deadline = now + (this.options.scanBudgetMs ?? DEFAULT_WORKSPACE_SCAN_BUDGET_MS);
+    const deadline = startedAt + (this.options.scanBudgetMs ?? DEFAULT_WORKSPACE_SCAN_BUDGET_MS);
     try {
-      const files = await this.gitLsFiles(deadline);
+      const files = await this.gitLsFiles(workspaceRoot, ignoreFilter, deadline);
+      if (!this.isCurrentCollection(workspaceRoot, ignoreFilter, generation)) {
+        return files;
+      }
       if (files.length > 0) {
         this.workspaceFiles = files;
-        this.workspaceFilesCachedAt = now;
+        this.workspaceFilesCachedAt = startedAt;
         return files;
       }
 
       // Fallback to filesystem walk if git fails
       const walkedFiles: string[] = [];
-      await this.walkWorkspace(this.workspaceRoot, walkedFiles, deadline);
+      await this.walkWorkspace(workspaceRoot, workspaceRoot, ignoreFilter, walkedFiles, deadline);
+      if (!this.isCurrentCollection(workspaceRoot, ignoreFilter, generation)) {
+        return walkedFiles;
+      }
       this.workspaceFiles = walkedFiles;
-      this.workspaceFilesCachedAt = now;
+      this.workspaceFilesCachedAt = startedAt;
       return walkedFiles;
     } catch {
+      if (!this.isCurrentCollection(workspaceRoot, ignoreFilter, generation)) {
+        return [];
+      }
       // Return cached files if available, otherwise empty array
       return this.workspaceFiles.length > 0 ? this.workspaceFiles : [];
     }
@@ -289,13 +363,16 @@ export class WorkspaceFileCollector {
   /**
    * Use git ls-files to get tracked and untracked files (respecting .gitignore)
    */
-  private async gitLsFiles(deadline: number): Promise<string[]> {
+  private async gitLsFiles(
+    workspaceRoot: string,
+    ignoreFilter: GitIgnoreParser,
+    deadline: number,
+  ): Promise<string[]> {
     return new Promise((resolve) => {
       const files: string[] = [];
-      const ignoreFilter = this.ignoreFilter;
 
       const proc = spawn('git', ['ls-files', '--cached', '--others', '--exclude-standard'], {
-        cwd: this.workspaceRoot
+        cwd: workspaceRoot
       });
 
       let stdout = '';
@@ -347,7 +424,13 @@ export class WorkspaceFileCollector {
   /**
    * Recursively walk workspace directory tree
    */
-  private async walkWorkspace(current: string, acc: string[], deadline: number): Promise<void> {
+  private async walkWorkspace(
+    workspaceRoot: string,
+    current: string,
+    ignoreFilter: GitIgnoreParser,
+    acc: string[],
+    deadline: number,
+  ): Promise<void> {
     if (Date.now() >= deadline) {
       return;
     }
@@ -363,8 +446,8 @@ export class WorkspaceFileCollector {
         return;
       }
       const full = path.join(current, entry);
-      const rel = path.relative(this.workspaceRoot, full);
-      if (rel === '' || this.shouldSkipPath(rel) || this.ignoreFilter.isIgnored(rel)) {
+      const rel = path.relative(workspaceRoot, full);
+      if (rel === '' || this.shouldSkipPath(rel) || ignoreFilter.isIgnored(rel)) {
         continue;
       }
       try {
@@ -373,7 +456,7 @@ export class WorkspaceFileCollector {
           continue;
         }
         if (stats.isDirectory()) {
-          await this.walkWorkspace(full, acc, deadline);
+          await this.walkWorkspace(workspaceRoot, full, ignoreFilter, acc, deadline);
         } else if (stats.isFile()) {
           acc.push(rel);
         }
