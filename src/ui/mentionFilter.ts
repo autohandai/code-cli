@@ -62,54 +62,79 @@ export function buildFileMentionSuggestions(
   seed: string,
   limit = MENTION_SUGGESTION_LIMIT
 ): string[] {
+  const maxResults = limit <= 0 || Number.isNaN(limit) ? 0 : Math.floor(limit);
   const trimmedSeed = seed.trim();
   if (!trimmedSeed) {
     if (cachedFileMentionIndex !== null && cachedFileMentionIndex.filesRef.deref() !== files) {
       cachedFileMentionIndex = null;
     }
-    return files.slice(0, limit);
+    return maxResults === 0 ? [] : files.slice(0, maxResults);
+  }
+
+  if (maxResults === 0) {
+    if (cachedFileMentionIndex !== null && cachedFileMentionIndex.filesRef.deref() !== files) {
+      cachedFileMentionIndex = null;
+    }
+    return [];
   }
 
   const normalizedSeed = trimmedSeed.toLowerCase().replace(/\\/g, '/');
   const wantsPathPrefix = normalizedSeed.includes('/');
   const entries = getNormalizedFileEntries(files);
 
-  type Ranked = { file: string; rank: number; index: number };
-  const ranked: Ranked[] = [];
+  const rank0: string[] = [];
+  const rank1: string[] = [];
+  const rank2: string[] = [];
+  const rank3: string[] = [];
 
   for (let index = 0; index < entries.length; index++) {
     const { file, normalizedPath, filenameLower } = entries[index];
 
-    const pathStartsWith = normalizedPath.startsWith(normalizedSeed);
-    const pathContains = normalizedPath.includes(normalizedSeed);
-    const filenameContains = filenameLower.includes(normalizedSeed);
-    const exactFilename = filenameLower === normalizedSeed;
-
-    if (wantsPathPrefix && !pathContains) {
-      continue;
-    }
-    if (!pathContains && !filenameContains) {
+    if (!normalizedPath.includes(normalizedSeed)) {
       continue;
     }
 
-    let rank: number;
-    if (exactFilename) {
-      rank = 0;
-    } else if (filenameContains) {
-      rank = 1;
-    } else if (pathStartsWith) {
-      rank = 2;
-    } else {
-      rank = 3;
+    if (wantsPathPrefix) {
+      if (normalizedPath.startsWith(normalizedSeed)) {
+        rank2.push(file);
+        if (rank2.length === maxResults) {
+          break;
+        }
+      } else if (rank2.length + rank3.length < maxResults) {
+        rank3.push(file);
+      }
+      continue;
     }
 
-    ranked.push({ file, rank, index });
+    if (filenameLower === normalizedSeed) {
+      rank0.push(file);
+      if (rank0.length === maxResults) {
+        break;
+      }
+    } else if (filenameLower.includes(normalizedSeed)) {
+      if (rank0.length + rank1.length < maxResults) {
+        rank1.push(file);
+      }
+    } else if (normalizedPath.startsWith(normalizedSeed)) {
+      if (rank0.length + rank1.length + rank2.length < maxResults) {
+        rank2.push(file);
+      }
+    } else if (rank0.length + rank1.length + rank2.length + rank3.length < maxResults) {
+      rank3.push(file);
+    }
   }
 
-  return ranked
-    .sort((a, b) => a.rank - b.rank || a.index - b.index)
-    .slice(0, limit)
-    .map((entry) => entry.file);
+  const result: string[] = [];
+  for (const bucket of [rank0, rank1, rank2, rank3]) {
+    for (let i = 0; i < bucket.length && result.length < maxResults; i++) {
+      result.push(bucket[i]);
+    }
+    if (result.length >= maxResults) {
+      break;
+    }
+  }
+
+  return result;
 }
 
 export function buildSkillMentionSuggestions(

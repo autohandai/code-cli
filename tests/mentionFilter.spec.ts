@@ -213,4 +213,190 @@ describe('buildFileMentionSuggestions', () => {
     files.push('src/extra.ts');
     expect(buildFileMentionSuggestions(files, 'extra')).toEqual(['src/extra.ts']);
   });
+
+  describe('rank-bucket parity with full-sort oracle', () => {
+    function referenceFullSortOracle(
+      files: readonly string[],
+      seed: string,
+      limit = 8
+    ): string[] {
+      const maxResults = limit <= 0 || Number.isNaN(limit) ? 0 : Math.floor(limit);
+      const trimmedSeed = seed.trim();
+      if (!trimmedSeed) {
+        return maxResults === 0 ? [] : files.slice(0, maxResults);
+      }
+      if (maxResults === 0) {
+        return [];
+      }
+
+      const normalizedSeed = trimmedSeed.toLowerCase().replace(/\\/g, '/');
+      const wantsPathPrefix = normalizedSeed.includes('/');
+
+      type Ranked = { file: string; rank: number; index: number };
+      const ranked: Ranked[] = [];
+
+      files.forEach((file, index) => {
+        const normalizedPath = file.toLowerCase().replace(/\\/g, '/');
+        const filenameLower = normalizedPath.split('/').pop() ?? normalizedPath;
+
+        const pathStartsWith = normalizedPath.startsWith(normalizedSeed);
+        const pathContains = normalizedPath.includes(normalizedSeed);
+        const filenameContains = filenameLower.includes(normalizedSeed);
+        const exactFilename = filenameLower === normalizedSeed;
+
+        if (wantsPathPrefix && !pathContains) {
+          return;
+        }
+        if (!pathContains && !filenameContains) {
+          return;
+        }
+
+        let rank: number;
+        if (exactFilename) {
+          rank = 0;
+        } else if (filenameContains) {
+          rank = 1;
+        } else if (pathStartsWith) {
+          rank = 2;
+        } else {
+          rank = 3;
+        }
+
+        ranked.push({ file, rank, index });
+      });
+
+      return ranked
+        .sort((a, b) => a.rank - b.rank || a.index - b.index)
+        .slice(0, maxResults)
+        .map((entry) => entry.file);
+    }
+
+    it('matches the full-sort oracle on a large list across all four ranks and varying limits', () => {
+      const largeFiles: string[] = [];
+      for (let i = 0; i < 600; i++) {
+        // Rank 3 (path contains, not prefix, not filename)
+        largeFiles.push(`packages/sub-${i}/app/module-${i}.ts`);
+        // Non-matching noise
+        largeFiles.push(`vendor/lib-${i}/util-${i}.js`);
+        // Rank 2 (path starts with seed, not filename)
+        largeFiles.push(`app/nested-${i}/entry-${i}.ts`);
+        // Rank 1 (filename contains seed, not exact)
+        largeFiles.push(`src/components/AppWidget${i}.tsx`);
+        // Rank 0 (exact filename match, placed sparsely and mixed case)
+        if (i % 100 === 50) {
+          largeFiles.push(`services/svc-${i}/App`);
+        }
+      }
+
+      const seeds = [
+        '',
+        '   ',
+        'app',
+        'APP',
+        'app/nested-',
+        'sub-12/app/',
+        'appwidget',
+        'nonexistent-xyz',
+      ];
+      const limits = [0, 1, 3, 5, 8, 12, 50, largeFiles.length, largeFiles.length + 100];
+
+      for (const seed of seeds) {
+        for (const limit of limits) {
+          expect(buildFileMentionSuggestions(largeFiles, seed, limit)).toEqual(
+            referenceFullSortOracle(largeFiles, seed, limit)
+          );
+        }
+      }
+    });
+
+    it('preserves exact input order for ties when lower ranks appear before higher ranks', () => {
+      const files = [
+        'z/core/readme.md',       // rank 3 for "core"
+        'a/core/guide.md',        // rank 3
+        'core/z-init.ts',         // rank 2
+        'core/a-init.ts',         // rank 2
+        'lib/core-utils.ts',      // rank 1
+        'lib/my-core.ts',         // rank 1
+        'src/core',               // rank 0
+        'packages/z/core',        // rank 0
+        'packages/a/core',        // rank 0
+        'lib/core-extra.ts',      // rank 1
+        'core/m-init.ts',         // rank 2
+        'm/core/notes.md',        // rank 3
+      ];
+
+      for (const limit of [0, 1, 2, 3, 4, 5, 6, 8, 12, 20]) {
+        expect(buildFileMentionSuggestions(files, 'core', limit)).toEqual(
+          referenceFullSortOracle(files, 'core', limit)
+        );
+      }
+    });
+
+    it('handles empty and whitespace-only seeds across edge-case limits', () => {
+      const files = ['a.ts', 'b.ts', 'c.ts', 'd.ts'];
+
+      expect(buildFileMentionSuggestions(files, '', 0)).toEqual([]);
+      expect(buildFileMentionSuggestions(files, '   ', 0)).toEqual([]);
+      expect(buildFileMentionSuggestions(files, '', -1)).toEqual([]);
+      expect(buildFileMentionSuggestions(files, '', 1)).toEqual(['a.ts']);
+      expect(buildFileMentionSuggestions(files, '  ', 2)).toEqual(['a.ts', 'b.ts']);
+      expect(buildFileMentionSuggestions(files, '', 4)).toEqual(files);
+      expect(buildFileMentionSuggestions(files, '', 10)).toEqual(files);
+    });
+
+    it('handles negative and zero limits on non-empty seeds', () => {
+      const files = ['src/index.ts', 'index.ts'];
+
+      expect(buildFileMentionSuggestions(files, 'index.ts', 0)).toEqual([]);
+      expect(buildFileMentionSuggestions(files, 'index.ts', -5)).toEqual([]);
+    });
+
+    it('stops scanning early once rank 0 fills the limit', () => {
+      const files = [
+        'a/target.ts',
+        'b/target.ts',
+        'c/target.ts',
+        'd/target.ts',
+        'e/target.ts',
+        'f/target.ts',
+      ];
+      // Warm up normalized index first
+      expect(buildFileMentionSuggestions(files, 'target.ts', 2)).toEqual([
+        'a/target.ts',
+        'b/target.ts',
+      ]);
+
+      const includesSpy = vi.spyOn(String.prototype, 'includes');
+      try {
+        const result = buildFileMentionSuggestions(files, 'target.ts', 2);
+        expect(result).toEqual(['a/target.ts', 'b/target.ts']);
+        // 1 call for wantsPathPrefix check on seed + 2 calls for the first 2 entries
+        expect(includesSpy.mock.calls.length).toBe(3);
+      } finally {
+        includesSpy.mockRestore();
+      }
+    });
+
+    it('stops scanning early for path-prefix queries once rank 2 fills the limit', () => {
+      const files = [
+        'src/ui/a.ts',
+        'src/ui/b.ts',
+        'src/ui/c.ts',
+        'docs/src/ui/d.ts',
+        'src/ui/e.ts',
+      ];
+      // Warm up normalized index
+      buildFileMentionSuggestions(files, 'src/ui/', 2);
+
+      const includesSpy = vi.spyOn(String.prototype, 'includes');
+      try {
+        const result = buildFileMentionSuggestions(files, 'src/ui/', 2);
+        expect(result).toEqual(['src/ui/a.ts', 'src/ui/b.ts']);
+        // 1 call for wantsPathPrefix check on seed + 2 calls for the first 2 entries
+        expect(includesSpy.mock.calls.length).toBe(3);
+      } finally {
+        includesSpy.mockRestore();
+      }
+    });
+  });
 });
