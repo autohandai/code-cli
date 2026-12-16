@@ -1487,7 +1487,6 @@ export class DreamEngine {
           ...(this.config.model ? { model: this.config.model } : {}),
           temperature: 0.2,
           maxTokens: this.getMaxTokensPerDream(),
-          stream: true,
           signal: cycle.controller.signal,
           onDelta: (delta) => {
             if (delta.type === 'content' && !cycle.controller.signal.aborted && !this.disposed) {
