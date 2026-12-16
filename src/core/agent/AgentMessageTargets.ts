@@ -9,6 +9,7 @@ import {
   type MessageTarget,
 } from '../../ui/messageTargets.js';
 import type { AgentRun, AgentRunsSnapshot } from '../agents/AgentRunStore.js';
+import type { SwarmBoardPost, SwarmSnapshot } from '../swarm/types.js';
 import type { TeamMember } from '../teams/types.js';
 import type { ActiveAgentRecord } from '../../session/ActiveAgentRegistry.js';
 import type { PeerDescriptor, PeerScope } from '../../session/peers/PeerProtocol.js';
@@ -16,6 +17,7 @@ import type { PeerDescriptor, PeerScope } from '../../session/peers/PeerProtocol
 export interface MessageTargetHost {
   agentRunStore?: { getSnapshot(): AgentRunsSnapshot | { runs: AgentRun[] }; sendMessage(id: string, message: string): Promise<boolean> } | null;
   teamManager?: { getTeam(): { members: TeamMember[] } | null; sendMessageTo(to: string, from: string, content: string): void } | null;
+  swarmManager?: { isActive(): boolean; getSnapshot(): SwarmSnapshot; post(author: string, body: string, kind?: 'post'): SwarmBoardPost } | null;
   peerAwareness?: { getPeers(): ActiveAgentRecord[] } | null;
   peerMessaging?: { policy: { enabled: boolean } } | null;
   /** Lanes take messages through their runtime, so the lane logs and reports them. */
@@ -35,6 +37,7 @@ export function listAgentMessageTargets(host: MessageTargetHost): MessageTarget[
   return buildMessageTargets({
     runs: host.agentRunStore?.getSnapshot().runs ?? [],
     teammates: host.teamManager?.getTeam()?.members ?? [],
+    swarmMembers: host.swarmManager?.isActive() ? host.swarmManager.getSnapshot().members : [],
     peers: host.peerAwareness?.getPeers() ?? [],
     peerMessagingEnabled: host.peerMessaging?.policy.enabled === true,
     lanes: host.laneRuntime?.list() ?? [],
@@ -84,6 +87,17 @@ export async function deliverAgentTargetMessage(host: MessageTargetHost, text: s
     try {
       host.teamManager?.sendMessageTo(target.id, 'lead', message);
       return { ok: true, target, receipt: `Message sent to teammate ${target.label}.` };
+    } catch (error) {
+      return { ok: false, target, receipt: error instanceof Error ? error.message : String(error) };
+    }
+  }
+  if (target.kind === 'swarm') {
+    if (!host.swarmManager?.isActive()) {
+      return { ok: false, target, receipt: `Swarm is no longer active; could not message @${target.id}.` };
+    }
+    try {
+      host.swarmManager.post('user', `@${target.id} ${message}`, 'post');
+      return { ok: true, target, receipt: `Message sent to swarm worker @${target.id}.` };
     } catch (error) {
       return { ok: false, target, receipt: error instanceof Error ? error.message : String(error) };
     }

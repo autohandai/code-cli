@@ -47,6 +47,13 @@ import { withCommandCoordination } from '../../session/peers/CommandCoordination
 import type { UsageNotice } from '../../billing/usageNotice.js';
 import { invalidateSharedGitStatus } from './SharedGitStatus.js';
 import { preemptPendingStartupSuggestion } from './AgentLifecycleRunner.js';
+import {
+  isSwarmLaneId,
+  swarmSnapshotToLanes,
+  swarmWorkerNameFromLaneId,
+  swarmWorkerToLaneView,
+} from '../swarm/SwarmLanesBridge.js';
+import type { SwarmSnapshot } from '../swarm/types.js';
 
 export interface AgentUIRuntimeHost {
   [key: string]: any;
@@ -268,6 +275,33 @@ export function syncAgentAnnouncementLine(host: AgentUIRuntimeHost): void {
   }
 }
 
+export function syncCombinedLanes(host: AgentUIRuntimeHost): void {
+  const snapshot = host.swarmManager?.getSnapshot?.() as SwarmSnapshot | undefined;
+  const merged = [
+    ...(host.laneRuntime?.list?.() ?? []),
+    ...swarmSnapshotToLanes(snapshot),
+  ];
+  host.inkRenderer?.setLanes?.(merged);
+
+  if (!snapshot?.active) {
+    if (host.viewedSwarmWorkerName) {
+      host.viewedSwarmWorkerName = null;
+      if (!host.laneRuntime?.viewing?.()) {
+        host.inkRenderer?.setLaneView?.(null);
+      }
+    }
+    return;
+  }
+
+  if (host.viewedSwarmWorkerName) {
+    const view = swarmWorkerToLaneView(snapshot, host.viewedSwarmWorkerName);
+    if (!view) {
+      host.viewedSwarmWorkerName = null;
+    }
+    host.inkRenderer?.setLaneView?.(view);
+  }
+}
+
 export function initializeAgentUIManager(host: AgentUIRuntimeHost): void {
     if (host.ui) {
       return; // Already initialized
@@ -381,8 +415,43 @@ export function initializeAgentUIManager(host: AgentUIRuntimeHost): void {
         },
         onCancelAgentRun: (id) => host.agentRunStore?.requestCancel(id),
         onMessageAgentRun: (id, text) => host.agentRunStore?.sendMessage(id, text) ?? Promise.resolve(false),
-        onSelectLane: (id: string | null) => { host.laneRuntime?.view(id); },
+        onSelectLane: (id: string | null) => {
+          if (id === null) {
+            host.viewedSwarmWorkerName = null;
+            host.laneRuntime?.view(null);
+            host.inkRenderer?.setLaneView?.(null);
+            return;
+          }
+          if (isSwarmLaneId(id)) {
+            const workerName = swarmWorkerNameFromLaneId(id);
+            host.viewedSwarmWorkerName = workerName;
+            host.laneRuntime?.view(null);
+            const snapshot = host.swarmManager?.getSnapshot?.() as SwarmSnapshot | undefined;
+            const view = workerName && snapshot ? swarmWorkerToLaneView(snapshot, workerName) : null;
+            if (!view) {
+              host.viewedSwarmWorkerName = null;
+            }
+            host.inkRenderer?.setLaneView?.(view);
+            return;
+          }
+          host.viewedSwarmWorkerName = null;
+          host.laneRuntime?.view(id);
+        },
         onCancelLane: (id: string) => {
+          if (isSwarmLaneId(id)) {
+            const name = swarmWorkerNameFromLaneId(id);
+            if (name) {
+              void host.swarmManager?.executeAction({ action: 'kill', name }, 'coordinator')
+                .then((result: { ok: boolean; summary: string } | undefined) => {
+                  if (result && !result.ok) host.inkRenderer?.addNotification?.(result.summary);
+                })
+                .catch((error: unknown) => {
+                  const message = error instanceof Error ? error.message : String(error);
+                  host.inkRenderer?.addNotification?.(`Swarm cancel error: ${message}`);
+                });
+            }
+            return;
+          }
           void host.laneRuntime?.cancel(id).then((delivery: { ok: boolean; receipt: string } | undefined) => {
             if (delivery && !delivery.ok) host.inkRenderer?.addNotification?.(delivery.receipt);
           });
@@ -504,6 +573,7 @@ export async function initializeAgentUI(host: AgentUIRuntimeHost, abortControlle
         if (host.swarmManager?.isActive?.()) {
           host.inkRenderer?.setSwarmActivity?.(host.swarmManager.getSnapshot());
         }
+        syncCombinedLanes(host);
         if (host.dreamEngine) {
           const dreamSnap = host.dreamEngine.getSnapshot();
           host.inkRenderer?.setDreamActive?.(dreamSnap.isDreaming);
@@ -836,6 +906,12 @@ export async function handleAgentInkSubmittedInstruction(host: AgentUIRuntimeHos
         const message = error instanceof Error ? error.message : String(error);
         host.inkRenderer?.addAssistantMessage?.(`Command error: ${message}`);
       }
+      return;
+    }
+
+    // While a swarm worker lane is in view, route plain input directly to that worker.
+    if (host.viewedSwarmWorkerName && host.swarmManager?.isActive?.() && !isMainOnlyLaneInput(text)) {
+      host.swarmManager.post('user', `@${host.viewedSwarmWorkerName} ${text.trim()}`, 'post');
       return;
     }
 

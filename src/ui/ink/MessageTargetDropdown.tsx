@@ -52,6 +52,7 @@ function MessageTargetDropdownComponent({ suggestions, activeIndex, visible }: M
             <Text>
               {isSelected ? theme.selected(`${pointer} ${alias}`) : theme.fg('text', `${pointer} ${alias}`)}
               {suggestion.messageable ? theme.fg('success', ' ●') : theme.fg('dim', ' ○')}
+              {suggestion.kind === 'swarm' ? theme.fg('accent', ' [swarm]') : ''}
             </Text>
             {detail && <Text>{theme.fg('muted', `  ${detail}`)}</Text>}
           </Box>

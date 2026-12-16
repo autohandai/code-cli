@@ -137,7 +137,7 @@ import { AutoReportManager } from '../../reporting/AutoReportManager.js';
 import { RemoteFeatureFlagManager } from '../../features/RemoteFeatureFlagManager.js';
 import { getAnnouncementManager } from '../../announcements/AnnouncementManager.js';
 import { entitlementToken, getAuthClient, selectedAccountId } from '../../auth/index.js';
-import { syncAgentAnnouncementLine } from './AgentUIRuntime.js';
+import { syncAgentAnnouncementLine, syncCombinedLanes } from './AgentUIRuntime.js';
 import { activityItemsFromTodos, formatSubAgentActivityLabel } from '../../ui/ink/TaskActivityPanel.js';
 import { getFeatureState } from '../../features/featureRegistry.js';
 import { isPromptCachingEnabled } from './PromptCache.js';
@@ -1069,6 +1069,7 @@ export function initializeAgentDependencies(
     });
     host.swarmUnsubscribe = host.swarmManager.subscribe((snapshot: SwarmSnapshot) => {
       host.inkRenderer?.setSwarmActivity?.(snapshot.active ? snapshot : null);
+      syncCombinedLanes(host);
     });
 
     const dreamDisabledByMode =
@@ -2234,6 +2235,9 @@ export function initializeAgentDependencies(
       authorization: toolAuthorization,
     });
     host.laneRuntime = createLaneRuntime(host as LaneRuntimeHost, runtime);
+    host.laneRuntime.subscribe(() => {
+      syncCombinedLanes(host);
+    });
 
     // --ephemeral keeps the session in memory; nothing about the run reaches disk.
     host.sessionManager = new SessionManager(undefined, { persist: !runtime.options.ephemeral });
@@ -2595,8 +2599,8 @@ export function initializeAgentDependencies(
           `Swarm goal: ${goal}`,
           '',
           'You are the @coordinator of an active multi-agent message-board swarm.',
-          'Use the `swarm` tool (`add`, `status`, `models`, `model`, `kill`, `title`) to spawn specialized workers with clear briefs, and `swarm_post` with `@<worker>` or `@all` mentions to coordinate work on the shared board.',
-          'Wait for worker reports via `@coordinator` mentions, synthesize verified results, and present the final outcome to the user.',
+          'First call the `swarm` tool with `action: "add"` to spawn specialized workers with clear, non-overlapping briefs (`workspace: "inherit"` for readers/reviewers; `"share"`, `"branch"`, or `"zit"` for parallel editors), and call `swarm` with `action: "plan"` to populate the Swarm Plan tab.',
+          'Do not execute the entire goal solo when workers can own distinct slices in parallel. Use `swarm_post` with `@<worker>` or `@all` mentions to coordinate on the shared board, wait for worker reports via `@coordinator` mentions, synthesize verified results, and present the final outcome to the user.',
         ].join('\n');
         host.pendingInkInstructions.push(createQueuedAgentInstruction({
           text: prompt,

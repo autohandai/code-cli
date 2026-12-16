@@ -471,6 +471,7 @@ export class AutohandAgent {
   private teamManager!: TeamManager;
   private swarmManager!: SwarmManager;
   private swarmUnsubscribe: (() => void) | null = null;
+  private viewedSwarmWorkerName: string | null = null;
   private dreamEngine!: DreamEngine;
   private agentRunStore!: AgentRunStore;
   /** Set by the dependency composer; present whether or not `cli_lanes` is on. */
@@ -1544,6 +1545,7 @@ export class AutohandAgent {
       return undefined;
     }
     if (this.permissionManager.isReadOnlyReview()) return undefined;
+    if (this.swarmManager?.isActive()) return undefined;
 
     const request = detectSpecialistRequest(instruction);
     if (!request) {

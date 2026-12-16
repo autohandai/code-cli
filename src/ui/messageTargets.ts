@@ -8,10 +8,11 @@
  * parses a leading "send to" form. Every submit path uses the same parser.
  */
 import { isAgentRunActive, type AgentRun } from '../core/agents/AgentRunStore.js';
+import type { SwarmMemberSnapshot } from '../core/swarm/types.js';
 import type { TeamMember } from '../core/teams/types.js';
 import type { ActiveAgentRecord } from '../session/ActiveAgentRegistry.js';
 
-export type MessageTargetKind = 'run' | 'teammate' | 'peer';
+export type MessageTargetKind = 'run' | 'teammate' | 'swarm' | 'peer';
 
 export interface MessageTarget {
   kind: MessageTargetKind;
@@ -38,6 +39,7 @@ export interface MessageTargetSuggestion {
 export interface MessageTargetSources {
   runs?: readonly AgentRun[];
   teammates?: readonly TeamMember[];
+  swarmMembers?: readonly SwarmMemberSnapshot[];
   peers?: readonly ActiveAgentRecord[];
   /** Whether this session runs authenticated peer messaging (`sessions.communication.enabled`). */
   peerMessagingEnabled?: boolean;
@@ -110,8 +112,13 @@ function uniqueAliases(targets: Array<Omit<MessageTarget, 'alias'> & { base: str
 /** Every actor the user could address, in the order the picker shows them. */
 export function buildMessageTargets(sources: MessageTargetSources): MessageTarget[] {
   const laneNames = new Map((sources.lanes ?? []).map((lane) => [lane.id, lane.name]));
+  const swarmRunIds = new Set(
+    (sources.swarmMembers ?? [])
+      .map((member) => member.runId)
+      .filter((runId): runId is string => Boolean(runId)),
+  );
   const runs = (sources.runs ?? [])
-    .filter((run) => run.source !== 'squad')
+    .filter((run) => run.source !== 'squad' && !swarmRunIds.has(run.id))
     .map((run) => {
       const reason = runUnavailableReason(run);
       const laneName = laneNames.get(run.id);
@@ -137,6 +144,16 @@ export function buildMessageTargets(sources: MessageTargetSources): MessageTarge
       ...(reason ? { reason } : {}),
     };
   });
+  const swarm = (sources.swarmMembers ?? [])
+    .filter((member) => member.state !== 'killed')
+    .map((member) => ({
+      kind: 'swarm' as const,
+      id: member.name,
+      base: slugify(member.name),
+      label: member.name,
+      detail: excerpt(`${member.state} · ${member.model}`),
+      messageable: true,
+    }));
   // Presence rows only: a session that advertises messaging is addressed by
   // its own alias through the authenticated peer picker, never from here.
   const peerMessagingEnabled = sources.peerMessagingEnabled === true;
@@ -151,7 +168,7 @@ export function buildMessageTargets(sources: MessageTargetSources): MessageTarge
       messageable: false,
       reason: peerMessagingEnabled ? PEER_MESSAGING_NOT_ADVERTISED : PEER_MESSAGING_DISABLED,
     }));
-  return uniqueAliases([...runs, ...teammates, ...peers]);
+  return uniqueAliases([...runs, ...teammates, ...swarm, ...peers]);
 }
 
 /** Rank aliases and labels by prefix, then substring; reachable targets first. */
