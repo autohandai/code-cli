@@ -65,10 +65,13 @@ describe('Zit npm and Bun distribution', () => {
       files: string[];
       scripts: Record<string, string>;
     };
+    const postinstall = readFileSync('scripts/postinstall.mjs', 'utf8');
     expect(manifest.files).toContain('vendor/zit');
+    expect(manifest.files).toContain('scripts/postinstall.mjs');
     expect(manifest.files).toContain('scripts/install-zit.mjs');
     expect(manifest.scripts.prepack).toBe('node scripts/install-zit.mjs --all');
-    expect(manifest.scripts.postinstall).toContain('node scripts/install-zit.mjs');
+    expect(manifest.scripts.postinstall).toBe('node scripts/postinstall.mjs');
+    expect(postinstall).toContain('./install-zit.mjs');
   });
 
   it.each([

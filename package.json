@@ -24,6 +24,7 @@
   "files": [
     "COMMERCIAL.md",
     "dist",
+    "scripts/postinstall.mjs",
     "scripts/ensure-node-pty-helper-permissions.mjs",
     "scripts/ensure-ink-cursor-intent.mjs",
     "scripts/install-ahtraces.mjs",
@@ -49,7 +50,7 @@
     "embed:builtin": "tsx scripts/embed-builtin-assets.ts",
     "embed:wasm-codecs": "tsx scripts/embed-wasm-image-codecs.ts",
     "prepack": "node scripts/install-zit.mjs --all",
-    "postinstall": "node scripts/ensure-node-pty-helper-permissions.mjs && node scripts/ensure-ink-cursor-intent.mjs && node scripts/install-zit.mjs && node scripts/install-ahtraces.mjs && node scripts/install-computer-use.mjs",
+    "postinstall": "node scripts/postinstall.mjs",
     "predev": "bun install --frozen-lockfile",
     "dev": "env -i PATH=\"$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin\" HOME=\"$HOME\" AUTOHAND_VERSION_SOURCE=git AUTOHAND_DEBUG=\"$AUTOHAND_DEBUG\" ${AUTOHAND_HOME:+AUTOHAND_HOME=\"$AUTOHAND_HOME\"} ${AUTOHAND_CONFIG:+AUTOHAND_CONFIG=\"$AUTOHAND_CONFIG\"} ${AUTOHAND_API_URL:+AUTOHAND_API_URL=\"$AUTOHAND_API_URL\"} ${AUTOHAND_AUTH_URL:+AUTOHAND_AUTH_URL=\"$AUTOHAND_AUTH_URL\"} ${AUTOHAND_DISABLE_STATEFUL_READ:+AUTOHAND_DISABLE_STATEFUL_READ=\"$AUTOHAND_DISABLE_STATEFUL_READ\"} ${AUTOHAND_TYPE_AHEAD_MODEL:+AUTOHAND_TYPE_AHEAD_MODEL=\"$AUTOHAND_TYPE_AHEAD_MODEL\"} bun src/index.ts",
     "typecheck": "node ./node_modules/@typescript/native/bin/tsc --noEmit",

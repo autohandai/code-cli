@@ -141,9 +141,12 @@ afterEach(() => {
 describe('Ink cursor repair installation', () => {
   it('ships and runs the repair for the pinned Ink version', () => {
     const manifest = JSON.parse(readFileSync('package.json', 'utf8'));
+    const postinstall = readFileSync('scripts/postinstall.mjs', 'utf8');
     expect(manifest.dependencies.ink).toBe('7.1.1');
+    expect(manifest.files).toContain('scripts/postinstall.mjs');
     expect(manifest.files).toContain('scripts/ensure-ink-cursor-intent.mjs');
-    expect(manifest.scripts.postinstall).toContain('node scripts/ensure-ink-cursor-intent.mjs');
+    expect(manifest.scripts.postinstall).toBe('node scripts/postinstall.mjs');
+    expect(postinstall).toContain('./ensure-ink-cursor-intent.mjs');
   });
 
   it('repairs an npm-style install atomically without changing a shared cache hardlink', () => {

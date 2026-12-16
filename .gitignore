@@ -40,6 +40,7 @@ scripts/*
 !scripts/install-ahtraces.mjs
 !scripts/install-computer-use.mjs
 !scripts/ahtraces-launcher.mjs
+!scripts/postinstall.mjs
 autohand
 docs/reports/
 docs/plans/

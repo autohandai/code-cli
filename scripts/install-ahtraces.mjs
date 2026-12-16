@@ -107,7 +107,8 @@ async function replaceInstalledBinary(temporaryPath, destinationPath) {
 export async function installAhTraces(options = {}) {
   const packageRoot = options.packageRoot
     ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-  if (options.skip === true || process.env.AUTOHAND_SKIP_AHTRACES_INSTALL === '1') {
+  const environment = options.environment ?? process.env;
+  if (options.skip === true || environment.AUTOHAND_SKIP_AHTRACES_INSTALL === '1') {
     return { status: 'skipped' };
   }
   if (options.force !== true && existsSync(path.join(packageRoot, '.git'))) {

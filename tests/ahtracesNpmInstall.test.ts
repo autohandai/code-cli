@@ -207,10 +207,14 @@ describe('npm ahtraces distribution', () => {
     const tracesGuide = readFileSync('docs/traces.md', 'utf8');
     const features = readFileSync('docs/features.md', 'utf8');
 
+    const postinstall = readFileSync('scripts/postinstall.mjs', 'utf8');
+
     expect(manifest.bin.ahtraces).toBe('scripts/ahtraces-launcher.mjs');
     expect(manifest.files).toContain('scripts/ahtraces-launcher.mjs');
+    expect(manifest.files).toContain('scripts/postinstall.mjs');
     expect(manifest.files).toContain('scripts/install-ahtraces.mjs');
-    expect(manifest.scripts.postinstall).toContain('node scripts/install-ahtraces.mjs');
+    expect(manifest.scripts.postinstall).toBe('node scripts/postinstall.mjs');
+    expect(postinstall).toContain('./install-ahtraces.mjs');
     expect(releaseWorkflow).toContain('sha256sum "$traces_binary" > "${traces_binary}.sha256"');
     expect(tracesGuide).toContain('npm install -g autohand-cli');
     expect(tracesGuide).toContain('AUTOHAND_SKIP_AHTRACES_INSTALL=1');

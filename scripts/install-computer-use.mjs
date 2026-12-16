@@ -4,10 +4,13 @@
  * Copyright 2026 Autohand AI LLC
  * SPDX-License-Identifier: Apache-2.0
  */
-import { spawnSync } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
+
+const executeFile = promisify(execFile);
 
 const COMPUTER_INSTALL_ARGS = [
   'computer',
@@ -18,25 +21,51 @@ const COMPUTER_INSTALL_ARGS = [
   'vendor',
 ];
 
-function runComputerUseCli({ entrypoint, packageRoot, environment }) {
-  const help = spawnSync(process.execPath, [entrypoint, '--help'], {
-    cwd: packageRoot, env: environment, encoding: 'utf8', windowsHide: true,
-    timeout: 30_000,
-  });
-  if (help.status !== 0 || !/^\s+computer(?:\s|$)/m.test(help.stdout ?? '')) {
+async function runComputerUseCli({ entrypoint, packageRoot, environment }) {
+  let helpStdout = '';
+  try {
+    const help = await executeFile(process.execPath, [entrypoint, '--help'], {
+      cwd: packageRoot,
+      env: environment,
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 30_000,
+    });
+    helpStdout = help.stdout ?? '';
+  } catch {
     return { status: 'skipped-unsupported' };
   }
-  const result = spawnSync(process.execPath, [entrypoint, ...COMPUTER_INSTALL_ARGS], {
-    cwd: packageRoot,
-    env: environment,
-    stdio: 'inherit',
-    windowsHide: true,
-  });
-  if (result.error) throw result.error;
-  if (result.status !== 0) {
-    const outcome = result.signal ? `signal ${result.signal}` : `code ${result.status ?? 'unknown'}`;
-    throw new Error(`Autohand Computer Use postinstall exited with ${outcome}.`);
+  if (!/^\s+computer(?:\s|$)/m.test(helpStdout)) {
+    return { status: 'skipped-unsupported' };
   }
+
+  await new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [entrypoint, ...COMPUTER_INSTALL_ARGS], {
+      cwd: packageRoot,
+      env: environment,
+      stdio: 'inherit',
+      windowsHide: true,
+    });
+    const cleanup = () => {
+      child.off('error', onError);
+      child.off('close', onClose);
+    };
+    const onError = (error) => {
+      cleanup();
+      reject(error);
+    };
+    const onClose = (code, signal) => {
+      cleanup();
+      if (code === 0) {
+        resolve();
+        return;
+      }
+      const outcome = signal ? `signal ${signal}` : `code ${code ?? 'unknown'}`;
+      reject(new Error(`Autohand Computer Use postinstall exited with ${outcome}.`));
+    };
+    child.on('error', onError);
+    child.on('close', onClose);
+  });
 }
 
 export async function installComputerUsePostinstall(options = {}) {

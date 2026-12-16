@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
-const ZIT_VERSION = '0.1.2';
+export const ZIT_VERSION = '0.1.2';
 const RELEASE_BASE_URL = 'https://github.com/autohandai/getzit/releases/download';
 const MAX_ARCHIVE_BYTES = 32 * 1024 * 1024;
 const MAX_BINARY_BYTES = 64 * 1024 * 1024;

@@ -100,7 +100,10 @@ describe('computer control installation integration', () => {
       files: string[];
       scripts: { postinstall: string };
     };
-    expect(manifest.scripts.postinstall).toContain('node scripts/install-computer-use.mjs');
+    const postinstall = await readFile('scripts/postinstall.mjs', 'utf8');
+    expect(manifest.scripts.postinstall).toBe('node scripts/postinstall.mjs');
+    expect(postinstall).toContain('./install-computer-use.mjs');
+    expect(manifest.files).toContain('scripts/postinstall.mjs');
     expect(manifest.files).toContain('scripts/install-computer-use.mjs');
     expect(manifest.files).toContain('docs/computer-control.md');
     expect(manifest.files).toContain('native/macos/prebuilt');

@@ -215,8 +215,10 @@ describe('dependency install guardrails', () => {
     );
 
     try {
-      expect(packageJson.scripts?.postinstall?.split(' && ')).toContain(
-        'node scripts/ensure-node-pty-helper-permissions.mjs',
+      expect(packageJson.scripts?.postinstall).toBe('node scripts/postinstall.mjs');
+      expect(packageJson.files).toContain('scripts/postinstall.mjs');
+      expect(readFileSync('scripts/postinstall.mjs', 'utf8')).toContain(
+        './ensure-node-pty-helper-permissions.mjs',
       );
       expect(packageJson.files).toContain('scripts/ensure-node-pty-helper-permissions.mjs');
       expect(existsSync(permissionScript)).toBe(true);
