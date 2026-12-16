@@ -275,6 +275,7 @@ export interface AgentLoopStep {
 
 export interface ReactLoopControl {
   simpleChat?: string;
+  beforeTools?(): Promise<boolean>;
   intent?: Intent;
   onAutomodeCompletion?(): void;
   onStepFinish?: (step: AgentLoopStep) => boolean | Promise<boolean>;
@@ -508,6 +509,10 @@ export async function runAgentReactLoop(
     if (control.simpleChat && !host.steering?.size) {
       const result = await answerSimpleChat(host, control.simpleChat, abortController.signal);
       if (result.status === 'aborted' || !host.steering?.size) return result;
+    }
+    if (control.beforeTools && !await control.beforeTools()) {
+      abortController.abort();
+      return { status: 'aborted' };
     }
 
     const debugMode = host.runtime.config.agent?.debug === true || isAutohandDebugEnabled();

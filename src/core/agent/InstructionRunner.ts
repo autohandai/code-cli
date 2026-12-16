@@ -4,7 +4,7 @@ import { describeUnattendedApproval, summarizeUnattendedApprovals } from '../../
  * Copyright 2025 Autohand AI LLC
  * SPDX-License-Identifier: Apache-2.0
  */
-import { finalizeSessionGitSnapshot } from '../../actions/gitSessionSnapshot.js';
+import { pendingSessionGitSnapshot, prepareSessionGitSnapshot } from '../../actions/gitSessionSnapshot.js';
 import { getPlanModeManager } from '../../commands/plan.js';
 import chalk from 'chalk';
 import type { HookManager, HookExecutionResult } from '../HookManager.js';
@@ -98,6 +98,18 @@ interface EnvironmentBootstrapResult {
   success: boolean;
 }
 
+async function waitForSessionBaseline(ready: Promise<boolean>, signal: AbortSignal): Promise<boolean> {
+  if (signal.aborted) return false;
+  let cancel!: () => void;
+  const interrupted = new Promise<boolean>(resolve => { cancel = () => resolve(false); });
+  signal.addEventListener('abort', cancel, { once: true });
+  try {
+    return await Promise.race([ready, interrupted]) && !signal.aborted;
+  } finally {
+    signal.removeEventListener('abort', cancel);
+  }
+}
+
 function isActualTurnUsage(usage: TurnUsage): usage is Extract<TurnUsage, { kind: 'actual' }> {
   return usage.kind === 'actual';
 }
@@ -107,6 +119,7 @@ function readCompletedTurnUsage(host: AgentInstructionHost): TurnUsage {
 }
 
 export interface AgentInstructionHost {
+  readonly runtimeResourceShutdownController?: AbortController;
   getImageManager?(): { getAll(): readonly unknown[] };
   beginComputerUseAutoMode?(): () => void;
   toolManager?: { resetUnattendedDenials?(): void; getUnattendedDenials?(): string[] };
@@ -436,9 +449,18 @@ export class InstructionRunner {
       host.lastTurnOutcome = 'interrupted';
       if (useInkInput) host.stopUI(false, undefined, { interrupted: true });
     };
-    const stopPromptInput = !host.runtime.isRpcMode && !useInkInput && process.stdin.isTTY
-      && ((host.hookManager?.getHooksForEvent('pre-prompt').length ?? 0) > 0
-        || matchesComputerControlIntent(instruction))
+    // A previous greeting can finish while its scan is still running. Hooks
+    // and the next task's environment setup can both write to the workspace.
+    const pendingSnapshot = pendingSessionGitSnapshot(host.runtime);
+    const useLegacyInput = !host.runtime.isRpcMode && !useInkInput && process.stdin.isTTY;
+    const hasPromptHooks = (useLegacyInput || (pendingSnapshot && simpleChat))
+      && (host.hookManager?.getHooksForEvent('pre-prompt').length ?? 0) > 0;
+    if (pendingSnapshot && (!simpleChat || hasPromptHooks)
+      && !await waitForSessionBaseline(pendingSnapshot, abortController.signal)) {
+      reportInterruptedBeforeStart();
+      return endBeforeStart();
+    }
+    const stopPromptInput = useLegacyInput && (hasPromptHooks || matchesComputerControlIntent(instruction))
       ? host.setupEscListener(abortController, () => {}, true) : () => {};
     let promptInputClosed = false;
     const cleanupPromptInterrupts = (): void => {
@@ -577,7 +599,18 @@ export class InstructionRunner {
       }
     }
 
-    finalizeSessionGitSnapshot(host.runtime);
+    host.activeAbortController = abortController;
+    const snapshot = prepareSessionGitSnapshot(host.runtime, host.runtimeResourceShutdownController?.signal);
+    const waitForSnapshot = () => waitForSessionBaseline(snapshot, abortController.signal);
+    // A standalone reply cannot edit the workspace. Steering it into the tool
+    // loop must pass the same baseline check as any other instruction.
+    if (simpleChat) {
+      loopControl.beforeTools = waitForSnapshot;
+    } else if (!await waitForSnapshot()) {
+      turn.settle();
+      reportInterruptedBeforeStart();
+      return endBeforeStart();
+    }
 
     const turnGoalManager = new GoalManager(host.runtime.workspaceRoot, {
       sessionId: host.sessionManager?.getCurrentSession()?.metadata?.sessionId,
@@ -586,7 +619,6 @@ export class InstructionRunner {
       .then((goal) => goal?.goalId ?? null)
       .catch(() => null);
 
-    host.activeAbortController = abortController;
     let canceledByUser = false;
     let awaitingReview = false;
     let success = true;

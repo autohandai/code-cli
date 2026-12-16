@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import { describe, expect, it, vi } from 'vitest';
+import * as snapshots from '../../../src/actions/gitSessionSnapshot.js';
 import { IntentDetector } from '../../../src/core/IntentDetector.js';
 import { InstructionRunner, type AgentInstructionHost } from '../../../src/core/agent/InstructionRunner.js';
 
@@ -88,6 +89,48 @@ function createHost(): AgentInstructionHost {
 }
 
 describe('InstructionRunner turn outcome', () => {
+  it('can interrupt a coding turn while waiting for the baseline without starting tools', async () => {
+    const host = createHost();
+    const controller = new AbortController();
+    let release!: (ready: boolean) => void;
+    const gate = new Promise<boolean>(resolve => { release = resolve; });
+    const capture = vi.spyOn(snapshots, 'prepareSessionGitSnapshot').mockReturnValueOnce(gate);
+    try {
+      const turn = new InstructionRunner(host).run('inspect package.json', { signal: controller.signal });
+      await vi.waitFor(() => expect(capture).toHaveBeenCalledOnce());
+      expect(host.isInstructionActive).toBe(true);
+      controller.abort();
+      expect(await turn).toBe(false);
+      expect(host.lastTurnOutcome).toBe('interrupted');
+      expect(host.isInstructionActive).toBe(false);
+      expect(host.activeAbortController).toBeNull();
+      expect(host.buildTurnContext).not.toHaveBeenCalled();
+      expect(host.runReactLoop).not.toHaveBeenCalled();
+    } finally {
+      release(true);
+      capture.mockRestore();
+    }
+  });
+
+  it('waits for a pending greeting baseline before the next task can change the environment', async () => {
+    const host = createHost();
+    let release!: (ready: boolean) => void;
+    const gate = new Promise<boolean>(resolve => { release = resolve; });
+    const pending = vi.spyOn(snapshots, 'pendingSessionGitSnapshot').mockReturnValueOnce(gate);
+    try {
+      const turn = new InstructionRunner(host).run('edit package.json', { intent: 'implementation' });
+      await vi.waitFor(() => expect(pending).toHaveBeenCalledOnce());
+      expect(host.runEnvironmentBootstrap).not.toHaveBeenCalled();
+      release(true);
+      expect(await turn).toBe(true);
+      expect(host.runEnvironmentBootstrap).toHaveBeenCalledOnce();
+      expect(host.runReactLoop).toHaveBeenCalledOnce();
+    } finally {
+      release(true);
+      pending.mockRestore();
+    }
+  });
+
   it.each(['hey', 'cool stuff oyu build here', 'tell me a good joke'])('answers "%s" without preparing a coding task', async instruction => {
     const host = createHost();
     host.runtime.isCommandMode = false;

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { captureAutoCommitSnapshot, executeAutoCommit, getAutoCommitInfo } from '../src/actions/git.js';
-import { finalizeSessionGitSnapshot, resetSessionGitSnapshot, type SessionGitState } from '../src/actions/gitSessionSnapshot.js';
+import { finalizeSessionGitSnapshot, prepareSessionGitSnapshot, resetSessionGitSnapshot, type SessionGitState } from '../src/actions/gitSessionSnapshot.js';
 
 describe('session-scoped auto-commit (F-0151)', () => {
   let root: string;
@@ -17,6 +17,45 @@ describe('session-scoped auto-commit (F-0151)', () => {
     git('add', '--', '.'); git('commit', '-qm', 'fixture');
   });
   afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  it('shares one async baseline across turns and preserves the full Git fingerprint', async () => {
+    const runtime: SessionGitState = { workspaceRoot: root };
+    fs.writeFileSync(path.join(root, 'README.md'), 'user edit\n');
+    fs.writeFileSync(path.join(root, 'notes [1].txt'), Buffer.alloc(160_000, 42));
+    if (process.platform !== 'win32') fs.symlinkSync('README.md', path.join(root, 'link'));
+    git('mv', 'old name.txt', 'new name.txt');
+    const expected = captureAutoCommitSnapshot(root);
+    const first = prepareSessionGitSnapshot(runtime);
+    expect(prepareSessionGitSnapshot(runtime)).toBe(first);
+    expect(await first).toBe(true);
+    expect(runtime.sessionGitSnapshot).toEqual(expected);
+    fs.writeFileSync(path.join(root, 'feature.ts'), 'feature\n');
+    await prepareSessionGitSnapshot(runtime);
+    expect(getAutoCommitInfo(root, runtime.sessionGitSnapshot ?? null).filesChanged).toEqual(['feature.ts']);
+  });
+
+  it('does not publish a pending baseline across a session reset or shutdown', async () => {
+    const runtime: SessionGitState = { workspaceRoot: root };
+    const first = prepareSessionGitSnapshot(runtime);
+    resetSessionGitSnapshot(runtime);
+    const shutdown = new AbortController();
+    const second = prepareSessionGitSnapshot(runtime, shutdown.signal);
+    shutdown.abort();
+    expect(await Promise.all([first, second])).toEqual([false, false]);
+    expect(runtime.sessionGitSnapshot).toBeUndefined();
+    expect(runtime.sessionGitSnapshotFinalized).toBe(false);
+    expect(await prepareSessionGitSnapshot(runtime)).toBe(true);
+    expect(runtime.sessionGitSnapshot).toEqual(captureAutoCommitSnapshot(root));
+  });
+
+  it('allows the turn to proceed but keeps automatic commits disabled when capture fails', async () => {
+    const runtime: SessionGitState = { workspaceRoot: path.join(root, 'missing') };
+    expect(await prepareSessionGitSnapshot(runtime)).toBe(true);
+    expect(runtime.sessionGitSnapshot).toBeNull();
+    expect(runtime.sessionGitSnapshotError).toBeTruthy();
+    expect(runtime.sessionGitSnapshotFinalized).toBe(true);
+    expect(getAutoCommitInfo(root, runtime.sessionGitSnapshot ?? null).canCommit).toBe(false);
+  });
 
   it('defers a new session baseline until its first instruction and preserves intervening user edits', async () => {
     const runtime: SessionGitState = {

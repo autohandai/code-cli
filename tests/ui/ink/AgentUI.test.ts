@@ -93,6 +93,7 @@ describe('typed-ahead Enter in a single input read', () => {
     ['text then Enter', 'first\r', 'first'],
     ['a sentence then Enter', 'run the tests please\r', 'run the tests please'],
     ['a slash command then Enter', '/help\r', '/help'],
+    ['Enter then the next draft', '\rnext', 'next'],
   ])('splits %s into the text and a real Enter', (_name, input, text) => {
     expect(splitTypedAheadEnter(input, plain)).toBe(text);
   });
@@ -104,6 +105,9 @@ describe('typed-ahead Enter in a single input read', () => {
     ['text with a newline', 'line one\nline two\r'],
     ['an escape sequence', '\x1b[Afirst\r'],
     ['a control key chunk', 'first\x03\r'],
+    ['a CRLF followed by text', '\r\nsecond'],
+    ['a multiline paste starting with Enter', '\rfirst\rsecond'],
+    ['Enter followed by an escape sequence', '\r\x1b[A'],
   ])('leaves %s unchanged', (_name, input) => {
     expect(splitTypedAheadEnter(input, plain)).toBeNull();
   });
@@ -112,6 +116,7 @@ describe('typed-ahead Enter in a single input read', () => {
     expect(splitTypedAheadEnter('first\r', { ctrl: true } as InkKey)).toBeNull();
     expect(splitTypedAheadEnter('first\r', { meta: true } as InkKey)).toBeNull();
     expect(splitTypedAheadEnter('first\r', { return: true } as InkKey)).toBeNull();
+    expect(splitTypedAheadEnter('\rnext', { shift: true } as InkKey)).toBeNull();
   });
 });
 

@@ -9,6 +9,35 @@ afterEach(() => {
 describe('AuthClient accounts', () => {
   const client = new AuthClient({ baseUrl: 'https://api.test/v1/auth' });
 
+  it('pins a confirmed reset to the previewed account and sends only one request with the retry key', async () => {
+    const receipt = { success: true, accountId: 'team_9', status: 'applied', resetId: 'reset-id', creditsPerReset: 100, resetsRemaining: 3 };
+    const request = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ ...receipt, balance: 300, grants: ['private'] }));
+    vi.stubGlobal('fetch', request);
+    expect(await client.applyResetCredit('device', 'team_9', 'operation-123')).toEqual({ status: 'applied', resetsRemaining: 3 });
+    expect(request).toHaveBeenCalledExactlyOnceWith('https://api.test/v1/accounts/reset-credits/apply', expect.objectContaining({
+      method: 'POST', redirect: 'error', signal: expect.any(AbortSignal), body: '{}',
+    }));
+    const headers = new Headers(request.mock.calls[0]![1]?.headers);
+    expect(headers.get('Authorization')).toBe('Bearer device');
+    expect(headers.get('Idempotency-Key')).toBe('operation-123');
+    expect(headers.get('X-Autohand-Account-Id')).toBe('team_9');
+  });
+
+  it('distinguishes a rejected reservation from ambiguous delivery and refuses mismatched receipts', async () => {
+    const request = vi.fn<typeof fetch>()
+      .mockRejectedValueOnce(new Error('connection lost'))
+      .mockResolvedValueOnce(Response.json({ success: true, status: 'applied', accountId: 'other', resetsRemaining: 1 }))
+      .mockResolvedValueOnce(new Response('private', { status: 503 }))
+      .mockResolvedValueOnce(Response.json({ success: false, status: 'rejected', accountId: 'team_9' }, { status: 409 }))
+      .mockResolvedValueOnce(new Response('private', { status: 403 }));
+    vi.stubGlobal('fetch', request);
+    const apply = () => client.applyResetCredit('device', 'team_9', 'operation-123');
+    for (let i = 0; i < 3; i++) expect(await apply()).toEqual({ status: 'unknown' });
+    expect(await apply()).toEqual({ status: 'rejected' });
+    expect(await apply()).toEqual({ status: 'denied' });
+    expect(request).toHaveBeenCalledTimes(5);
+  });
+
   it('reads reset credits only for the selected account and does not retain extra billing data', async () => {
     const summary = {
       scope: 'account', accountName: 'Studio', accountId: 'team_9', balance: 600,

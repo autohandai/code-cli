@@ -28,4 +28,15 @@ describe('composer history in node-pty', () => {
     terminal.type('second\r');
     await terminal.waitFor('SUBMITTED 2: second');
   });
+
+  it('keeps the first letter of the next draft when it arrives together with Enter', async () => {
+    terminal.launch(process.execPath, ['--import', 'tsx', 'src/testing/scenarios/typedMessageHistoryPtyScenario.tsx']);
+    await terminal.waitFor('SUBMITTED 0:', 20_000);
+    terminal.type('hey');
+    await terminal.waitFor('❯ hey');
+    terminal.type('\rj');
+    await terminal.waitFor('SUBMITTED 1: hey', 3_000);
+    terminal.type('oke\r');
+    await terminal.waitFor('SUBMITTED 2: joke', 3_000);
+  });
 });

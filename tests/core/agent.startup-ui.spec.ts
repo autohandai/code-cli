@@ -19,6 +19,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import readline from 'node:readline';
 import { AutohandAgent } from '../../src/core/agent.js';
+import { pendingSessionGitSnapshot, resetSessionGitSnapshot } from '../../src/actions/gitSessionSnapshot.js';
 import { getPlanModeManager } from '../../src/commands/plan.js';
 import { ApiError } from '../../src/providers/errors.js';
 import { buildToolLoopCallSignature } from '../../src/core/agent/ToolLoopSignature.js';
@@ -41,6 +42,12 @@ async function waitForAssertion(assertion: () => void, attempts = 20): Promise<v
   }
 
   throw lastError instanceof Error ? lastError : new Error(String(lastError));
+}
+
+async function disposeTestSessionSnapshot(runtime: AgentRuntime): Promise<void> {
+  const pending = pendingSessionGitSnapshot(runtime);
+  resetSessionGitSnapshot(runtime);
+  await pending;
 }
 
 function overrideStreamTTY(
@@ -1701,6 +1708,7 @@ describe('agent startup and active input UI', () => {
     } finally {
       restoreStdoutTTY();
       restoreStdinTTY();
+      await disposeTestSessionSnapshot(agent.runtime);
     }
   });
 
@@ -1826,6 +1834,7 @@ describe('agent startup and active input UI', () => {
       logSpy.mockRestore();
       restoreStdoutTTY();
       restoreStdinTTY();
+      await disposeTestSessionSnapshot(agent.runtime);
     }
   });
 

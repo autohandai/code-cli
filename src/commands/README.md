@@ -46,7 +46,7 @@ Each command is a separate TypeScript file that exports:
 | `/squad view` | `squad.ts` | Inspect recorded independent Squad sessions for the current workspace |
 | `/squad server` | `squad.ts` | Start the Squad web server through the installed runtime (installs it first if needed); `server-status` and `server-stop` check and stop it. Forwarded as the runtime's `serve`, `serve-status` and `serve-stop`. |
 | `/usage` | `usage.ts` | Show Autohand plan limits and project token activity |
-| `/credits`, `/resets` | `credits.ts` | Check the selected account’s reset credit balance, cost per reset and remaining resets without spending credits |
+| `/credits`, `/resets` | `credits.ts` | View permanent credits and usage refresh times. Add `apply` to review and confirm a reset for your own usage. |
 | `/statusline` | `statusline.ts` | Configure composer status-line fields |
 | `/whatsnew` | `whatsnew.ts` | View and dismiss active CLI announcements |
 | `/changelog` | `changelog.ts` | View recent GitHub release notes |

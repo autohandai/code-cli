@@ -399,6 +399,21 @@ interface ResetAllowance {
   creditsPerReset: number;
   resetsRemaining: number;
   eligible: boolean;
+  pendingKey?: string | null;
+  windowResets?: { window5h: string | null; window24h: string | null; week: string | null } | null;
+}
+
+export type ResetReceipt =
+  | { status: 'applied'; resetsRemaining: number }
+  | { status: 'signed-out' | 'denied' | 'rejected' | 'unknown' };
+
+function parseWindowResets(value: unknown): ResetAllowance['windowResets'] {
+  if (!isRecord(value)) return null;
+  const { window5h, window24h, week } = value;
+  if ((window5h !== null && !isSafeTimestamp(window5h))
+    || (window24h !== null && !isSafeTimestamp(window24h))
+    || (week !== null && !isSafeTimestamp(week))) return null;
+  return { window5h, window24h, week };
 }
 
 export type ResetCreditInfo = { accountId: string; accountName: string } & (
@@ -416,7 +431,11 @@ function parseResetCredits(data: unknown, requestedId?: string): ResetCreditInfo
   if (typeof eligible !== 'boolean'
     || typeof creditsPerReset !== 'number' || !Number.isSafeInteger(creditsPerReset) || creditsPerReset <= 0
     || typeof resetsRemaining !== 'number' || !Number.isSafeInteger(resetsRemaining) || resetsRemaining < 0) return null;
-  const allowance = { ...identity, creditsPerReset, resetsRemaining, eligible };
+  const allowance: typeof identity & ResetAllowance = { ...identity, creditsPerReset, resetsRemaining, eligible };
+  if ('windowResets' in data) allowance.windowResets = parseWindowResets(data.windowResets);
+  if (data.pendingKey === null || (typeof data.pendingKey === 'string' && /^[A-Za-z0-9_-]{8,128}$/.test(data.pendingKey))) {
+    allowance.pendingKey = data.pendingKey;
+  }
   if (data.scope === 'member') return { ...allowance, scope: 'member' };
   if (data.scope !== 'account' || typeof balance !== 'number' || !Number.isSafeInteger(balance)
     || Math.floor(Math.max(0, balance) / creditsPerReset) !== resetsRemaining) return null;
@@ -721,13 +740,14 @@ export class AuthClient {
     token: string,
     accountId?: string,
     signal?: AbortSignal,
+    includeWindows = false,
   ): Promise<ResetCreditInfo | 'signed-out' | null> {
     const base = this.getAccountsUrl();
     if (!base) return null;
     signal?.throwIfAborted();
     const timeout = AbortSignal.timeout(this.timeout);
     try {
-      const response = await fetch(base + '/reset-credits', {
+      const response = await fetch(base + '/reset-credits' + (includeWindows ? '?include=windows' : ''), {
         method: 'GET',
         redirect: 'error',
         cache: 'no-store',
@@ -745,6 +765,41 @@ export class AuthClient {
     } catch {
       signal?.throwIfAborted();
       return null;
+    }
+  }
+
+  async applyResetCredit(token: string, accountId: string, key: string, signal?: AbortSignal): Promise<ResetReceipt> {
+    const base = this.getAccountsUrl();
+    if (!base || !accountId || !/^[A-Za-z0-9_-]{8,128}$/.test(key)) return { status: 'denied' };
+    signal?.throwIfAborted();
+    const timeout = AbortSignal.timeout(this.timeout);
+    try {
+      const response = await fetch(base + '/reset-credits/apply', {
+        method: 'POST', redirect: 'error', cache: 'no-store',
+        headers: {
+          Authorization: 'Bearer ' + token, 'X-Autohand-Account-Id': accountId,
+          'Idempotency-Key': key, 'Content-Type': 'application/json',
+        },
+        body: '{}',
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      });
+      if (!response.ok && response.status !== 409) {
+        discardResponseBody(response);
+        if (response.status === 401) return { status: 'signed-out' };
+        return { status: [400, 403, 404].includes(response.status) ? 'denied' : 'unknown' };
+      }
+      const data: unknown = await response.json();
+      if (isRecord(data) && data.accountId === accountId) {
+        if (response.status === 409 && data.success === false && data.status === 'rejected') return { status: 'rejected' };
+        if (response.ok && data.success === true && data.status === 'applied' && isSafeText(data.resetId)
+          && typeof data.resetsRemaining === 'number' && Number.isSafeInteger(data.resetsRemaining) && data.resetsRemaining >= 0) {
+          return { status: 'applied', resetsRemaining: data.resetsRemaining };
+        }
+      }
+      return { status: response.status === 409 ? 'denied' : 'unknown' };
+    } catch {
+      signal?.throwIfAborted();
+      return { status: 'unknown' };
     }
   }
 

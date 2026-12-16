@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { WorkspaceChangeSet } from '../../../src/core/agent/WorkspaceChangeCapture.js';
 import { type AgentReactLoopHost, runAgentReactLoop } from '../../../src/core/agent/ReactLoopRunner.js';
 import { ReactionParser } from '../../../src/core/agent/ReactionParser.js';
+import { SteeringQueue } from '../../../src/core/agent/SteeringQueue.js';
 import { WorkspaceChangeCapture, WorkspaceChangeCaptureBudgetError } from '../../../src/core/agent/WorkspaceChangeCapture.js';
 
 const turnChanges = vi.hoisted(() => vi.fn<() => Promise<WorkspaceChangeSet>>(async () => ({ files: [], omittedFiles: 0 })));
@@ -32,6 +33,27 @@ vi.mock('../../../src/core/agent/WorkspaceChangeCapture.js', async (importOrigin
 });
 
 describe('ReactLoopRunner composer status', () => {
+  it.each(['before', 'during'])('checks the baseline before using tools when steered %s a greeting', async timing => {
+    const steering = new SteeringQueue();
+    const complete = vi.fn(async () => {
+      steering.push('Edit the source');
+      return { content: 'Hello!' };
+    });
+    const host = createReactLoopTestHost(complete, new ReactionParser());
+    host.steering = steering;
+    host.runtime.commandOutputCaptured = true;
+    if (timing === 'before') steering.push('Edit the source');
+    const beforeTools = vi.fn(async () => false);
+    const controller = new AbortController();
+    const result = await runAgentReactLoop(host, controller, { simpleChat: 'hey', beforeTools });
+    expect(result).toEqual({ status: 'aborted' });
+    expect(controller.signal.aborted).toBe(true);
+    expect(beforeTools).toHaveBeenCalledOnce();
+    expect(complete).toHaveBeenCalledTimes(timing === 'before' ? 0 : 1);
+    expect(host.toolManager.execute).not.toHaveBeenCalled();
+    expect(host.contextOrchestrator.prepareRequest).not.toHaveBeenCalled();
+  });
+
   it('isolates a casual answer from restored history, pending work, reasoning and recap boilerplate', async () => {
     const complete = vi.fn().mockResolvedValue({ content: 'Hello!\n\nRecap: Greeting only. No memory write was confirmed.', reasoning: 'PRIVATE_THOUGHT' });
     const host = createReactLoopTestHost(complete, new ReactionParser());

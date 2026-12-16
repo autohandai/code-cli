@@ -91,6 +91,7 @@ export interface MockAuthServer {
 export interface MockAuthServerOptions {
   paymentBlocked?: () => boolean;
   resetCredits?: (accountId: string | undefined) => JsonRecord;
+  applyResetCredit?: (accountId: string, key: string) => JsonRecord;
   /** Replaces entitlement.quota in GET /me, read on every request so a test can move usage. */
   quota?: () => unknown;
   authorizeAfterPolls?: number;
@@ -1102,7 +1103,20 @@ export async function createMockAuthServer(
       return;
     }
 
-    if (request.url === '/api/accounts/reset-credits' && request.method === 'GET' && options.resetCredits) {
+    if (request.url === '/api/accounts/reset-credits/apply' && request.method === 'POST' && options.applyResetCredit) {
+      const account = request.headers['x-autohand-account-id'];
+      const key = request.headers['idempotency-key'];
+      const authorized = request.headers.authorization === 'Bearer tuistory-test-token';
+      if (!authorized || typeof account !== 'string' || typeof key !== 'string') {
+        response.writeHead(403).end();
+      } else {
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify(options.applyResetCredit(account, key)));
+      }
+      return;
+    }
+
+    if (request.url?.split('?')[0] === '/api/accounts/reset-credits' && request.method === 'GET' && options.resetCredits) {
       const account = request.headers['x-autohand-account-id'];
       const authorized = request.headers.authorization === 'Bearer tuistory-test-token';
       response.writeHead(authorized ? 200 : 401, { 'content-type': 'application/json' });

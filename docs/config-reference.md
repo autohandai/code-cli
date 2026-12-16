@@ -3361,7 +3361,9 @@ Use `/usage --text`, `/usage weekly --text`, or `/usage monthly --text` for the 
 
 Sign in with `/login`, then run `/credits` or `/resets` to check the selected Autohand account. Each command reads the current balance, the cost per reset and the number of resets that balance covers. Use `/account` to switch accounts. The `AUTOHAND_ACCOUNT_ID` environment variable takes precedence over the saved selection.
 
-Team members without billing access see the shared reset count only when their team enables member resets. A reset clears short usage windows. Monthly allowances and request rate limits still apply. Neither command buys credits or uses a reset.
+Reset credits never expire. The 5-hour, daily and weekly refresh times are shown in local time. Team members without billing access see the shared reset count only when their team enables member resets.
+
+Use `/credits apply` or `/resets apply` in an interactive terminal to review the account and confirm spending 100 credits on your own usage. Cancel is selected by default. Monthly allowances and request rate limits still apply. If the outcome is unclear, run the same command again on the same device and account. It reuses the original request so you only pay once.
 
 `cli_lanes` is an experimental feature switch (config path `features.cliLanes`, boolean, default off, no restart required) for lanes: named background agents opened by asking "open a new lane and …", listed underneath the composer with state, elapsed time and tokens, and reported back to the main conversation when they finish. Enable it with `autohand experiments enable cli_lanes` and disable it with `autohand experiments disable cli_lanes`. Interactive sessions only. See [cli-lanes.md](./cli-lanes.md).
 

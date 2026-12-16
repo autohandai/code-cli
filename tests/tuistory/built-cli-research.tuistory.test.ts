@@ -372,6 +372,74 @@ describe('interactive built CLI Tuistory tests: processes, research, usage, sett
     expect(session.exitInfo?.exitCode).toBe(0);
   });
 
+  it('defaults to cancel and only applies one reset to the selected account after confirmation', async () => {
+    const writes: Array<{ accountId: string; key: string }> = [];
+    const authServer = await createMockAuthServer({
+      resetCredits: accountId => ({ success: true, scope: 'account', accountId, accountName: 'Lamp Studio',
+        balance: 500, creditsPerReset: 100, resetsRemaining: 5, eligible: true, pendingKey: null,
+        windowResets: { window5h: '2030-01-02T03:04:00Z', window24h: null, week: '2030-01-05T03:04:00Z' } }),
+      applyResetCredit: (accountId, key) => {
+        writes.push({ accountId, key });
+        return { success: true, status: 'applied', accountId, resetId: 'receipt', creditsPerReset: 100, resetsRemaining: 4 };
+      },
+    });
+    mockAuthServers.push(authServer);
+    const session = await launchInteractive({
+      config: { ui: { promptSuggestions: false } },
+      env: { AUTOHAND_AUTH_API_URL: authServer.baseUrl + '/api/auth', AUTOHAND_ACCOUNT_ID: 'team_lamp' },
+    });
+    await waitForComposer(session);
+    for (const command of ['/credits apply', '/resets apply']) {
+      await session.type(command);
+      await session.press('enter');
+      await session.waitForText('Spend 100 credits');
+      const screen = stripAnsi(await session.text()).replace(/\s+/gu, ' ');
+      expect(screen).toContain('Lamp Studio');
+      expect(screen).toContain('Cancel');
+      expect(writes).toHaveLength(0);
+      if (command === '/credits apply') {
+        await session.press('enter');
+        await session.waitForText('Reset canceled');
+      } else {
+        await session.press('down');
+        await session.press('enter');
+        await session.waitForText('Reset applied');
+        expect(stripAnsi(await session.text()).replace(/\s+/gu, ' ')).toContain('Resets remaining 4');
+      }
+    }
+    expect(writes).toEqual([{ accountId: 'team_lamp', key: expect.stringMatching(/^[a-f0-9-]{36}$/) }]);
+    await exitInteractive(session);
+    expect(session.exitInfo?.exitCode).toBe(0);
+  });
+
+  it('retries a reserved Team member reset at zero without displaying the key or a billing balance', async () => {
+    const keys: string[] = [];
+    const authServer = await createMockAuthServer({
+      resetCredits: accountId => ({ success: true, scope: 'member', accountId, accountName: 'Lamp Studio',
+        creditsPerReset: 100, resetsRemaining: 0, eligible: true, pendingKey: 'reserved-member-reset', windowResets: null }),
+      applyResetCredit: (accountId, key) => {
+        keys.push(key);
+        return { success: true, status: 'applied', accountId, resetId: 'receipt', creditsPerReset: 100, resetsRemaining: 0 };
+      },
+    });
+    mockAuthServers.push(authServer);
+    const session = await launchInteractive({
+      config: { ui: { promptSuggestions: false } },
+      env: { AUTOHAND_AUTH_API_URL: authServer.baseUrl + '/api/auth', AUTOHAND_ACCOUNT_ID: 'team_lamp' },
+    });
+    await waitForComposer(session);
+    await session.type('/resets apply');
+    await session.press('enter');
+    await session.waitForText('Retry your 100-credit reset');
+    expect(keys).toHaveLength(0);
+    expect(await session.text()).not.toMatch(/reserved-member-reset|Balance/);
+    await session.press('down');
+    await session.press('enter');
+    await session.waitForText('Reset applied');
+    expect(keys).toEqual(['reserved-member-reset']);
+    await exitInteractive(session);
+  });
+
   it('shows the signed-in Autohand plan and quota in /usage', async () => {
     const authServer = await createMockAuthServer();
     mockAuthServers.push(authServer);

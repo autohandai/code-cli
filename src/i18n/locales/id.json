@@ -25,6 +25,9 @@
     "on": "Aktif",
     "off": "Nonaktif"
   },
+  "confirmation": {
+    "cancel": "Batal"
+  },
   "cli": {
     "description": "CLI agen coding otonom berbasis LLM",
     "options": {
@@ -71,7 +74,25 @@
       "disabled": "Tim Anda menonaktifkan reset untuk anggota.",
       "signIn": "Masuk dengan /login untuk memeriksa kredit reset.",
       "unavailable": "Saldo tidak tersedia. Periksa /account atau coba lagi.",
-      "usage": "Perintah ini hanya untuk melihat informasi. Gunakan /credits atau /resets tanpa argumen."
+      "usage": "/credits dan /resets hanya menampilkan saldo. Gunakan /credits apply untuk mengonfirmasi reset.",
+      "permanent": "Kredit reset tidak pernah kedaluwarsa.",
+      "fiveHour": "Pembaruan 5 jam",
+      "daily": "Pembaruan harian",
+      "weekly": "Pembaruan mingguan",
+      "unscheduled": "Tidak ada pembaruan terjadwal",
+      "unavailableTimes": "Waktu pembaruan tidak tersedia.",
+      "apply": "Gunakan /credits apply untuk mereset penggunaan Anda.",
+      "retry": "Gunakan /credits apply untuk mencoba ulang reset yang sama.",
+      "interactive": "Gunakan /credits apply di terminal interaktif.",
+      "spend": "Gunakan {{cost}} kredit untuk mereset penggunaan Anda di {{account}}?",
+      "retryTitle": "Coba ulang reset senilai {{cost}} kredit di {{account}}?",
+      "confirm": "Reset periode penggunaan saya",
+      "cancelled": "Reset dibatalkan.",
+      "applied": "Reset berhasil.",
+      "rejected": "Batas bulanan tercapai. Tidak ada kredit yang terpakai.",
+      "denied": "Reset tidak tersedia. Periksa /credits dan izin akun Anda.",
+      "unknown": "Reset belum dikonfirmasi. Gunakan /credits apply untuk mencoba ulang reset yang sama.",
+      "storage": "Percobaan tidak dapat disimpan. Periksa penyimpanan lokal."
     },
     "language": {
       "description": "ubah bahasa tampilan",

@@ -2,33 +2,72 @@ import { describe, expect, it, vi } from 'vitest';
 import { access, chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { runMcpStartupFailureScenario, typeWhileMcpStarts } from '../../src/testing/scenarios/mcpStartupScenario.js';
-import { createTempAutohandHome, exitInteractive, launchBuiltAutohand } from './helpers/autohandTuistory.js';
+import { createMockOpenRouterServer, createTempAutohandHome, exitInteractive, launchBuiltAutohand } from './helpers/autohandTuistory.js';
+
+async function gateFirstSnapshot(home: string) {
+  const bin = path.join(home, 'bin');
+  const snapshotStarted = path.join(home, 'snapshot.started');
+  const snapshotRelease = path.join(home, 'snapshot.release');
+  await mkdir(bin);
+  await writeFile(path.join(bin, 'git'), [
+    '#!/usr/bin/env node',
+    'const fs = require("node:fs");',
+    'const args = process.argv.slice(2);',
+    'if (args.join(" ") === "ls-files -z --cached --others --exclude-standard") {',
+    `fs.writeFileSync(${JSON.stringify(snapshotStarted)}, "started");`,
+    'const deadline = Date.now() + 10_000;',
+    `while (!fs.existsSync(${JSON.stringify(snapshotRelease)}) && Date.now() < deadline) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);`,
+    '}',
+    'const result = require("node:child_process").spawnSync("/usr/bin/git", args, { stdio: "inherit" });',
+    'process.exit(result.status ?? 1);',
+  ].join('\n'), { mode: 0o755 });
+  return { bin, snapshotStarted, release: () => writeFile(snapshotRelease, 'release') };
+}
 
 describe('MCP startup recovery guidance', () => {
+  it.skipIf(process.platform === 'win32')('accepts a follow-up draft and answers hey while the first Git snapshot is pending', async ({ onTestFinished }) => {
+    const server = await createMockOpenRouterServer('Hello from the local provider.');
+    onTestFinished(() => server.close());
+    const state = await createTempAutohandHome({ config: {
+      features: { fullScreenMode: true, automaticSpecialists: false },
+      ui: { promptSuggestions: false }, agent: { autoMemory: false },
+      openrouter: { baseUrl: server.baseUrl },
+    } });
+    onTestFinished(() => state.cleanup());
+    const gate = await gateFirstSnapshot(state.autohandHome);
+    let session: Awaited<ReturnType<typeof launchBuiltAutohand>> | undefined;
+    try {
+      session = await launchBuiltAutohand([], {
+        autohandHome: state.autohandHome, cwd: state.workspaceRoot,
+        env: { PATH: `${gate.bin}:${process.env.PATH ?? ''}` },
+      });
+      await session.waitForText('❯', { timeout: 5_000 });
+      await session.type('hey');
+      await session.press('enter');
+      await vi.waitFor(() => access(gate.snapshotStarted), { timeout: 5_000 });
+      await session.type('tell me a good joke');
+      await session.waitForText('❯ tell me a good joke', { timeout: 2_000 });
+      await session.waitForText('Hello from the local provider.', { timeout: 3_000 });
+      await gate.release();
+      await session.press('backspace');
+      await session.type('e!');
+      await session.waitForText('❯ tell me a good joke!', { timeout: 2_000 });
+      await exitInteractive(session);
+    } finally {
+      await gate.release();
+      session?.close();
+      await session?.waitForExit(5_000);
+    }
+  }, 30_000);
+
   it.skipIf(process.platform === 'win32')('accepts a fullscreen draft while MCP is silent and before an expensive Git snapshot', async () => {
     const state = await createTempAutohandHome({ config: {
       features: { fullScreenMode: true, automaticSpecialists: false },
       ui: { promptSuggestions: false }, agent: { autoMemory: false },
     } });
-    const bin = path.join(state.autohandHome, 'bin');
-    const snapshotStarted = path.join(state.autohandHome, 'snapshot.started');
-    const snapshotRelease = path.join(state.autohandHome, 'snapshot.release');
+    const { bin, snapshotStarted, release } = await gateFirstSnapshot(state.autohandHome);
     const mcpStarted = path.join(state.autohandHome, 'mcp.started');
     const mcpScript = path.join(state.autohandHome, 'silent-mcp.cjs');
-    await mkdir(bin);
-    await writeFile(path.join(bin, 'git'), [
-      '#!/usr/bin/env node',
-      'const fs = require("node:fs");',
-      'const args = process.argv.slice(2);',
-      'if (args.join(" ") === "ls-files -z --cached --others --exclude-standard") {',
-      `fs.writeFileSync(${JSON.stringify(snapshotStarted)}, "started");`,
-      'const deadline = Date.now() + 10_000;',
-      `while (!fs.existsSync(${JSON.stringify(snapshotRelease)}) && Date.now() < deadline) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);`,
-      '}',
-      'const result = require("node:child_process").spawnSync("/usr/bin/git", args, { stdio: "inherit" });',
-      'process.exit(result.status ?? 1);',
-    ].join('\n'));
-    await chmod(path.join(bin, 'git'), 0o755);
     await writeFile(mcpScript, `require("node:fs").writeFileSync(${JSON.stringify(mcpStarted)}, "started"); process.stdin.resume(); setInterval(() => {}, 1_000);`);
     const config = JSON.parse(await readFile(state.configPath, 'utf8')) as Record<string, unknown>;
     await writeFile(state.configPath, JSON.stringify({ ...config, mcp: { enabled: true, servers: [
@@ -46,7 +85,7 @@ describe('MCP startup recovery guidance', () => {
       await vi.waitFor(() => access(mcpStarted), { timeout: 5_000 });
       await exitInteractive(session);
     } finally {
-      await writeFile(snapshotRelease, 'release');
+      await release();
       session?.close(); await session?.waitForExit(5_000);
       await state.cleanup();
     }
