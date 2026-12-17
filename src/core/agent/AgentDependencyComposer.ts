@@ -17,6 +17,7 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { FileActionManager, type FileMutationTurn } from '../../actions/filesystem.js';
 import { saveConfig, getProviderConfig } from '../../config.js';
+import { resolveProviderContextWindow } from '../context/contextWindowResolver.js';
 import type { LLMProvider } from '../../providers/LLMProvider.js';
 import { resolveRuntimeContextWindow } from '../../providers/runtimeContextWindow.js';
 import { getOpenRouterModelContextWindow } from '../../providers/modelCapabilities.js';
@@ -495,7 +496,10 @@ export function initializeAgentDependencies(
     const initialProvider = runtime.config.provider ?? 'openrouter';
     const providerSettings = getProviderConfig(runtime.config, initialProvider);
     const model = runtime.options.model ?? providerSettings?.model ?? 'unconfigured';
-    host.contextWindow = getContextWindow(model, providerSettings?.contextWindow);
+    host.contextWindow = getContextWindow(
+      model,
+      resolveProviderContextWindow(runtime.config, initialProvider, model),
+    );
     if (!runtime.options.bare && runtime.options.daemon !== false && llm.getContextWindow) {
       void (async () => {
         const reported = await resolveRuntimeContextWindow(async signal => llm.getContextWindow?.(signal));
@@ -503,7 +507,13 @@ export function initializeAgentDependencies(
         const currentModel = runtime.options.model ?? currentSettings?.model ?? 'unconfigured';
         if (host.llm !== llm || (runtime.config.provider ?? 'openrouter') !== initialProvider || currentModel !== model) return;
         if (typeof reported !== 'number' || !Number.isSafeInteger(reported) || reported <= 0) return;
-        const contextWindow = Math.min(reported, getContextWindow(model, currentSettings?.contextWindow ?? reported));
+        const contextWindow = Math.min(
+          reported,
+          getContextWindow(
+            model,
+            resolveProviderContextWindow(runtime.config, initialProvider, model) ?? reported,
+          ),
+        );
         if (contextWindow === host.contextWindow) return;
         host.contextWindow = contextWindow;
         host.contextOrchestrator?.setContextWindow?.(contextWindow);
