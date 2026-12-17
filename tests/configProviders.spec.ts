@@ -5,6 +5,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { getProviderConfig } from '../src/config.js';
+import { resolveProviderContextWindow } from '../src/core/context/contextWindowResolver.js';
 import type { AutohandConfig } from '../src/types.js';
 
 describe('getProviderConfig', () => {
@@ -349,5 +350,68 @@ describe('getProviderConfig', () => {
       model: 'release-model',
       endpointId: 'release-cluster',
     });
+  });
+});
+
+describe('resolveProviderContextWindow', () => {
+  const customConfig = (overrides: Record<string, unknown> = {}): AutohandConfig => ({
+    provider: 'custom:exo',
+    customProviders: {
+      exo: {
+        id: 'exo',
+        displayName: 'Exo',
+        apiFormat: 'openai-compatible',
+        baseUrl: 'http://localhost:52415/v1',
+        apiKeyRequired: false,
+        model: 'qwen3-32b',
+        models: [{ id: 'qwen3-32b', contextWindow: 262144 }],
+        ...overrides,
+      },
+    },
+  });
+
+  it('returns undefined when config is undefined', () => {
+    expect(resolveProviderContextWindow(undefined, 'openai', 'gpt-5.5')).toBeUndefined();
+  });
+
+  it('resolves a custom model entry window', () => {
+    expect(resolveProviderContextWindow(customConfig(), 'custom:exo', 'qwen3-32b')).toBe(262144);
+  });
+
+  it('resolves the custom model entry when the provider argument is undefined', () => {
+    expect(resolveProviderContextWindow(customConfig(), undefined, 'qwen3-32b')).toBe(262144);
+  });
+
+  it('falls back to the provider-level window for a custom provider', () => {
+    const cfg = customConfig({ models: [], contextWindow: 8192 });
+    expect(resolveProviderContextWindow(cfg, 'custom:exo', 'qwen3-32b')).toBe(8192);
+  });
+
+  it('returns undefined for an invalid provider-level window', () => {
+    const cfg = customConfig({ models: [], contextWindow: 0 });
+    expect(resolveProviderContextWindow(cfg, 'custom:exo', 'qwen3-32b')).toBeUndefined();
+  });
+
+  it('returns undefined for a non-number provider-level window', () => {
+    const cfg = customConfig({ models: [], contextWindow: '262144' as unknown as number });
+    expect(resolveProviderContextWindow(cfg, 'custom:exo', 'qwen3-32b')).toBeUndefined();
+  });
+
+  it('floors a fractional provider-level window', () => {
+    const cfg = customConfig({ models: [], contextWindow: 8192.7 });
+    expect(resolveProviderContextWindow(cfg, 'custom:exo', 'qwen3-32b')).toBe(8192);
+  });
+
+  it('resolves a built-in provider-level window', () => {
+    const cfg: AutohandConfig = {
+      provider: 'openai',
+      openai: { apiKey: 'test-key', model: 'gpt-5.5', contextWindow: 258000 },
+    };
+    expect(resolveProviderContextWindow(cfg, 'openai', 'gpt-5.5')).toBe(258000);
+  });
+
+  it('returns undefined when the provider is not configured', () => {
+    const cfg: AutohandConfig = { provider: 'openai' };
+    expect(resolveProviderContextWindow(cfg, 'openai', 'gpt-5.5')).toBeUndefined();
   });
 });

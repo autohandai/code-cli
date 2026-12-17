@@ -38,7 +38,7 @@ export const CONTEXT_WARNING_THRESHOLD = 0.8;
 /** Critical threshold for auto-cropping */
 export const CONTEXT_CRITICAL_THRESHOLD = 0.9;
 
-function parseContextWindowOverride(value?: number): number | undefined {
+export function parseContextWindowOverride(value?: number): number | undefined {
   if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
     return undefined;
   }
