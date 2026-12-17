@@ -354,4 +354,46 @@ describe('InkRenderer status update deduplication', () => {
       else process.env.TERM = term;
     }
   });
+
+  it('updates dream active, lenses, and screensaver state while deduplicating identical calls', async () => {
+    const renderer = new InkRenderer({
+      onInstruction: () => {},
+      onEscape: () => {},
+      onCtrlC: () => {},
+      loadAxoEnabled: () => false,
+    });
+
+    try {
+      renderer.start();
+      const wrapper = attachWrapperSpy(renderer);
+
+      // Backward-compatible 1-arg call
+      renderer.setDreamActive(true);
+      expect(renderer.getState().dreamActive).toBe(true);
+      expect(renderer.getState().dreamLenses).toEqual([]);
+      expect(renderer.getState().dreamScreensaverEnabled).toBe(true);
+      expect(wrapper.updateState).toHaveBeenCalledTimes(1);
+
+      // 3-arg call sets lenses and screensaverEnabled
+      renderer.setDreamActive(true, ['change', 'health'], false);
+      expect(renderer.getState().dreamActive).toBe(true);
+      expect(renderer.getState().dreamLenses).toEqual(['change', 'health']);
+      expect(renderer.getState().dreamScreensaverEnabled).toBe(false);
+      expect(wrapper.updateState).toHaveBeenCalledTimes(2);
+
+      // Identical repeat is deduplicated without copying state
+      const stateBeforeRepeat = renderer.getState();
+      renderer.setDreamActive(true, ['change', 'health'], false);
+      expect(renderer.getState()).toBe(stateBeforeRepeat);
+      expect(wrapper.updateState).toHaveBeenCalledTimes(2);
+
+      // 1-arg deactivation clears active lenses
+      renderer.setDreamActive(false);
+      expect(renderer.getState().dreamActive).toBe(false);
+      expect(renderer.getState().dreamLenses).toEqual([]);
+      expect(wrapper.updateState).toHaveBeenCalledTimes(3);
+    } finally {
+      await renderer.stop();
+    }
+  });
 });

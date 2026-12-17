@@ -41,6 +41,7 @@ import { TaskActivityPanel, type ActivityItem } from './TaskActivityPanel.js';
 import { TeamPanel } from './TeamPanel.js';
 import { SwarmPanel } from './SwarmPanel.js';
 import { DreamReviewPanel } from './DreamReviewPanel.js';
+import { DreamScreensaver } from './DreamScreensaver.js';
 import { AgentRunsPanel } from './AgentRunsPanel.js';
 import type { AgentRunsSnapshot, AgentRunSource } from '../../core/agents/AgentRunStore.js';
 import type { Lane } from '../../core/lanes/LaneManager.js';
@@ -268,6 +269,10 @@ export interface AgentUIState {
   swarmPanelVisible?: boolean;
   /** Whether background memory consolidation (/dream) is actively running. */
   dreamActive?: boolean;
+  /** Active reflection lenses currently running during a dream cycle. */
+  dreamLenses?: string[];
+  /** Whether the ambient dream screensaver is enabled when idle dreaming runs. */
+  dreamScreensaverEnabled?: boolean;
   /** Number of unreviewed dream insights awaiting /dream review. */
   dreamDigestCount?: number;
   /** Whether the interactive dream review panel is visible. */
@@ -3316,6 +3321,16 @@ export function AgentUI({
 
   // In full-screen mode these views sit behind the frame's left gutter and get that much less room.
   const panelColumns = fullScreenTranscript && windowSize.columns !== undefined ? windowSize.columns - FULL_SCREEN_GUTTER : windowSize.columns;
+  const showDreamScreensaver = Boolean(
+    state.dreamActive
+    && state.dreamScreensaverEnabled !== false
+    && !state.isWorking
+    && input.length === 0
+    && !state.agentRunsPanelVisible
+    && !teamViewVisible
+    && !swarmViewVisible
+    && !dreamReviewOpen
+  );
   const bottom = state.agentRunsPanelVisible ? (
         <AgentRunsPanel
           snapshot={state.agentRuns ?? { runs: [], updatedAt: 0 }}
@@ -3390,6 +3405,9 @@ export function AgentUI({
         teamPanelVisible={state.teamPanelVisible}
         swarmActivity={state.swarmActivity}
         dreamActive={state.dreamActive}
+        dreamLenses={state.dreamLenses}
+        showDreamScreensaver={showDreamScreensaver}
+        panelColumns={panelColumns}
         dreamDigestCount={state.dreamDigestCount}
         goalActivity={state.goalActivity}
         goalPanelVisible={state.goalPanelVisible}
@@ -4335,6 +4353,9 @@ interface FixedBottomProps {
   teamPanelVisible: boolean;
   swarmActivity?: SwarmSnapshot | null;
   dreamActive?: boolean;
+  dreamLenses?: string[];
+  showDreamScreensaver?: boolean;
+  panelColumns?: number;
   dreamDigestCount?: number;
   goalActivity?: GoalSessionSnapshot;
   goalPanelVisible: boolean;
@@ -4463,6 +4484,9 @@ const FixedBottom = memo(function FixedBottom({
   teamPanelVisible,
   swarmActivity,
   dreamActive,
+  dreamLenses,
+  showDreamScreensaver = false,
+  panelColumns,
   dreamDigestCount,
   goalActivity,
   goalPanelVisible,
@@ -4565,6 +4589,14 @@ const FixedBottom = memo(function FixedBottom({
               runtimeLineExtensions?.status,
             )}
           />
+          {showDreamScreensaver ? (
+            <DreamScreensaver
+              activeLenses={dreamLenses}
+              savedCount={dreamDigestCount}
+              terminalColumns={panelColumns}
+              terminalRows={terminalRows}
+            />
+          ) : null}
           {axo && onAxoGone && shouldShowAxo(axo.enabled, terminalColumns, terminalRows) ? (
             <AxoBuddy
               axo={axo}
@@ -4664,6 +4696,8 @@ export function createInitialUIState(): AgentUIState {
     swarmActivity: null,
     swarmPanelVisible: false,
     dreamActive: false,
+    dreamLenses: [],
+    dreamScreensaverEnabled: true,
     dreamDigestCount: 0,
     dreamReviewVisible: false,
     dreamReviewEntries: [],

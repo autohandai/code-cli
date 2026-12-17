@@ -169,8 +169,8 @@ export class InkUIManager extends BaseUIManager implements UIManager {
     this.inkRenderer?.toggleSwarmPanel();
   }
 
-  setDreamActive(active: boolean): void {
-    this.inkRenderer?.setDreamActive(active);
+  setDreamActive(active: boolean, lenses?: string[], screensaverEnabled?: boolean): void {
+    this.inkRenderer?.setDreamActive(active, lenses, screensaverEnabled);
   }
 
   setDreamDigestCount(count: number): void {

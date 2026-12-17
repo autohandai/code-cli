@@ -1720,8 +1720,22 @@ export class InkRenderer {
     this.setSwarmPanelVisible(!this.state.swarmPanelVisible);
   }
 
-  setDreamActive(active: boolean): void {
-    this.updateState({ dreamActive: active });
+  setDreamActive(active: boolean, lenses?: string[], screensaverEnabled?: boolean): void {
+    const partial: Partial<AgentUIState> = { dreamActive: active };
+    if (lenses !== undefined) {
+      const current = this.state.dreamLenses ?? [];
+      const changed = current.length !== lenses.length
+        || lenses.some((lens, index) => current[index] !== lens);
+      if (changed) {
+        partial.dreamLenses = [...lenses];
+      }
+    } else if (!active && (this.state.dreamLenses?.length ?? 0) > 0) {
+      partial.dreamLenses = [];
+    }
+    if (screensaverEnabled !== undefined) {
+      partial.dreamScreensaverEnabled = screensaverEnabled;
+    }
+    this.updateState(partial);
   }
 
   setDreamDigestCount(count: number): void {

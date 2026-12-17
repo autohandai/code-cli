@@ -1076,17 +1076,19 @@ export function initializeAgentDependencies(
       runtime.options.bare === true
       || runtime.options.ephemeral === true
       || runtime.options.daemon === false;
+    const dreamSettings = runtime.config.dream;
     const resolvedDreamConfig: DreamConfig = {
       enabled: dreamDisabledByMode
         ? false
-        : (runtime.options.dream ?? runtime.config.dream?.enabled ?? DEFAULT_DREAM_CONFIG.enabled),
-      idleTimeoutMinutes: runtime.config.dream?.idleTimeoutMinutes ?? DEFAULT_DREAM_CONFIG.idleTimeoutMinutes,
-      maxMemoriesPerDream: runtime.config.dream?.maxMemoriesPerDream ?? DEFAULT_DREAM_CONFIG.maxMemoriesPerDream,
-      scope: runtime.config.dream?.scope ?? DEFAULT_DREAM_CONFIG.scope,
-      ...(runtime.config.dream?.provider ? { provider: runtime.config.dream.provider } : {}),
-      ...(runtime.config.dream?.model ? { model: runtime.config.dream.model } : {}),
-      ...(runtime.config.dream?.maxDreamsPerDay !== undefined ? { maxDreamsPerDay: runtime.config.dream.maxDreamsPerDay } : {}),
-      ...(runtime.config.dream?.maxTokensPerDream !== undefined ? { maxTokensPerDream: runtime.config.dream.maxTokensPerDream } : {}),
+        : (runtime.options.dream ?? dreamSettings?.enabled ?? DEFAULT_DREAM_CONFIG.enabled),
+      idleTimeoutMinutes: dreamSettings?.idleTimeoutMinutes ?? DEFAULT_DREAM_CONFIG.idleTimeoutMinutes,
+      maxMemoriesPerDream: dreamSettings?.maxMemoriesPerDream ?? DEFAULT_DREAM_CONFIG.maxMemoriesPerDream,
+      scope: dreamSettings?.scope ?? DEFAULT_DREAM_CONFIG.scope,
+      screensaver: dreamSettings?.screensaver ?? DEFAULT_DREAM_CONFIG.screensaver,
+      ...(dreamSettings?.provider ? { provider: dreamSettings.provider } : {}),
+      ...(dreamSettings?.model ? { model: dreamSettings.model } : {}),
+      ...(dreamSettings?.maxDreamsPerDay !== undefined ? { maxDreamsPerDay: dreamSettings.maxDreamsPerDay } : {}),
+      ...(dreamSettings?.maxTokensPerDream !== undefined ? { maxTokensPerDream: dreamSettings.maxTokensPerDream } : {}),
     };
     host.dreamEngine = new DreamEngine({
       config: resolvedDreamConfig,
@@ -1122,7 +1124,11 @@ export function initializeAgentDependencies(
       memoryManager: host.memoryManager,
       isBusy: () => Boolean(host.isInstructionActive || host.modalDepth?.visible),
       onStateChange: (snapshot) => {
-        host.inkRenderer?.setDreamActive?.(isDreamingState(snapshot.state));
+        host.inkRenderer?.setDreamActive?.(
+          isDreamingState(snapshot.state),
+          snapshot.activeLenses,
+          host.runtime.config.dream?.screensaver !== false,
+        );
         host.inkRenderer?.setDreamDigestCount?.(snapshot.unreviewedCount);
       },
       onInsightsSaved: (summary) => {

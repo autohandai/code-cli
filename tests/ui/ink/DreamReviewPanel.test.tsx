@@ -8,6 +8,7 @@ import React from 'react';
 import { cleanup, render } from 'ink-testing-library';
 import {
   DreamReviewPanel,
+  normalizeDreamReviewAction,
   type DreamReviewPanelProps,
 } from '../../../src/ui/ink/DreamReviewPanel.js';
 import { ThemeProvider } from '../../../src/ui/theme/ThemeContext.js';
@@ -87,24 +88,30 @@ afterEach(() => {
 });
 
 describe('DreamReviewPanel', () => {
-  it('renders header, shortcut hints, confidence badges, file:line anchors, short commitSha, and preview', () => {
+  it('renders framed header, styled action footer, confidence indicators, evidence, short commitSha, and filtered tags', () => {
     const { lastFrame } = renderPanel();
     const output = stripAnsi(lastFrame() ?? '');
 
     expect(output).toContain('✦ Dream Review');
     expect(output).toContain('2 ideas awaiting review');
-    expect(output).toContain('[↑/↓] select · [a] act · [k] keep · [d] dismiss · [Esc] close');
+    expect(output).toContain('1/2');
+    expect(output).toContain('[Enter/a] Act now · [k] Keep in memory · [d] Dismiss · [↑/↓] Select · [q/Esc] Close');
 
-    expect(output).toContain('[high]');
-    expect(output).toContain('[medium]');
-    expect(output).toContain('@ src/core/gitStatus.ts:42');
-    expect(output).toContain('@ src/network/registry.ts:108, src/network/retry.ts');
-    expect(output).toContain('abc1234');
-    expect(output).toContain('9876543');
+    expect(output).toContain('●');
+    expect(output).toContain('◐');
+    expect(output).toContain('gitStatus.ts');
+    expect(output).toContain('registry.ts +1');
 
     expect(output).toContain('Selected Insight');
+    expect(output).toContain('[high]');
+    expect(output).toContain('commit abc1234');
     expect(output).toContain('ID: dream-1');
-    expect(output).toContain('Cache git status calls during rapid refresh ticks to avoid redundant spawns.');
+    expect(output).toContain('Evidence');
+    expect(output).toContain('@ src/core/gitStatus.ts:42');
+    expect(output).toContain('#perf');
+    expect(output).not.toContain('#dream');
+    const unwrapped = output.replace(/[│]/g, ' ').replace(/\s+/g, ' ');
+    expect(unwrapped).toContain('Cache git status calls during rapid refresh ticks to avoid redundant spawns.');
   });
 
   it('navigates entries with Up/Down arrows and invokes onAct, onKeep, onDismiss on selected entry', async () => {
@@ -121,8 +128,15 @@ describe('DreamReviewPanel', () => {
     stdin.write('\u001B[B');
     await wait(20);
     const secondFrame = stripAnsi(lastFrame() ?? '');
+    expect(secondFrame).toContain('2/2');
+    expect(secondFrame).toContain('[medium]');
     expect(secondFrame).toContain('ID: dream-2');
     expect(secondFrame).toContain('commit 9876543');
+    expect(secondFrame).toContain('Evidence');
+    expect(secondFrame).toContain('@ src/network/registry.ts:108');
+    expect(secondFrame).toContain('@ src/network/retry.ts');
+    expect(secondFrame).toContain('#resilience');
+    expect(secondFrame).not.toContain('#dream');
 
     // Keep second entry
     stdin.write('k');
@@ -177,5 +191,62 @@ describe('DreamReviewPanel', () => {
     stdin.write('\u001B');
     await wait(20);
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders side-by-side split-pane with separate Evidence rows on wide terminals (>= 100 cols)', () => {
+    const entries = createEntries();
+    const { lastFrame } = renderPanel({
+      entries: [entries[1], entries[0]],
+      terminalColumns: 120,
+    });
+    const output = stripAnsi(lastFrame() ?? '');
+    const lines = output.split('\n');
+
+    // Outer rounded frame and split-pane Queue + Detail side by side
+    expect(lines.some((line) => line.startsWith('╭') && line.endsWith('╮'))).toBe(true);
+    expect(lines.some((line) => line.includes('Queue') && line.includes('╭'))).toBe(true);
+
+    // Evidence block lists each anchor on its own row
+    const evidenceIdx = lines.findIndex((line) => line.includes('Evidence'));
+    expect(evidenceIdx).toBeGreaterThan(-1);
+    expect(lines[evidenceIdx + 1]).toContain('@ src/network/registry.ts:108');
+    expect(lines[evidenceIdx + 2]).toContain('@ src/network/retry.ts');
+  });
+
+  it('renders stacked cards cleanly on narrow terminals (< 100 cols)', () => {
+    const { lastFrame } = renderPanel({ terminalColumns: 80 });
+    const output = stripAnsi(lastFrame() ?? '');
+    const lines = output.split('\n');
+
+    // No side-by-side Queue header in stacked mode
+    expect(lines.some((line) => line.includes('Queue') && line.includes('╭'))).toBe(false);
+    expect(output).toContain('✦ Dream Review');
+    expect(output).toContain('Selected Insight');
+    expect(output).toContain('Evidence');
+    expect(output).toContain('@ src/core/gitStatus.ts:42');
+    expect(output).toContain('[Enter/a] Act now');
+  });
+
+  it('normalizes Kitty CSI-u, SS3 arrows, raw ESC, Enter, and q shortcuts across terminals', () => {
+    const emptyKey = {
+      upArrow: false, downArrow: false, leftArrow: false, rightArrow: false,
+      pageDown: false, pageUp: false, home: false, end: false,
+      return: false, escape: false, ctrl: false, shift: false, tab: false,
+      backspace: false, delete: false, meta: false, super: false, hyper: false,
+      capsLock: false, numLock: false,
+    };
+    expect(normalizeDreamReviewAction('\x1b[97u', emptyKey)).toBe('act');
+    expect(normalizeDreamReviewAction('\x1b[107u', emptyKey)).toBe('keep');
+    expect(normalizeDreamReviewAction('\x1b[100u', emptyKey)).toBe('dismiss');
+    expect(normalizeDreamReviewAction('\x1b[113u', emptyKey)).toBe('close');
+    expect(normalizeDreamReviewAction('\x1b[27u', emptyKey)).toBe('close');
+    expect(normalizeDreamReviewAction('\x1b[13u', emptyKey)).toBe('act');
+    expect(normalizeDreamReviewAction('\x1b[97;1:3u', emptyKey)).toBeNull();
+    expect(normalizeDreamReviewAction('\x1bOA', emptyKey)).toBe('prev');
+    expect(normalizeDreamReviewAction('\x1bOB', emptyKey)).toBe('next');
+    expect(normalizeDreamReviewAction('\x1b', emptyKey)).toBe('close');
+    expect(normalizeDreamReviewAction('\x03', emptyKey)).toBe('ctrl-c');
+    expect(normalizeDreamReviewAction('q', emptyKey)).toBe('close');
+    expect(normalizeDreamReviewAction('\r', emptyKey)).toBe('act');
   });
 });

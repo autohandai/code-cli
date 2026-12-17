@@ -62,6 +62,8 @@ export interface AgentUIRuntimeHost {
 const USER_NOTIFICATION_DEDUPE_WINDOW_MS = 10 * 60 * 1000;
 const STATUS_TICK_MS = 1_000;
 const MAX_PENDING_INK_SUBMIT_ECHOES = 20;
+const DREAM_USER_SIGNAL_PATTERN = /^(?:no[,\s]|don'?t\b|never\b|always\b|please always\b|instead\b|prefer\b|remember\b|stop\s+using\b)/i;
+const MAX_DREAM_USER_SIGNAL_LENGTH = 200;
 
 export function buildPeerLineExtension(peerCount: number): LineExtension | undefined {
   if (peerCount <= 0) {
@@ -474,12 +476,15 @@ export function initializeAgentUIManager(host: AgentUIRuntimeHost): void {
         },
         onDreamReviewAct: (entry) => {
           host.inkRenderer?.closeDreamReview?.();
-          void Promise.resolve(host.dreamEngine?.keepDream?.(entry.id))
-            .then(() => host.dreamEngine?.getUnreviewedDigest?.())
-            .then((digest) => {
+          void (async () => {
+            try {
+              await (host.dreamEngine?.actOnDream?.(entry.id) ?? host.dreamEngine?.keepDream?.(entry.id));
+              const digest = await host.dreamEngine?.getUnreviewedDigest?.();
               host.inkRenderer?.setDreamDigestCount?.(digest?.count ?? 0);
-            })
-            .catch(() => {});
+            } catch {
+              // Non-fatal: still execute the instruction
+            }
+          })();
           void handleAgentInkSubmittedInstruction(host, entry.content);
         },
         onDreamReviewKeep: (entry) => {
@@ -576,7 +581,11 @@ export async function initializeAgentUI(host: AgentUIRuntimeHost, abortControlle
         syncCombinedLanes(host);
         if (host.dreamEngine) {
           const dreamSnap = host.dreamEngine.getSnapshot();
-          host.inkRenderer?.setDreamActive?.(dreamSnap.isDreaming);
+          host.inkRenderer?.setDreamActive?.(
+            dreamSnap.isDreaming,
+            dreamSnap.activeLenses,
+            host.runtime.config.dream?.screensaver !== false,
+          );
           if (dreamSnap.unreviewedCount > 0) {
             host.inkRenderer?.setDreamDigestCount?.(dreamSnap.unreviewedCount);
           }
@@ -891,6 +900,17 @@ function isMainOnlyLaneInput(text: string): boolean {
 
 export async function handleAgentInkSubmittedInstruction(host: AgentUIRuntimeHost, text: string, metadata?: PeerInstructionMetadata): Promise<void> {
     host.dreamEngine?.recordUserActivity?.();
+    const trimmed = text.trim();
+    if (
+      trimmed.length > 0
+      && trimmed.length <= MAX_DREAM_USER_SIGNAL_LENGTH
+      && !trimmed.startsWith('/')
+      && !isAxoInput(trimmed)
+      && !isShellCommand(trimmed)
+      && DREAM_USER_SIGNAL_PATTERN.test(trimmed)
+    ) {
+      host.dreamEngine?.recordUserSignal?.(trimmed);
+    }
     // `~axo` is the composer's easter egg; the UI handles it, and it never reaches the model.
     if (isAxoInput(text)) return;
     if (shouldDispatchLiveCommand(host, text)) {
