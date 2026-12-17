@@ -63,6 +63,7 @@ const LENS_LABELS: Readonly<Record<string, string>> = {
   'user-learning': 'User Learning',
   health: 'Repo Health',
   'repo-health': 'Repo Health',
+  instructions: 'Instructions & Memory',
 };
 
 const PHASE_LABELS: Readonly<Record<DreamState, string>> = {

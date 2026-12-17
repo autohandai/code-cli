@@ -43,6 +43,12 @@ const LIMITS = {
   maxTodoFileBytes: 256 * 1024,
   maxDismissedFingerprints: 100,
   maxPromptExistingDreams: 20,
+  maxPromptProjectMemories: 12,
+  maxPromptUserMemories: 8,
+  maxPromptCapabilities: 8,
+  maxProjectInstructionsChars: 2_400,
+  maxMemoryOutlineChars: 1_600,
+  memoryDuplicateSimilarity: 0.85,
   maxPromptDismissed: 30,
   maxPromptErrors: 10,
   maxAnchorsPerInsight: 5,
@@ -71,7 +77,7 @@ export interface DreamLLMClient {
 export type LLMCompleteLike = DreamLLMClient;
 
 export type DreamMemoryStore = Pick<MemoryManager, 'store' | 'list' | 'getProjectMemoryScope'>
-  & Partial<Pick<MemoryManager, 'delete' | 'updateMemory'>>;
+  & Partial<Pick<MemoryManager, 'delete' | 'updateMemory' | 'listAll' | 'getLearnedProjectCapabilities' | 'getMemoryOutline' | 'findSimilar'>>;
 
 export interface DreamEntryMetadata {
   anchors: DreamEvidenceAnchor[];
@@ -173,6 +179,14 @@ export function selectActiveLenses(context: DreamContext, forced: boolean): Drea
     || (context.recentSessionErrors?.length ?? 0) > 0
   ) {
     lenses.push('health');
+  }
+  if (
+    Boolean(context.projectInstructions?.trim())
+    || (context.projectMemories?.length ?? 0) > 0
+    || (context.userMemories?.length ?? 0) > 0
+    || (context.learnedCapabilities?.length ?? 0) > 0
+  ) {
+    lenses.push('instructions');
   }
   if (forced && lenses.length === 0) {
     lenses.push('change');
@@ -366,15 +380,39 @@ async function scanTodoHotspots(
   return perFile.flat().slice(0, LIMITS.maxTodoHotspots);
 }
 
+async function readProjectInstructions(workspaceRoot: string, signal: AbortSignal): Promise<string | undefined> {
+  if (signal.aborted) return undefined;
+  const resolvedRoot = path.resolve(workspaceRoot);
+  for (const candidate of ['AGENTS.md', 'CLAUDE.md', '.autohand/instructions.md']) {
+    const fullPath = path.resolve(resolvedRoot, candidate);
+    if (!fullPath.startsWith(`${resolvedRoot}${path.sep}`)) continue;
+    try {
+      const content = await nodeFs.readFile(fullPath, { encoding: 'utf8', signal });
+      const trimmed = content.trim();
+      if (trimmed) {
+        return trimmed.length > LIMITS.maxProjectInstructionsChars
+          ? `${trimmed.slice(0, LIMITS.maxProjectInstructionsChars)}\n... [truncated]`
+          : trimmed;
+      }
+    } catch (error) {
+      if (signal.aborted || isAbortError(error)) throw createAbortError();
+    }
+  }
+  return undefined;
+}
+
 export async function gatherDefaultDreamContext(workspaceRoot: string, signal: AbortSignal): Promise<DreamContext> {
   if (signal.aborted) throw createAbortError();
   const gitArgs: string[][] = [
     ['status', '-sb'], ['diff', 'HEAD', '--stat'], ['diff', 'HEAD'],
-    ['log', '-n', '3', '--oneline'], ['rev-parse', 'HEAD'],
-    ['log', '-n', '20', '--name-only', '--pretty=format:'], ['diff', '--name-only', 'HEAD'],
+    ['log', '-n', '8', '--oneline'], ['rev-parse', 'HEAD'],
+    ['log', '-n', '25', '--name-only', '--pretty=format:'], ['diff', '--name-only', 'HEAD'],
   ];
-  const [gitStatus, gitDiffStat, rawDiff, recentCommits, headSha, rawChurnLog, rawChangedNames] =
-    await Promise.all(gitArgs.map((args) => runGitReadOnly(workspaceRoot, args, signal)));
+  const [[gitStatus, gitDiffStat, rawDiff, recentCommits, headSha, rawChurnLog, rawChangedNames], projectInstructions] =
+    await Promise.all([
+      Promise.all(gitArgs.map((args) => runGitReadOnly(workspaceRoot, args, signal))),
+      readProjectInstructions(workspaceRoot, signal),
+    ]);
   if (signal.aborted) throw createAbortError();
 
   const highChurnFiles = parseHighChurnFiles(rawChurnLog);
@@ -392,6 +430,7 @@ export async function gatherDefaultDreamContext(workspaceRoot: string, signal: A
     ...(headSha ? { headSha } : {}),
     ...(highChurnFiles.length > 0 ? { highChurnFiles } : {}),
     ...(todoHotspots.length > 0 ? { todoHotspots } : {}),
+    ...(projectInstructions ? { projectInstructions } : {}),
   };
 }
 
@@ -582,9 +621,10 @@ export function parseDreamEntryMetadata(entry: MemoryEntry): DreamEntryMetadata 
 }
 
 const LENS_SYSTEM_FOCUS: Readonly<Record<DreamLensId, string>> = {
-  change: 'Lens: Change Review — inspect recent git status, diffs, and commits for bugs, edge cases, regressions, or cleanup opportunities.',
-  'user-learning': 'Lens: User Learning — distill durable engineering preferences, recurring corrections, and workflow rules from recent user signals.',
-  health: 'Lens: Repo Health — identify technical debt, high-churn hotspots, TODO/FIXME risks, and recurring session errors.',
+  change: 'Lens: Change & Performance Review — inspect recent git status, diffs, and commits for performance bottlenecks (O(n^2) loops, unnecessary re-renders, redundant I/O, timer/listener leaks), correctness bugs, edge cases, and missing regression tests.',
+  'user-learning': 'Lens: User Learning — distill durable engineering preferences, recurring corrections, learned capabilities, and workflow rules from recent user signals and user-scope memories.',
+  health: 'Lens: Performance & Repo Quality — identify performance hotspots, architectural coupling, high-churn files, TODO/FIXME debt, error-handling gaps, and recurring session errors.',
+  instructions: 'Lens: Project Instructions & Memory Hygiene — cross-check AGENTS.md, learned project capabilities, and existing project/user memories to propose missing engineering guardrails, instruction updates, or stale/conflicting memory cleanups.',
 };
 
 function formatTasteGuidance(profile?: DreamTasteProfile): string {
@@ -614,12 +654,23 @@ function buildLensPrompt(lens: DreamLensId, context: DreamContext, maxMemories: 
     add('git diff HEAD --stat', context.gitDiffStat);
     add('git diff HEAD', context.gitDiff);
     add('recent commits', context.recentCommits);
+    add('project instructions (AGENTS.md excerpt)', context.projectInstructions);
   } else if (lens === 'user-learning') {
     add('recent user signals & corrections', list(context.userSignals));
+    add('existing user-scope memories', list(context.userMemories));
+    add('learned project capabilities', list(context.learnedCapabilities));
+  } else if (lens === 'instructions') {
+    add('project instructions (AGENTS.md excerpt)', context.projectInstructions);
+    add('existing permanent project memories', list(context.projectMemories));
+    add('existing user-scope memories', list(context.userMemories));
+    add('learned project capabilities', list(context.learnedCapabilities));
+    add('memory summary outline', context.memoryOutline);
+    add('recent commits', context.recentCommits);
   } else {
     add('high-churn files', list(context.highChurnFiles));
     add('TODO / FIXME hotspots', list(context.todoHotspots));
     add('recent session errors', list(context.recentSessionErrors));
+    add('existing permanent project memories', list(context.projectMemories));
     if (!context.gitDiff?.trim() && !context.gitStatus?.trim()) {
       add('recent commits', context.recentCommits);
     }
@@ -639,8 +690,9 @@ function buildLensPrompt(lens: DreamLensId, context: DreamContext, maxMemories: 
         LENS_SYSTEM_FOCUS[lens],
         `Return ONLY NDJSON (one compact JSON object per line, no array brackets, no markdown fences, no prose) with up to ${maxMemories} concrete, high-signal improvement suggestions.`,
         'Each line must have the shape: {"content":"...","tags":["..."],"confidence":"high","anchors":[{"file":"src/...","line":42}]}.',
+        'Include focused category tags such as "perf", "quality", "instructions", "architecture", "testing", or "memory" alongside domain tags.',
         'Confidence must be "high" or "medium". Anchors should reference specific files (and line numbers when known) from the evidence.',
-        'Keep each suggestion specific, actionable, and concise (1-2 sentences).',
+        'Keep each suggestion specific, actionable, and deeply grounded in the evidence (1-3 sentences explaining what to improve and why it matters).',
       ].join(' '),
     },
     { role: 'user', content: sections.join('\n\n') },
@@ -1223,6 +1275,17 @@ export class DreamEngine {
     cycle.persistChain = cycle.persistChain.then(async () => {
       if (this.disposed) return;
       try {
+        if (this.opts.memoryManager.findSimilar) {
+          const match = await this.opts.memoryManager.findSimilar(insight.content, this.config.scope);
+          const isPermanentDuplicate = match
+            && match.score >= LIMITS.memoryDuplicateSimilarity
+            && match.entry.source !== 'dream'
+            && !(match.entry.tags?.includes('dream') ?? false);
+          if (isPermanentDuplicate) {
+            this.recordActivity('Skipped duplicate already covered in permanent memory.');
+            return;
+          }
+        }
         const stored = await this.opts.memoryManager.store(
           insight.content,
           this.config.scope,
@@ -1249,8 +1312,8 @@ export class DreamEngine {
   private async enrichContext(
     rawContext: DreamContext,
     signal: AbortSignal,
-  ): Promise<{ context: DreamContext; dismissed: string[] }> {
-    const [dismissed, existingDreamSummaries, loadedTaste] = await Promise.all([
+  ): Promise<{ context: DreamContext; dismissed: string[]; statsLine: string }> {
+    const [dismissed, existingDreamSummaries, loadedTaste, allMemories, capabilities, outline] = await Promise.all([
       this.loadDismissedFingerprints(),
       rawContext.existingDreamSummaries
         ? Promise.resolve(rawContext.existingDreamSummaries)
@@ -1258,13 +1321,48 @@ export class DreamEngine {
             .then((existing) => existing.slice(0, LIMITS.maxPromptExistingDreams).map((e) => e.content.trim().slice(0, 160)).filter(Boolean))
             .catch(() => [] as string[]),
       rawContext.tasteProfile ? Promise.resolve(rawContext.tasteProfile) : this.loadTasteProfile(),
+      this.opts.memoryManager.listAll
+        ? this.opts.memoryManager.listAll().catch(() => ({ project: [] as MemoryEntry[], user: [] as MemoryEntry[] }))
+        : Promise.resolve({ project: [] as MemoryEntry[], user: [] as MemoryEntry[] }),
+      this.opts.memoryManager.getLearnedProjectCapabilities
+        ? this.opts.memoryManager.getLearnedProjectCapabilities(LIMITS.maxPromptCapabilities).catch(() => [])
+        : Promise.resolve([]),
+      this.opts.memoryManager.getMemoryOutline
+        ? this.opts.memoryManager.getMemoryOutline(this.config.scope).catch(() => null)
+        : Promise.resolve(null),
     ]);
     if (signal.aborted) throw createAbortError();
+
+    const isNonDream = (e: MemoryEntry): boolean => e.source !== 'dream' && !(e.tags?.includes('dream') ?? false);
+    const projectMemories = rawContext.projectMemories
+      ?? allMemories.project.filter(isNonDream).slice(0, LIMITS.maxPromptProjectMemories).map((e) => e.content.trim().slice(0, 200)).filter(Boolean);
+    const userMemories = rawContext.userMemories
+      ?? allMemories.user.filter(isNonDream).slice(0, LIMITS.maxPromptUserMemories).map((e) => e.content.trim().slice(0, 200)).filter(Boolean);
+    const learnedCapabilities = rawContext.learnedCapabilities
+      ?? capabilities
+          .slice(0, LIMITS.maxPromptCapabilities)
+          .map((cap) => `${cap.kind}:${cap.name} (${cap.uses}x, ${cap.successfulUses} ok${cap.failedUses > 0 ? `, ${cap.failedUses} failed` : ''})`);
+    const rawOutline = typeof outline === 'string'
+      ? outline
+      : outline && typeof outline === 'object' && 'text' in outline && typeof (outline as { text?: unknown }).text === 'string'
+        ? (outline as { text: string }).text
+        : '';
+    const memoryOutline = rawContext.memoryOutline
+      ?? (rawOutline.trim() ? rawOutline.trim().slice(0, LIMITS.maxMemoryOutlineChars) : undefined);
 
     const recentSessionErrors = rawContext.recentSessionErrors ?? this.opts.getRecentSessionErrors?.().slice(0, LIMITS.maxPromptErrors);
     const dismissedFingerprints = rawContext.dismissedFingerprints ?? dismissed.slice(-LIMITS.maxPromptDismissed);
     const userSignals = rawContext.userSignals ?? (this.userSignals.length > 0 ? [...this.userSignals] : undefined);
     const hasTaste = Object.keys(loadedTaste.likedTags).length > 0 || Object.keys(loadedTaste.dislikedTags).length > 0;
+
+    const parts: string[] = [];
+    if (projectMemories.length > 0) parts.push(`${projectMemories.length} project memories`);
+    if (userMemories.length > 0) parts.push(`${userMemories.length} user memories`);
+    if (learnedCapabilities.length > 0) parts.push(`${learnedCapabilities.length} learned capabilities`);
+    if (rawContext.projectInstructions) parts.push('AGENTS.md');
+    const statsLine = parts.length > 0
+      ? `Synced memory store: ${parts.join(', ')}.`
+      : 'Synced memory store & taste profile.';
 
     return {
       context: {
@@ -1274,8 +1372,13 @@ export class DreamEngine {
         ...(dismissedFingerprints.length ? { dismissedFingerprints } : {}),
         ...(userSignals?.length ? { userSignals } : {}),
         ...(hasTaste ? { tasteProfile: loadedTaste } : {}),
+        ...(projectMemories.length ? { projectMemories } : {}),
+        ...(userMemories.length ? { userMemories } : {}),
+        ...(learnedCapabilities.length ? { learnedCapabilities } : {}),
+        ...(memoryOutline ? { memoryOutline } : {}),
       },
       dismissed: [...new Set([...dismissed, ...dismissedFingerprints.map(normalizeInsightFingerprint)])],
+      statsLine,
     };
   }
 
@@ -1300,12 +1403,21 @@ export class DreamEngine {
       }
     };
 
+    const lensLabel = lens === 'user-learning'
+      ? 'User Learning'
+      : lens === 'health'
+        ? 'Perf & Quality'
+        : lens === 'instructions'
+          ? 'Instructions & Memory'
+          : 'Change Review';
+    this.recordActivity(`Lens [${lensLabel}]: analyzing evidence…`);
+
     const response = await raceWithAbort(
       llmClient.complete({
         messages: buildLensPrompt(lens, context, this.config.maxMemoriesPerDream),
         ...(this.config.model ? { model: this.config.model } : {}),
         temperature: 0.2,
-        maxTokens: this.config.maxTokensPerDream ?? DEFAULT_DREAM_CONFIG.maxTokensPerDream ?? 1024,
+        maxTokens: this.config.maxTokensPerDream ?? DEFAULT_DREAM_CONFIG.maxTokensPerDream ?? 2048,
         signal: cycle.controller.signal,
         onDelta: (delta) => {
           if (delta.type === 'content' && !cycle.controller.signal.aborted && !this.disposed) {
@@ -1319,15 +1431,19 @@ export class DreamEngine {
       cycle.controller.signal,
     );
 
-    return parseDreamInsights(
+    const parsed = parseDreamInsights(
       response.content || streamBuffer,
       this.config.maxMemoriesPerDream,
       cycle.headSha,
     );
+    if (!cycle.controller.signal.aborted && !this.disposed) {
+      this.recordActivity(`Lens [${lensLabel}] complete · ${parsed.length} ${parsed.length === 1 ? 'finding' : 'findings'}`);
+    }
+    return parsed;
   }
 
   private recordActivity(line: string): void {
-    pushBounded(this.activityLog, line, 8);
+    pushBounded(this.activityLog, line, 16);
     this.emitStateChange();
   }
 
@@ -1341,9 +1457,10 @@ export class DreamEngine {
       const rawContext = await raceWithAbort(gather(this.opts.workspaceRoot, cycle.controller.signal), cycle.controller.signal);
       if (this.isCycleStopped(cycle)) return;
 
-      this.recordActivity('Loading existing dream memory & taste profile…');
-      const { context, dismissed } = await raceWithAbort(this.enrichContext(rawContext, cycle.controller.signal), cycle.controller.signal);
+      this.recordActivity('Loading project/user memory, capabilities & taste profile…');
+      const { context, dismissed, statsLine } = await raceWithAbort(this.enrichContext(rawContext, cycle.controller.signal), cycle.controller.signal);
       if (this.isCycleStopped(cycle)) return;
+      this.recordActivity(statsLine);
 
       cycle.focus = context.focus;
       cycle.headSha = context.headSha;
@@ -1369,7 +1486,15 @@ export class DreamEngine {
       const lenses = selectActiveLenses(context, cycle.forced);
       this.activeLenses = [...lenses];
       this.transitionTo('reflecting');
-      const lensNames = lenses.map((l) => l === 'user-learning' ? 'User Learning' : l === 'health' ? 'Repo Health' : 'Change');
+      const lensNames = lenses.map((l) =>
+        l === 'user-learning'
+          ? 'User Learning'
+          : l === 'health'
+            ? 'Perf & Quality'
+            : l === 'instructions'
+              ? 'Instructions & Memory'
+              : 'Change Review',
+      );
       this.recordActivity(`Focusing on ${context.focus} · running ${lensNames.join(', ')}…`);
 
       const llmClient = this.opts.resolveLlm?.(this.config) ?? this.opts.llm;
@@ -1442,11 +1567,11 @@ export class DreamEngine {
 
       if (!this.disposed) {
         if (summary.error && savedIds.length === 0) {
-          pushBounded(this.activityLog, `⚠ Dream failed: ${summary.error}`, 8);
+          pushBounded(this.activityLog, `⚠ Dream failed: ${summary.error}`, 16);
         } else if (summary.interrupted) {
-          pushBounded(this.activityLog, `⏸ Interrupted · saved ${savedIds.length} ${savedIds.length === 1 ? 'insight' : 'insights'}`, 8);
+          pushBounded(this.activityLog, `⏸ Interrupted · saved ${savedIds.length} ${savedIds.length === 1 ? 'insight' : 'insights'}`, 16);
         } else {
-          pushBounded(this.activityLog, `✓ Completed · ${savedIds.length} ${savedIds.length === 1 ? 'insight' : 'insights'} saved`, 8);
+          pushBounded(this.activityLog, `✓ Completed · ${savedIds.length} ${savedIds.length === 1 ? 'insight' : 'insights'} saved`, 16);
         }
         this.activeLenses = [];
         this.syncDailyCounter();

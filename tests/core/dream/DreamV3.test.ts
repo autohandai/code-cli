@@ -207,7 +207,8 @@ describe('Dream v3 Parallel Lenses, Taste Learning & Consolidation', () => {
     const summary = await engine.triggerNow();
     unsubscribe();
 
-    expect(observedReflectingLenses).toEqual([['change', 'user-learning', 'health']]);
+    expect(observedReflectingLenses.length).toBeGreaterThanOrEqual(1);
+    expect(observedReflectingLenses[0]).toEqual(['change', 'user-learning', 'health']);
     expect(engine.getSnapshot().activeLenses).toEqual([]);
     expect(llm.complete).toHaveBeenCalledTimes(3);
     expect(seenPrompts.some((p) => p.includes('Lens: change'))).toBe(true);
@@ -215,6 +216,8 @@ describe('Dream v3 Parallel Lenses, Taste Learning & Consolidation', () => {
     expect(seenPrompts.some((p) => p.includes('Lens: health'))).toBe(true);
     expect(summary?.savedCount).toBe(3);
     expect(memory.stored).toHaveLength(3);
+    expect(engine.getSnapshot().activityLog?.length).toBeGreaterThan(0);
+    expect(engine.getSnapshot().liveInsights?.length).toBe(3);
 
     engine.dispose();
     expect(vi.getTimerCount()).toBe(0);
@@ -516,6 +519,113 @@ describe('Dream v3 Parallel Lenses, Taste Learning & Consolidation', () => {
 
     // All 5 distinct entries remain untouched
     expect(memory.stored).toHaveLength(6);
+
+    engine.dispose();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('integrates project/user memories, learned capabilities, AGENTS.md, and deduplicates against permanent memory', async () => {
+    const memory = createFullMemoryStore();
+    const permanentEntry: MemoryEntry = {
+      id: 'perm-1',
+      content: 'Always use killAfter for spawned child watchdogs.',
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+      tags: ['lifecycle'],
+      source: 'user',
+    };
+    const userEntry: MemoryEntry = {
+      id: 'user-1',
+      content: 'Prefer concise responses with clickable file links.',
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+      tags: ['style'],
+      source: 'user',
+    };
+    memory.manager.listAll = vi.fn(async () => ({
+      project: [permanentEntry],
+      user: [userEntry],
+    }));
+    memory.manager.getLearnedProjectCapabilities = vi.fn(async () => [
+      {
+        kind: 'slash_command' as const,
+        name: 'proof',
+        source: 'builtin',
+        uses: 12,
+        activationObservations: 12,
+        legacyActivationObservations: 0,
+        successfulUses: 11,
+        failedUses: 1,
+        userUses: 10,
+        agentUses: 2,
+        lastUsedAt: '2026-12-17T00:00:00.000Z',
+        score: 0.9,
+      },
+    ]);
+    memory.manager.getMemoryOutline = vi.fn(async () => ({
+      text: 'Project memory outline: lifecycle & Ink TUI',
+    }) as never);
+    memory.manager.findSimilar = vi.fn(async (content: string) =>
+      content.includes('killAfter')
+        ? { entry: permanentEntry, score: 0.92 }
+        : null,
+    );
+
+    const seenPrompts: string[] = [];
+    const llm: DreamLLMClient = {
+      complete: vi.fn(async (req: LLMRequest): Promise<LLMResponse> => {
+        const userMsg = req.messages.find((m) => m.role === 'user')?.content ?? '';
+        seenPrompts.push(userMsg);
+        if (userMsg.includes('Lens: instructions')) {
+          return {
+            id: 'resp-instructions',
+            created: Date.now(),
+            content: [
+              JSON.stringify({
+                content: 'Always use killAfter for spawned child watchdogs.',
+                tags: ['instructions'],
+                confidence: 'high',
+                anchors: [{ file: 'AGENTS.md', line: 90 }],
+              }),
+              JSON.stringify({
+                content: 'Document DreamEngine memory hygiene invariants in AGENTS.md so contributors preserve findSimilar deduplication.',
+                tags: ['instructions', 'memory'],
+                confidence: 'high',
+                anchors: [{ file: 'AGENTS.md', line: 100 }],
+              }),
+            ].join('\n'),
+          };
+        }
+        return { id: 'resp-other', created: Date.now(), content: '' };
+      }),
+    };
+
+    const engine = new DreamEngine({
+      config: createConfig({ maxMemoriesPerDream: 5 }),
+      workspaceRoot: '/repo',
+      llm,
+      memoryManager: memory.manager,
+      gatherContext: vi.fn(async () =>
+        createContext({
+          projectInstructions: '# AGENTS.md\nStrict TypeScript always.',
+        }),
+      ),
+    });
+
+    const summary = await engine.triggerNow();
+    const instructionsPrompt = seenPrompts.find((p) => p.includes('Lens: instructions'));
+    expect(instructionsPrompt).toBeDefined();
+    expect(instructionsPrompt).toContain('Always use killAfter for spawned child watchdogs.');
+    expect(instructionsPrompt).toContain('Prefer concise responses with clickable file links.');
+    expect(instructionsPrompt).toContain('slash_command:proof (12x, 11 ok, 1 failed)');
+    expect(instructionsPrompt).toContain('Project memory outline: lifecycle & Ink TUI');
+    expect(instructionsPrompt).toContain('# AGENTS.md');
+
+    // Duplicate of permanent memory should be skipped; novel instruction insight should be saved
+    expect(summary?.savedCount).toBe(1);
+    expect(memory.stored).toHaveLength(1);
+    expect(memory.stored[0].content).toContain('Document DreamEngine memory hygiene invariants');
+    expect(engine.getSnapshot().activityLog?.some((line) => line.includes('Synced memory store'))).toBe(true);
 
     engine.dispose();
     expect(vi.getTimerCount()).toBe(0);

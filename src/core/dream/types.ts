@@ -16,7 +16,7 @@ export type DreamScope = 'project' | 'user';
 
 export type DreamFocus = 'last-change' | 'repository';
 
-export type DreamLensId = 'change' | 'user-learning' | 'health';
+export type DreamLensId = 'change' | 'user-learning' | 'health' | 'instructions';
 
 export interface DreamTasteProfile {
   likedTags: Record<string, number>;
@@ -47,10 +47,10 @@ export interface DreamConfig {
 export const DEFAULT_DREAM_CONFIG: Readonly<DreamConfig> = {
   enabled: true,
   idleTimeoutMinutes: 10,
-  maxMemoriesPerDream: 3,
+  maxMemoriesPerDream: 5,
   scope: 'project',
   maxDreamsPerDay: 5,
-  maxTokensPerDream: 1024,
+  maxTokensPerDream: 2048,
   screensaver: true,
 };
 
@@ -76,6 +76,11 @@ export interface DreamContext {
   dismissedFingerprints?: string[];
   userSignals?: string[];
   tasteProfile?: DreamTasteProfile;
+  projectMemories?: string[];
+  userMemories?: string[];
+  learnedCapabilities?: string[];
+  memoryOutline?: string;
+  projectInstructions?: string;
 }
 
 export interface DreamReviewEntry {
