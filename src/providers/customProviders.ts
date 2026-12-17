@@ -11,6 +11,7 @@ import type {
   CustomProviderSettings,
   ProviderName,
 } from "../types.js";
+import { parseContextWindowOverride } from "../core/context/tokenizer.js";
 
 const CUSTOM_PROVIDER_PREFIX = "custom:";
 
@@ -62,4 +63,22 @@ export function updateCustomProviderModel(
 ): CustomProviderModel[] {
   const existing = models.find((entry) => entry.id === update.id);
   return [...models.filter((entry) => entry.id !== update.id), { ...existing, ...update }];
+}
+
+/**
+ * Resolve the configured context window for a custom provider model.
+ *
+ * Precedence: the matching `models[]` entry, then the provider-level value.
+ * Invalid values are treated as absent so callers fall through to model-name
+ * inference, matching how `getContextWindow` treats invalid configured values.
+ */
+export function resolveCustomModelContextWindow(
+  settings: Pick<CustomProviderSettings, "contextWindow" | "models"> | null | undefined,
+  model: string,
+): number | undefined {
+  if (!settings) return undefined;
+
+  const entry = settings.models?.find((candidate) => candidate.id === model);
+  return parseContextWindowOverride(entry?.contextWindow)
+    ?? parseContextWindowOverride(settings.contextWindow);
 }
