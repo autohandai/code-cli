@@ -16,6 +16,16 @@ export type DreamScope = 'project' | 'user';
 
 export type DreamFocus = 'last-change' | 'repository';
 
+export type DreamLensId = 'change' | 'user-learning' | 'health';
+
+export interface DreamTasteProfile {
+  likedTags: Record<string, number>;
+  dislikedTags: Record<string, number>;
+  actedCount: number;
+  keptCount: number;
+  dismissedCount: number;
+}
+
 export interface DreamEvidenceAnchor {
   file: string;
   line?: number;
@@ -31,6 +41,7 @@ export interface DreamConfig {
   model?: string;
   maxDreamsPerDay?: number;
   maxTokensPerDream?: number;
+  screensaver?: boolean;
 }
 
 export const DEFAULT_DREAM_CONFIG: Readonly<DreamConfig> = {
@@ -40,6 +51,7 @@ export const DEFAULT_DREAM_CONFIG: Readonly<DreamConfig> = {
   scope: 'project',
   maxDreamsPerDay: 5,
   maxTokensPerDream: 1024,
+  screensaver: true,
 };
 
 export interface DreamInsight {
@@ -62,6 +74,8 @@ export interface DreamContext {
   todoHotspots?: string[];
   existingDreamSummaries?: string[];
   dismissedFingerprints?: string[];
+  userSignals?: string[];
+  tasteProfile?: DreamTasteProfile;
 }
 
 export interface DreamReviewEntry {
@@ -104,6 +118,7 @@ export interface DreamSnapshot {
   dreamsToday: number;
   maxDreamsPerDay: number;
   unreviewedCount: number;
+  activeLenses: DreamLensId[];
 }
 
 export function isDreamingState(state: DreamState): boolean {

@@ -1841,6 +1841,9 @@ export function validateConfig(config: AutohandConfig, configPath: string): void
     ) {
       throw new Error(`dream.maxTokensPerDream must be an integer between 128 and 4096 in ${configPath}`);
     }
+    if (config.dream.screensaver !== undefined && typeof config.dream.screensaver !== "boolean") {
+      throw new Error(`dream.screensaver must be boolean in ${configPath}`);
+    }
   }
 
   // Validate MCP config

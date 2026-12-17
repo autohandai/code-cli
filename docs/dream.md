@@ -18,7 +18,8 @@ Configured under the `dream` block in Autohand's user or workspace config (`~/.a
     "enabled": true,
     "idleTimeoutMinutes": 10,
     "maxMemoriesPerDream": 3,
-    "scope": "project"
+    "scope": "project",
+    "screensaver": true
   }
 }
 ```
@@ -33,6 +34,7 @@ Configured under the `dream` block in Autohand's user or workspace config (`~/.a
 | `model` | `string` | *(active)* | Optional dedicated fast/cheap/local model for idle dreaming |
 | `maxDreamsPerDay` | `number` | `5` | Maximum automatic dream cycles per calendar day (`1`–`100`) |
 | `maxTokensPerDream` | `number` | `1024` | Output token cap per dream reflection (`128`–`4096`) |
+| `screensaver` | `boolean` | `true` | Shows an ambient idle screensaver above the composer while dreaming (dismissed immediately on any keypress) |
 
 Disabled automatically under `--bare`, `--ephemeral`, or `--no-daemon`.
 
@@ -45,6 +47,15 @@ Disabled automatically under `--bare`, `--ephemeral`, or `--no-daemon`.
 3. **Richer Read-Only Evidence & Deduplication**: Gathers recent session tool/test errors, high-churn files, and `TODO`/`FIXME` lines in recently edited files alongside git diff/log, and injects existing & dismissed dream memories as *"do not repeat"* constraints.
 4. **Evidence Anchors (`file:line` + `commitSha`) & Auto-Expiry**: Stores concrete `file:line` anchors and base `commitSha` with each dream insight; `/dream list`, `/dream review`, and `/dream prune` automatically detect and expire stale insights whose referenced files changed or vanished.
 5. **Dedicated Cheap/Local Model & Daily Cap**: Supports `dream.provider`, `dream.model`, `dream.maxDreamsPerDay`, and `dream.maxTokensPerDream`.
+
+---
+
+## v3 Upgrades
+
+1. **Ambient Dream Screensaver (`dream.screensaver`)**: While idle dreaming is active and the composer is empty, Autohand renders a subtle `<DreamScreensaver>` view above the composer showing active reflection lenses and saved insight count. Because composer input remains active, any keypress immediately stops the dream, persists streamed insights, dismisses the screensaver, and inserts the typed key with zero dropped characters.
+2. **Parallel Reflection Lenses**: Splits background reflection across focused read-only lenses running in parallel so architecture, reliability, testability, and code-health observations are gathered concurrently without crowding a single prompt.
+3. **Taste Learning (`.dream-taste.json` & Passive User Signals)**: Learns project preferences over time by recording `actOnDream` / `keepDream` / `dismissDream` review outcomes and passively capturing concise user preference or correction statements (e.g. `"always ..."`, `"prefer ..."`, `"don't ..."`) at zero LLM cost.
+4. **Memory Consolidation**: Periodically deduplicates, merges, and prunes overlapping or stale dream memories so the project memory store stays crisp and high-signal across long sessions.
 
 ---
 

@@ -23,9 +23,11 @@ import {
   type DreamEvidenceAnchor,
   type DreamFocus,
   type DreamInsight,
+  type DreamLensId,
   type DreamReviewEntry,
   type DreamSnapshot,
   type DreamState,
+  type DreamTasteProfile,
 } from './types.js';
 
 const LIMITS = {
@@ -43,6 +45,12 @@ const LIMITS = {
   maxPromptDismissed: 30,
   maxPromptErrors: 10,
   maxAnchorsPerInsight: 5,
+  maxUserSignals: 12,
+  maxUserSignalLength: 240,
+  maxTasteTags: 20,
+  maxPromptTasteTags: 6,
+  consolidationJaccardThreshold: 0.45,
+  minConsolidationThreshold: 6,
 } as const;
 
 const TAGS = {
@@ -53,6 +61,7 @@ const TAGS = {
 } as const;
 
 const DISMISSED_FILENAME = '.dream-dismissed.json';
+const TASTE_FILENAME = '.dream-taste.json';
 
 export interface DreamLLMClient {
   complete: (req: LLMRequest) => Promise<LLMResponse>;
@@ -96,8 +105,7 @@ interface ActiveDreamCycle {
   focus: DreamFocus;
   headSha?: string;
   fingerprint?: string;
-  streamBuffer: string;
-  ndjsonLineBuffer: string;
+  lensStreamBuffers: Map<DreamLensId, string>;
   persistedContents: Set<string>;
   dismissedSet: Set<string>;
   savedIds: string[];
@@ -130,8 +138,8 @@ export function normalizeInsightFingerprint(content: string): string {
   return content.trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
-function computeDreamContextFingerprint(ctx: DreamContext): string {
-  return `${ctx.headSha ?? ''}|${ctx.gitStatus ?? ''}|${ctx.gitDiffStat ?? ''}|${ctx.recentSessionErrors?.length ?? 0}`;
+function computeDreamContextFingerprint(ctx: DreamContext, userSignalVersion: number): string {
+  return `${ctx.headSha ?? ''}|${ctx.gitStatus ?? ''}|${ctx.gitDiffStat ?? ''}|${ctx.recentSessionErrors?.length ?? 0}|${userSignalVersion}|${ctx.userSignals?.length ?? 0}`;
 }
 
 function hasDreamSignal(ctx: DreamContext): boolean {
@@ -140,8 +148,114 @@ function hasDreamSignal(ctx: DreamContext): boolean {
     || ctx.gitDiff?.trim()
     || ctx.recentCommits?.trim()
     || ctx.todoHotspots?.length
-    || ctx.recentSessionErrors?.length,
+    || ctx.recentSessionErrors?.length
+    || ctx.userSignals?.length,
   );
+}
+
+export function selectActiveLenses(context: DreamContext, forced: boolean): DreamLensId[] {
+  const lenses: DreamLensId[] = [];
+  const hasDiff = Boolean(context.gitDiff?.trim());
+  const hasStatus = Boolean(context.gitStatus?.trim());
+  const hasCommits = Boolean(context.recentCommits?.trim());
+
+  if (hasDiff || hasStatus || hasCommits) {
+    lenses.push('change');
+  }
+  if ((context.userSignals?.length ?? 0) > 0) {
+    lenses.push('user-learning');
+  }
+  if (
+    (!hasDiff && !hasStatus)
+    || (context.todoHotspots?.length ?? 0) > 0
+    || (context.highChurnFiles?.length ?? 0) > 0
+    || (context.recentSessionErrors?.length ?? 0) > 0
+  ) {
+    lenses.push('health');
+  }
+  if (forced && lenses.length === 0) {
+    lenses.push('change');
+  }
+  return lenses;
+}
+
+function createEmptyTasteProfile(): DreamTasteProfile {
+  return {
+    likedTags: {},
+    dislikedTags: {},
+    actedCount: 0,
+    keptCount: 0,
+    dismissedCount: 0,
+  };
+}
+
+function pruneTasteTagMap(map: Record<string, number>, maxEntries: number): Record<string, number> {
+  const entries = Object.entries(map)
+    .filter(([tag, count]) => Boolean(tag) && Number.isFinite(count) && count > 0)
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, maxEntries);
+  return Object.fromEntries(entries);
+}
+
+function extractTasteTags(tags: string[]): string[] {
+  const unique = new Set<string>();
+  for (const rawTag of tags) {
+    const normalized = rawTag.trim().toLowerCase();
+    if (!normalized || normalized === 'dream' || normalized === TAGS.promoted || isInternalDreamTag(normalized)) {
+      continue;
+    }
+    unique.add(normalized);
+  }
+  return [...unique];
+}
+
+function parseTasteTagRecord(raw: unknown): Record<string, number> {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return {};
+  const result: Record<string, number> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    const normalized = key.trim().toLowerCase();
+    if (normalized && typeof value === 'number' && Number.isFinite(value) && value > 0) {
+      result[normalized] = Math.floor(value);
+    }
+  }
+  return pruneTasteTagMap(result, LIMITS.maxTasteTags);
+}
+
+function parseTasteProfile(raw: unknown): DreamTasteProfile {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return createEmptyTasteProfile();
+  }
+  const rec = raw as Record<string, unknown>;
+  const toNonNegInt = (v: unknown): number =>
+    typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0;
+  return {
+    likedTags: parseTasteTagRecord(rec.likedTags),
+    dislikedTags: parseTasteTagRecord(rec.dislikedTags),
+    actedCount: toNonNegInt(rec.actedCount),
+    keptCount: toNonNegInt(rec.keptCount),
+    dismissedCount: toNonNegInt(rec.dismissedCount),
+  };
+}
+
+function tokenizeForSimilarity(content: string): Set<string> {
+  const tokens = content
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .split(' ')
+    .filter((token) => token.length >= 3);
+  return new Set(tokens);
+}
+
+export function computeTokenJaccard(a: string, b: string): number {
+  const setA = tokenizeForSimilarity(a);
+  const setB = tokenizeForSimilarity(b);
+  if (setA.size === 0 || setB.size === 0) return 0;
+  let intersection = 0;
+  for (const token of setA) {
+    if (setB.has(token)) intersection += 1;
+  }
+  const union = setA.size + setB.size - intersection;
+  return union === 0 ? 0 : intersection / union;
 }
 
 function isAbortError(error: unknown): boolean {
@@ -466,27 +580,62 @@ export function parseDreamEntryMetadata(entry: MemoryEntry): DreamEntryMetadata 
   return { anchors, ...(commitSha ? { commitSha } : {}), ...(confidence ? { confidence } : {}) };
 }
 
-function buildReflectionPrompt(context: DreamContext, maxMemories: number): LLMRequest['messages'] {
-  const sections: string[] = [`Focus: ${context.focus}`];
+const LENS_SYSTEM_FOCUS: Readonly<Record<DreamLensId, string>> = {
+  change: 'Lens: Change Review — inspect recent git status, diffs, and commits for bugs, edge cases, regressions, or cleanup opportunities.',
+  'user-learning': 'Lens: User Learning — distill durable engineering preferences, recurring corrections, and workflow rules from recent user signals.',
+  health: 'Lens: Repo Health — identify technical debt, high-churn hotspots, TODO/FIXME risks, and recurring session errors.',
+};
+
+function formatTasteGuidance(profile?: DreamTasteProfile): string {
+  if (!profile) return '';
+  const topTags = (map: Record<string, number>): string[] =>
+    Object.entries(map)
+      .filter(([, count]) => count > 0)
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .slice(0, LIMITS.maxPromptTasteTags)
+      .map(([tag]) => tag);
+  const liked = topTags(profile.likedTags);
+  const disliked = topTags(profile.dislikedTags);
+  const lines: string[] = [];
+  if (liked.length > 0) lines.push(`- Prefer insights around: ${liked.join(', ')}`);
+  if (disliked.length > 0) lines.push(`- Avoid insights around: ${disliked.join(', ')}`);
+  return lines.join('\n');
+}
+
+function buildLensPrompt(lens: DreamLensId, context: DreamContext, maxMemories: number): LLMRequest['messages'] {
+  const sections: string[] = [`Focus: ${context.focus} | Lens: ${lens}`];
   if (context.headSha) sections.push(`HEAD: ${context.headSha.slice(0, 12)}`);
   const add = (heading: string, body?: string): void => { if (body) sections.push(`## ${heading}\n${body}`); };
   const list = (items?: string[]): string => (items?.length ? items.map((i) => `- ${i}`).join('\n') : '');
-  add('git status -sb', context.gitStatus);
-  add('git diff HEAD --stat', context.gitDiffStat);
-  add('git diff HEAD', context.gitDiff);
-  add('recent commits', context.recentCommits);
-  add('high-churn files', list(context.highChurnFiles));
-  add('TODO / FIXME hotspots', list(context.todoHotspots));
-  add('recent session errors', list(context.recentSessionErrors));
+
+  if (lens === 'change') {
+    add('git status -sb', context.gitStatus);
+    add('git diff HEAD --stat', context.gitDiffStat);
+    add('git diff HEAD', context.gitDiff);
+    add('recent commits', context.recentCommits);
+  } else if (lens === 'user-learning') {
+    add('recent user signals & corrections', list(context.userSignals));
+  } else {
+    add('high-churn files', list(context.highChurnFiles));
+    add('TODO / FIXME hotspots', list(context.todoHotspots));
+    add('recent session errors', list(context.recentSessionErrors));
+    if (!context.gitDiff?.trim() && !context.gitStatus?.trim()) {
+      add('recent commits', context.recentCommits);
+    }
+  }
+
+  add('User engineering taste (learned from past reviews)', formatTasteGuidance(context.tasteProfile));
   add('Already noted or dismissed by the user — do NOT repeat these; explore new angles.', [
     ...(context.existingDreamSummaries ?? []).map((s) => `- [existing] ${s}`),
     ...(context.dismissedFingerprints ?? []).map((fp) => `- [dismissed] ${fp}`),
   ].join('\n'));
+
   return [
     {
       role: 'system',
       content: [
         'You are performing a quiet, read-only background reflection on a software repository.',
+        LENS_SYSTEM_FOCUS[lens],
         `Return ONLY NDJSON (one compact JSON object per line, no array brackets, no markdown fences, no prose) with up to ${maxMemories} concrete, high-signal improvement suggestions.`,
         'Each line must have the shape: {"content":"...","tags":["..."],"confidence":"high","anchors":[{"file":"src/...","line":42}]}.',
         'Confidence must be "high" or "medium". Anchors should reference specific files (and line numbers when known) from the evidence.',
@@ -517,10 +666,12 @@ export class DreamEngine {
   private readonly opts: DreamEngineOptions;
   private readonly now: () => number;
   private readonly dismissedFilePath: string;
+  private readonly tasteFilePath: string;
   private onStateChange?: (snapshot: DreamSnapshot) => void;
   private onInsightsSaved?: (summary: DreamCycleSummary) => void;
 
   private state: DreamState;
+  private activeLenses: DreamLensId[] = [];
   private busy = false;
   private disposed = false;
   private lastActivityAt: number;
@@ -532,6 +683,10 @@ export class DreamEngine {
   private unreviewedCount = 0;
   private dismissedFingerprints: string[] = [];
   private dismissedLoaded = false;
+  private userSignals: string[] = [];
+  private userSignalVersion = 0;
+  private tasteProfile: DreamTasteProfile = createEmptyTasteProfile();
+  private tasteLoaded = false;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private activeCycle: ActiveDreamCycle | null = null;
   private readonly listeners = new Set<(snapshot: DreamSnapshot) => void>();
@@ -547,11 +702,13 @@ export class DreamEngine {
       ...(options.config.model ? { model: options.config.model } : {}),
       maxDreamsPerDay: clamp(options.config.maxDreamsPerDay, DEFAULT_DREAM_CONFIG.maxDreamsPerDay ?? 5, 1, 100),
       maxTokensPerDream: clamp(options.config.maxTokensPerDream, DEFAULT_DREAM_CONFIG.maxTokensPerDream ?? 1024, 128, 8192),
+      screensaver: options.config.screensaver ?? DEFAULT_DREAM_CONFIG.screensaver ?? true,
     };
     this.onStateChange = options.onStateChange;
     this.onInsightsSaved = options.onInsightsSaved;
     this.now = options.now ?? (() => Date.now());
     this.dismissedFilePath = path.join(options.workspaceRoot, PROJECT_DIR_NAME, 'memory', DISMISSED_FILENAME);
+    this.tasteFilePath = path.join(options.workspaceRoot, PROJECT_DIR_NAME, 'memory', TASTE_FILENAME);
     this.lastActivityAt = this.now();
     this.dreamsTodayDate = getLocalDateKey(this.lastActivityAt);
     this.state = this.config.enabled ? 'armed' : 'disabled';
@@ -570,6 +727,7 @@ export class DreamEngine {
       dreamsToday: this.dreamsToday,
       maxDreamsPerDay: this.config.maxDreamsPerDay ?? DEFAULT_DREAM_CONFIG.maxDreamsPerDay ?? 5,
       unreviewedCount: this.config.enabled ? this.unreviewedCount : 0,
+      activeLenses: [...this.activeLenses],
     };
   }
 
@@ -606,6 +764,25 @@ export class DreamEngine {
       return;
     }
     if (this.config.enabled) this.arm();
+  }
+
+  recordUserSignal(signal: string): void {
+    if (this.disposed) return;
+    const normalized = signal.trim().replace(/\s+/g, ' ').slice(0, LIMITS.maxUserSignalLength);
+    if (!normalized) return;
+    pushBounded(this.userSignals, normalized, LIMITS.maxUserSignals);
+    this.userSignalVersion += 1;
+  }
+
+  async getTasteProfile(): Promise<DreamTasteProfile> {
+    const profile = await this.loadTasteProfile();
+    return {
+      likedTags: { ...profile.likedTags },
+      dislikedTags: { ...profile.dislikedTags },
+      actedCount: profile.actedCount,
+      keptCount: profile.keptCount,
+      dismissedCount: profile.dismissedCount,
+    };
   }
 
   setBusy(busy: boolean): void {
@@ -690,12 +867,24 @@ export class DreamEngine {
     return { expiredCount: expiredIds.length, expiredIds };
   }
 
+  async actOnDream(id: string): Promise<boolean> {
+    return this.mutateDreamEntry(id, async (target) => {
+      if (!this.opts.memoryManager.updateMemory) return false;
+      const tags = (target.tags ?? []).filter((tag) => tag !== 'dream');
+      if (!tags.includes(TAGS.promoted)) tags.push(TAGS.promoted);
+      await this.opts.memoryManager.updateMemory(target.id, target.content, this.config.scope, tags);
+      await this.recordTasteFeedback(target.tags ?? [], 'act');
+      return true;
+    });
+  }
+
   async keepDream(id: string): Promise<boolean> {
     return this.mutateDreamEntry(id, async (target) => {
       if (!this.opts.memoryManager.updateMemory) return false;
       const tags = (target.tags ?? []).filter((tag) => tag !== 'dream');
       if (!tags.includes(TAGS.promoted)) tags.push(TAGS.promoted);
       await this.opts.memoryManager.updateMemory(target.id, target.content, this.config.scope, tags);
+      await this.recordTasteFeedback(target.tags ?? [], 'keep');
       return true;
     });
   }
@@ -703,6 +892,7 @@ export class DreamEngine {
   async dismissDream(id: string): Promise<boolean> {
     return this.mutateDreamEntry(id, async (target) => {
       await this.recordDismissedFingerprint(target.content);
+      await this.recordTasteFeedback(target.tags ?? [], 'dismiss');
       if (this.opts.memoryManager.delete) await this.opts.memoryManager.delete(target.id, this.config.scope);
       return true;
     });
@@ -742,6 +932,7 @@ export class DreamEngine {
     this.onStateChange = undefined;
     this.onInsightsSaved = undefined;
     this.listeners.clear();
+    this.activeLenses = [];
     this.state = 'disabled';
   }
 
@@ -750,14 +941,17 @@ export class DreamEngine {
 
   private async startCycle(forced: boolean): Promise<DreamCycleSummary | null> {
     if (this.disposed) return null;
-    if (this.activeCycle) return this.activeCycle.completionPromise;
+    if (this.activeCycle) {
+      if (forced) this.activeCycle.forced = true;
+      return this.activeCycle.completionPromise;
+    }
     this.clearTimer();
 
     let resolveCompletion!: (summary: DreamCycleSummary) => void;
     const completionPromise = new Promise<DreamCycleSummary>((resolve) => { resolveCompletion = resolve; });
     const cycle: ActiveDreamCycle = {
       controller: new AbortController(), startedAt: new Date(this.now()).toISOString(), forced, focus: 'repository',
-      streamBuffer: '', ndjsonLineBuffer: '', persistedContents: new Set(), dismissedSet: new Set(),
+      lensStreamBuffers: new Map(), persistedContents: new Set(), dismissedSet: new Set(),
       savedIds: [], persistChain: Promise.resolve(), expectedScope: this.opts.memoryManager.getProjectMemoryScope?.(),
       interrupted: false, finalizePromise: null, completionPromise, resolveCompletion,
     };
@@ -842,6 +1036,92 @@ export class DreamEngine {
     } catch {
       // Non-writable or mock workspace root: keep in-memory fingerprint active
     }
+  }
+
+  private async loadTasteProfile(): Promise<DreamTasteProfile> {
+    if (this.tasteLoaded) return this.tasteProfile;
+    this.tasteLoaded = true;
+    try {
+      if (await fs.pathExists(this.tasteFilePath)) {
+        const raw: unknown = await fs.readJson(this.tasteFilePath);
+        this.tasteProfile = parseTasteProfile(raw);
+      }
+    } catch {
+      // Fall back to in-memory taste profile if disk read fails
+    }
+    return this.tasteProfile;
+  }
+
+  private async recordTasteFeedback(tags: string[], action: 'act' | 'keep' | 'dismiss'): Promise<void> {
+    await this.loadTasteProfile();
+    const meaningfulTags = extractTasteTags(tags);
+    if (action === 'act') {
+      this.tasteProfile.actedCount += 1;
+      for (const tag of meaningfulTags) {
+        this.tasteProfile.likedTags[tag] = (this.tasteProfile.likedTags[tag] ?? 0) + 2;
+      }
+      this.tasteProfile.likedTags = pruneTasteTagMap(this.tasteProfile.likedTags, LIMITS.maxTasteTags);
+    } else if (action === 'keep') {
+      this.tasteProfile.keptCount += 1;
+      for (const tag of meaningfulTags) {
+        this.tasteProfile.likedTags[tag] = (this.tasteProfile.likedTags[tag] ?? 0) + 1;
+      }
+      this.tasteProfile.likedTags = pruneTasteTagMap(this.tasteProfile.likedTags, LIMITS.maxTasteTags);
+    } else {
+      this.tasteProfile.dismissedCount += 1;
+      for (const tag of meaningfulTags) {
+        this.tasteProfile.dislikedTags[tag] = (this.tasteProfile.dislikedTags[tag] ?? 0) + 1;
+      }
+      this.tasteProfile.dislikedTags = pruneTasteTagMap(this.tasteProfile.dislikedTags, LIMITS.maxTasteTags);
+    }
+    try {
+      await fs.ensureDir(path.dirname(this.tasteFilePath));
+      await atomicWriteJson(this.tasteFilePath, this.tasteProfile);
+    } catch {
+      // Non-writable or mock workspace root: keep in-memory taste profile active
+    }
+  }
+
+  private async consolidateDreamMemories(): Promise<number> {
+    const { updateMemory, delete: deleteMemory } = this.opts.memoryManager;
+    if (!updateMemory || !deleteMemory) return 0;
+
+    const threshold = Math.max(LIMITS.minConsolidationThreshold, this.config.maxMemoriesPerDream * 3);
+    const entries = await this.opts.memoryManager.list(this.config.scope);
+    const unpromoted = entries.filter(isUnpromotedDreamEntry);
+    if (unpromoted.length <= threshold) return 0;
+
+    const sorted = unpromoted
+      .map((entry, idx) => ({ entry, idx, time: Date.parse(entry.createdAt) || 0 }))
+      .sort((a, b) => b.time - a.time || b.idx - a.idx);
+
+    const deletedIds = new Set<string>();
+    for (let i = 0; i < sorted.length; i += 1) {
+      const keeper = sorted[i].entry;
+      if (deletedIds.has(keeper.id)) continue;
+
+      const mergedTags = new Set<string>(keeper.tags ?? ['dream']);
+      const duplicatesToRemove: string[] = [];
+
+      for (let j = i + 1; j < sorted.length; j += 1) {
+        const candidate = sorted[j].entry;
+        if (deletedIds.has(candidate.id)) continue;
+        if (computeTokenJaccard(keeper.content, candidate.content) >= LIMITS.consolidationJaccardThreshold) {
+          for (const tag of candidate.tags ?? []) mergedTags.add(tag);
+          deletedIds.add(candidate.id);
+          duplicatesToRemove.push(candidate.id);
+        }
+      }
+
+      if (duplicatesToRemove.length > 0) {
+        await updateMemory(keeper.id, keeper.content, this.config.scope, [...mergedTags]);
+        for (const dupId of duplicatesToRemove) {
+          await deleteMemory(dupId, this.config.scope);
+        }
+      }
+    }
+
+    return deletedIds.size;
   }
 
   private async evaluateReviewableEntries(
@@ -953,35 +1233,25 @@ export class DreamEngine {
     });
   }
 
-  private processNdjsonBuffer(cycle: ActiveDreamCycle): void {
-    let idx = cycle.ndjsonLineBuffer.indexOf('\n');
-    while (idx !== -1) {
-      const line = cycle.ndjsonLineBuffer.slice(0, idx);
-      cycle.ndjsonLineBuffer = cycle.ndjsonLineBuffer.slice(idx + 1);
-      if (cycle.persistedContents.size < this.config.maxMemoriesPerDream) {
-        const insight = parseNdjsonInsightLine(line, cycle.headSha);
-        if (insight) this.enqueueInsightPersist(cycle, insight);
-      }
-      idx = cycle.ndjsonLineBuffer.indexOf('\n');
-    }
-  }
-
   private async enrichContext(
     rawContext: DreamContext,
     signal: AbortSignal,
   ): Promise<{ context: DreamContext; dismissed: string[] }> {
-    const [dismissed, existingDreamSummaries] = await Promise.all([
+    const [dismissed, existingDreamSummaries, loadedTaste] = await Promise.all([
       this.loadDismissedFingerprints(),
       rawContext.existingDreamSummaries
         ? Promise.resolve(rawContext.existingDreamSummaries)
         : this.listDreamMemories()
             .then((existing) => existing.slice(0, LIMITS.maxPromptExistingDreams).map((e) => e.content.trim().slice(0, 160)).filter(Boolean))
             .catch(() => [] as string[]),
+      rawContext.tasteProfile ? Promise.resolve(rawContext.tasteProfile) : this.loadTasteProfile(),
     ]);
     if (signal.aborted) throw createAbortError();
 
     const recentSessionErrors = rawContext.recentSessionErrors ?? this.opts.getRecentSessionErrors?.().slice(0, LIMITS.maxPromptErrors);
     const dismissedFingerprints = rawContext.dismissedFingerprints ?? dismissed.slice(-LIMITS.maxPromptDismissed);
+    const userSignals = rawContext.userSignals ?? (this.userSignals.length > 0 ? [...this.userSignals] : undefined);
+    const hasTaste = Object.keys(loadedTaste.likedTags).length > 0 || Object.keys(loadedTaste.dislikedTags).length > 0;
 
     return {
       context: {
@@ -989,9 +1259,58 @@ export class DreamEngine {
         ...(recentSessionErrors?.length ? { recentSessionErrors } : {}),
         ...(existingDreamSummaries.length ? { existingDreamSummaries } : {}),
         ...(dismissedFingerprints.length ? { dismissedFingerprints } : {}),
+        ...(userSignals?.length ? { userSignals } : {}),
+        ...(hasTaste ? { tasteProfile: loadedTaste } : {}),
       },
       dismissed: [...new Set([...dismissed, ...dismissedFingerprints.map(normalizeInsightFingerprint)])],
     };
+  }
+
+  private async runLens(
+    cycle: ActiveDreamCycle,
+    lens: DreamLensId,
+    context: DreamContext,
+    llmClient: DreamLLMClient,
+  ): Promise<DreamInsight[]> {
+    let streamBuffer = '';
+    let ndjsonLineBuffer = '';
+    const flushLines = (): void => {
+      let idx = ndjsonLineBuffer.indexOf('\n');
+      while (idx !== -1) {
+        const line = ndjsonLineBuffer.slice(0, idx);
+        ndjsonLineBuffer = ndjsonLineBuffer.slice(idx + 1);
+        if (cycle.persistedContents.size < this.config.maxMemoriesPerDream) {
+          const insight = parseNdjsonInsightLine(line, cycle.headSha);
+          if (insight) this.enqueueInsightPersist(cycle, insight);
+        }
+        idx = ndjsonLineBuffer.indexOf('\n');
+      }
+    };
+
+    const response = await raceWithAbort(
+      llmClient.complete({
+        messages: buildLensPrompt(lens, context, this.config.maxMemoriesPerDream),
+        ...(this.config.model ? { model: this.config.model } : {}),
+        temperature: 0.2,
+        maxTokens: this.config.maxTokensPerDream ?? DEFAULT_DREAM_CONFIG.maxTokensPerDream ?? 1024,
+        signal: cycle.controller.signal,
+        onDelta: (delta) => {
+          if (delta.type === 'content' && !cycle.controller.signal.aborted && !this.disposed) {
+            streamBuffer += delta.text;
+            ndjsonLineBuffer += delta.text;
+            cycle.lensStreamBuffers.set(lens, streamBuffer);
+            flushLines();
+          }
+        },
+      }),
+      cycle.controller.signal,
+    );
+
+    return parseDreamInsights(
+      response.content || streamBuffer,
+      this.config.maxMemoriesPerDream,
+      cycle.headSha,
+    );
   }
 
   private async runCycle(cycle: ActiveDreamCycle): Promise<void> {
@@ -1008,13 +1327,14 @@ export class DreamEngine {
       cycle.headSha = context.headSha;
       for (const fp of dismissed) cycle.dismissedSet.add(fp);
 
-      const fingerprint = computeDreamContextFingerprint(context);
+      const fingerprint = computeDreamContextFingerprint(context, this.userSignalVersion);
       cycle.fingerprint = fingerprint;
 
       if (!cycle.forced && (!hasDreamSignal(context) || (this.lastDreamFingerprint !== null && fingerprint === this.lastDreamFingerprint))) {
         const summary = this.buildSummary(cycle, false, []);
         if (this.activeCycle === cycle) this.activeCycle = null;
         if (!this.disposed) {
+          this.activeLenses = [];
           this.lastDream = summary;
           this.clearTimer();
           this.transitionTo(this.config.enabled ? 'cooldown' : 'disabled');
@@ -1023,33 +1343,32 @@ export class DreamEngine {
         return;
       }
 
+      const lenses = selectActiveLenses(context, cycle.forced);
+      this.activeLenses = [...lenses];
       this.transitionTo('reflecting');
+
       const llmClient = this.opts.resolveLlm?.(this.config) ?? this.opts.llm;
-      const response = await raceWithAbort(
-        llmClient.complete({
-          messages: buildReflectionPrompt(context, this.config.maxMemoriesPerDream),
-          ...(this.config.model ? { model: this.config.model } : {}),
-          temperature: 0.2,
-          maxTokens: this.config.maxTokensPerDream ?? DEFAULT_DREAM_CONFIG.maxTokensPerDream ?? 1024,
-          signal: cycle.controller.signal,
-          onDelta: (delta) => {
-            if (delta.type === 'content' && !cycle.controller.signal.aborted && !this.disposed) {
-              cycle.streamBuffer += delta.text;
-              cycle.ndjsonLineBuffer += delta.text;
-              this.processNdjsonBuffer(cycle);
-            }
-          },
-        }),
-        cycle.controller.signal,
+      const results = await Promise.allSettled(
+        lenses.map((lens) => this.runLens(cycle, lens, context, llmClient)),
       );
       if (this.isCycleStopped(cycle)) return;
 
-      const parsedInsights = parseDreamInsights(
-        response.content || cycle.streamBuffer,
-        this.config.maxMemoriesPerDream,
-        cycle.headSha,
-      );
-      await this.finalizeCycle(cycle, { interrupted: false, parsedInsights });
+      const parsedInsights: DreamInsight[] = [];
+      const errors: string[] = [];
+      for (const result of results) {
+        if (result.status === 'fulfilled') {
+          parsedInsights.push(...result.value);
+        } else if (!isAbortError(result.reason)) {
+          errors.push(result.reason instanceof Error ? result.reason.message : String(result.reason));
+        }
+      }
+
+      const allFailed = results.length > 0 && errors.length === results.length;
+      await this.finalizeCycle(cycle, {
+        interrupted: false,
+        parsedInsights,
+        ...(allFailed ? { error: errors[0] } : {}),
+      });
     } catch (error) {
       if (this.isCycleStopped(cycle) || isAbortError(error)) {
         if (!this.disposed && !cycle.finalizePromise) await this.finalizeCycle(cycle, { interrupted: true });
@@ -1067,28 +1386,41 @@ export class DreamEngine {
 
     const finalize = async (): Promise<DreamCycleSummary> => {
       const remaining = outcome.parsedInsights
-        ?? parseDreamInsights(cycle.streamBuffer, this.config.maxMemoriesPerDream, cycle.headSha);
+        ?? [...cycle.lensStreamBuffers.values()].flatMap((buf) =>
+          parseDreamInsights(buf, this.config.maxMemoriesPerDream, cycle.headSha),
+        );
       for (const insight of remaining) this.enqueueInsightPersist(cycle, insight);
       if (cycle.persistedContents.size > 0 && !this.disposed) this.transitionTo('saving');
       await cycle.persistChain;
 
+      const wasInterrupted = outcome.interrupted || cycle.interrupted;
+      let consolidatedCount = 0;
+      if (!wasInterrupted && !this.disposed) {
+        try {
+          consolidatedCount = await this.consolidateDreamMemories();
+        } catch {
+          // Best-effort sleep consolidation must not fail dream completion
+        }
+      }
+
       const savedIds = [...cycle.savedIds];
       const summary = this.buildSummary(
         cycle,
-        outcome.interrupted || cycle.interrupted,
+        wasInterrupted,
         savedIds,
         outcome.error ?? cycle.persistError,
       );
       if (this.activeCycle === cycle) this.activeCycle = null;
 
       if (!this.disposed) {
+        this.activeLenses = [];
         this.syncDailyCounter();
         if (!summary.interrupted && !summary.error) {
           this.dreamsToday += 1;
           if (cycle.fingerprint !== undefined) this.lastDreamFingerprint = cycle.fingerprint;
         }
         this.totalSavedInSession += savedIds.length;
-        this.unreviewedCount += savedIds.length;
+        this.unreviewedCount = Math.max(0, this.unreviewedCount + savedIds.length - consolidatedCount);
         this.lastDream = summary;
 
         if (!this.config.enabled) this.transitionTo('disabled');

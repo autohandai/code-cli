@@ -130,6 +130,12 @@ describe('dream config validation and loading', () => {
         dream: {
           maxDreamsPerDay: 100,
           maxTokensPerDream: 4096,
+          screensaver: true,
+        },
+      },
+      {
+        dream: {
+          screensaver: false,
         },
       },
     ];
@@ -204,6 +210,15 @@ describe('dream config validation and loading', () => {
     }
   });
 
+  it('rejects non-boolean dream.screensaver values', () => {
+    for (const invalidScreensaver of ['true', 'false', 1, 0, null, {}]) {
+      const cfg = { dream: { screensaver: invalidScreensaver } } as unknown as AutohandConfig;
+      expect(() => validateConfig(cfg, '/tmp/config.json')).toThrow(
+        /dream\.screensaver must be boolean/,
+      );
+    }
+  });
+
   it('loads valid dream config and merges workspace settings.local.json overrides via loadConfig', async () => {
     const root = await createTempDir();
     const configPath = path.join(root, 'config.json');
@@ -222,6 +237,7 @@ describe('dream config validation and loading', () => {
         model: 'qwen2.5-coder:7b',
         maxDreamsPerDay: 5,
         maxTokensPerDream: 1024,
+        screensaver: true,
       },
     });
 
@@ -231,6 +247,7 @@ describe('dream config validation and loading', () => {
         scope: 'user',
         maxDreamsPerDay: 10,
         maxTokensPerDream: 2048,
+        screensaver: false,
       },
     });
 
@@ -248,6 +265,7 @@ describe('dream config validation and loading', () => {
       model: 'qwen2.5-coder:7b',
       maxDreamsPerDay: 10,
       maxTokensPerDream: 2048,
+      screensaver: false,
     });
     expect(loaded.workspaceOverlay?.fields?.dream?.values.idleTimeoutMinutes).toEqual({
       base: 10,

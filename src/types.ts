@@ -1089,6 +1089,7 @@ export interface DreamSettings {
   model?: string;
   maxDreamsPerDay?: number;
   maxTokensPerDream?: number;
+  screensaver?: boolean;
 }
 
 export interface AutohandConfig {

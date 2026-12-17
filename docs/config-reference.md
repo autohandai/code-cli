@@ -2873,7 +2873,8 @@ Control idle background reflection (`/dream`), which distills durable insights f
     "provider": "ollama",
     "model": "qwen2.5-coder:7b",
     "maxDreamsPerDay": 5,
-    "maxTokensPerDream": 1024
+    "maxTokensPerDream": 1024,
+    "screensaver": true
   }
 }
 ```
@@ -2888,6 +2889,9 @@ Control idle background reflection (`/dream`), which distills durable insights f
 | `model`               | `string`  | —           | Dedicated fast/cheap/local model for idle dreaming (non-empty string)              |
 | `maxDreamsPerDay`     | `number`  | `5`         | Maximum dream cycles allowed per day (integer `1`–`100`)                           |
 | `maxTokensPerDream`   | `number`  | `1024`      | Maximum completion tokens per dream cycle (integer `128`–`4096`)                   |
+| `screensaver`         | `boolean` | `true`      | Show the ambient dream screensaver above the composer while idle dreaming is active |
+
+Dream v3 runs parallel reflection lenses, learns project preferences from review actions and user correction signals (`.dream-taste.json`), and consolidates overlapping or stale dream memories automatically. See [Dream documentation](./dream.md) for details.
 
 ### CLI Flags
 
