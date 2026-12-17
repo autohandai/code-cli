@@ -43,6 +43,7 @@ import { TeamPanel } from './TeamPanel.js';
 import { SwarmPanel } from './SwarmPanel.js';
 import { DreamReviewPanel } from './DreamReviewPanel.js';
 import { DreamScreensaver } from './DreamScreensaver.js';
+import { SelectionContextMenu, type SelectionContextAction } from './SelectionContextMenu.js';
 import { AgentRunsPanel } from './AgentRunsPanel.js';
 import type { AgentRunsSnapshot, AgentRunSource } from '../../core/agents/AgentRunStore.js';
 import type { Lane } from '../../core/lanes/LaneManager.js';
@@ -347,6 +348,7 @@ export interface AgentUIProps {
   onDreamReviewKeep?: (entry: DreamReviewEntry) => void;
   onDreamReviewDismiss?: (entry: DreamReviewEntry) => void;
   onCloseDreamReview?: () => void;
+  onSelectionAction?: (action: SelectionContextAction) => void;
   onUserActivity?: () => void;
   onCloseAgentRunsPanel?: () => void;
   onCancelAgentRun?: (id: string) => void | Promise<unknown>;
@@ -1106,6 +1108,7 @@ export function AgentUI({
   onDreamReviewKeep,
   onDreamReviewDismiss,
   onCloseDreamReview,
+  onSelectionAction,
   onUserActivity,
   onCloseAgentRunsPanel,
   onCancelAgentRun,
@@ -1151,10 +1154,21 @@ export function AgentUI({
   }, [fullScreenOwnsMouse, stdout]);
   const fullScreenKeys = useRef(false);
   const transcriptDragRef = useRef(false);
+  const lastDragPosRef = useRef<{ viewRow: number; column: number } | null>(null);
+  const dragScrollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const stopDragAutoScroll = useCallback(() => {
+    if (dragScrollTimerRef.current !== null) {
+      clearInterval(dragScrollTimerRef.current);
+      dragScrollTimerRef.current = null;
+    }
+  }, []);
+  useEffect(() => stopDragAutoScroll, [stopDragAutoScroll]);
+  const [selectionMenuText, setSelectionMenuText] = useState<string | null>(null);
+  const selectionMenuOpen = selectionMenuText !== null;
   const teamViewVisible = state.teamPanelVisible && Boolean(state.teamActivity?.team);
   const swarmViewVisible = Boolean(state.swarmPanelVisible && state.swarmActivity?.active);
   const dreamReviewOpen = Boolean(state.dreamReviewVisible);
-  fullScreenKeys.current = Boolean(fullScreenTranscript) && !state.agentRunsPanelVisible && !teamViewVisible && !swarmViewVisible && !dreamReviewOpen;
+  fullScreenKeys.current = Boolean(fullScreenTranscript) && !state.agentRunsPanelVisible && !teamViewVisible && !swarmViewVisible && !dreamReviewOpen && !selectionMenuOpen;
   const { colors } = useTheme();
   const { t } = useTranslation();
   const slashCommands = state.runtimeSlashCommands ?? slashCommandProps;
@@ -2081,19 +2095,84 @@ export function AgentUI({
    * acts on the rows of an entry that has details to show (a running command,
    * a finished tool result, open details); any other transcript cell is inert.
    */
+  const handleSelectionContextAction = useCallback((action: SelectionContextAction) => {
+    setSelectionMenuText(null);
+    if (action.type === 'copy') {
+      copyToClipboard(action.text, { write: data => stdout.write(data) });
+      return;
+    }
+    if (action.type === 'quote') {
+      const quoted = action.text
+        .split(/\r?\n/)
+        .map(line => `> ${line}`)
+        .join('\n');
+      const existing = textBufferRef.current.getText();
+      const nextText = existing.trim().length > 0
+        ? `${existing}\n\n${quoted}\n\n`
+        : `${quoted}\n\n`;
+      textBufferRef.current.setText(nextText);
+      syncInputFromBuffer();
+      fullScreenTranscript?.clearSelection();
+      redrawFullScreen(v => v + 1);
+      return;
+    }
+    fullScreenTranscript?.clearSelection();
+    redrawFullScreen(v => v + 1);
+    onSelectionAction?.(action);
+  }, [fullScreenTranscript, onSelectionAction, stdout, syncInputFromBuffer]);
+
   const handleTranscriptPointer = useCallback((mouse: SgrMouseInput): boolean => {
-    if (!fullScreenTranscript || mouse.button !== 'left' || mouse.action === 'wheel') return false;
+    if (!fullScreenTranscript || mouse.action === 'wheel') return false;
+    if (mouse.button === 'right' && mouse.action === 'press') {
+      const selected = fullScreenTranscript.getSelectedText();
+      if (!selected) return false;
+      stopDragAutoScroll();
+      transcriptDragRef.current = false;
+      lastDragPosRef.current = null;
+      setSelectionMenuText(selected);
+      return true;
+    }
+    if (mouse.button !== 'left') return false;
     const viewRow = mouse.row - 1 - FULL_SCREEN_HEADER_ROWS;
     const column = Math.max(0, mouse.column - 1 - FULL_SCREEN_GUTTER);
     if (mouse.action === 'press') {
       if (!fullScreenTranscript.isBodyRow(viewRow)) return false;
+      stopDragAutoScroll();
       transcriptDragRef.current = true;
+      lastDragPosRef.current = { viewRow, column };
       fullScreenTranscript.beginSelection(viewRow, column);
       return true;
     }
     if (!transcriptDragRef.current) return false;
+    lastDragPosRef.current = { viewRow, column };
     fullScreenTranscript.extendSelection(viewRow, column);
-    if (mouse.action === 'drag') return true;
+    if (mouse.action === 'drag') {
+      const step = fullScreenTranscript.edgeScrollStep(viewRow);
+      if (step !== 0) {
+        if (dragScrollTimerRef.current === null) {
+          dragScrollTimerRef.current = setInterval(() => {
+            const pos = lastDragPosRef.current;
+            if (!pos || !transcriptDragRef.current) {
+              stopDragAutoScroll();
+              return;
+            }
+            const nextStep = fullScreenTranscript.edgeScrollStep(pos.viewRow);
+            if (nextStep === 0) {
+              stopDragAutoScroll();
+              return;
+            }
+            if (fullScreenTranscript.scrollAndExtendSelection(nextStep, pos.viewRow, pos.column)) {
+              redrawFullScreen(value => value + 1);
+            }
+          }, 60);
+        }
+      } else {
+        stopDragAutoScroll();
+      }
+      return true;
+    }
+    stopDragAutoScroll();
+    lastDragPosRef.current = null;
     transcriptDragRef.current = false;
     const text = fullScreenTranscript.endSelection();
     if (text) {
@@ -2110,7 +2189,7 @@ export function AgentUI({
     if (liveCommandsRef.current.some(command => command.id === detailsId)) onToggleLiveCommandExpandedRef.current?.(detailsId);
     else onToggleToolOutputExpandedRef.current?.(detailsId);
     return true;
-  }, [fullScreenTranscript, stdout]);
+  }, [fullScreenTranscript, stdout, stopDragAutoScroll]);
 
   const handleInput = useCallback((char: string, rawKey: InkKey) => {
     // Ink leaves xterm modifyOtherKeys Enter as an unparsed escape fragment.
@@ -2144,7 +2223,12 @@ export function AgentUI({
       if (mouseInput) {
         if (mouseInput.action === 'wheel') {
           if (fullScreenTranscript) {
-            fullScreenTranscript.scroll(mouseInput.button === 'wheel-up' ? -3 : 3);
+            const delta = mouseInput.button === 'wheel-up' ? -3 : 3;
+            if (transcriptDragRef.current && lastDragPosRef.current) {
+              fullScreenTranscript.scrollAndExtendSelection(delta, lastDragPosRef.current.viewRow, lastDragPosRef.current.column);
+            } else {
+              fullScreenTranscript.scroll(delta);
+            }
             redrawFullScreen(value => value + 1);
             return;
           }
@@ -3123,17 +3207,17 @@ export function AgentUI({
   }, []);
 
   const handlePaste = useCallback((pastedText: string) => {
-    if (state.agentRunsPanelVisible || teamViewVisible || swarmViewVisible || dreamReviewOpen || (isWorkingRef.current && !enableQueueInputRef.current)) {
+    if (state.agentRunsPanelVisible || teamViewVisible || swarmViewVisible || dreamReviewOpen || selectionMenuOpen || (isWorkingRef.current && !enableQueueInputRef.current)) {
       return;
     }
     insertPastedText(pastedText);
-  }, [insertPastedText, state.agentRunsPanelVisible, teamViewVisible, swarmViewVisible, dreamReviewOpen]);
+  }, [insertPastedText, state.agentRunsPanelVisible, teamViewVisible, swarmViewVisible, dreamReviewOpen, selectionMenuOpen]);
 
   // Ink owns bracketed-paste framing at the stdin parser boundary. Its paste
   // channel buffers split protocol markers and keeps pasted bytes out of
   // useInput, so the composer receives the complete payload exactly once.
   usePaste(handlePaste);
-  useInput(stableHandleInput, { isActive: !state.agentRunsPanelVisible && !teamViewVisible && !swarmViewVisible && !dreamReviewOpen });
+  useInput(stableHandleInput, { isActive: !state.agentRunsPanelVisible && !teamViewVisible && !swarmViewVisible && !dreamReviewOpen && !selectionMenuOpen });
 
   // Memoize tool outputs to prevent unnecessary re-renders
   // Static items use the entry id as key and never re-render
@@ -3331,6 +3415,7 @@ export function AgentUI({
     && !teamViewVisible
     && !swarmViewVisible
     && !dreamReviewOpen
+    && !selectionMenuOpen
   );
   const bottom = state.agentRunsPanelVisible ? (
         <AgentRunsPanel
@@ -3370,6 +3455,15 @@ export function AgentUI({
           onCtrlC={onCtrlC}
           terminalRows={windowSize.rows}
           terminalColumns={panelColumns}
+        />
+      ) : selectionMenuText !== null ? (
+        <SelectionContextMenu
+          selectedText={selectionMenuText}
+          interactive={true}
+          terminalColumns={panelColumns}
+          onAction={handleSelectionContextAction}
+          onClose={() => setSelectionMenuText(null)}
+          onCtrlC={onCtrlC}
         />
       ) : <FixedBottom
         axo={state.axo}

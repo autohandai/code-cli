@@ -53,7 +53,10 @@ import {
   swarmWorkerNameFromLaneId,
   swarmWorkerToLaneView,
 } from '../swarm/SwarmLanesBridge.js';
+import { syncSwarmTools } from '../swarm/swarmTool.js';
 import type { SwarmSnapshot } from '../swarm/types.js';
+import type { SelectionContextAction } from '../../ui/ink/SelectionContextMenu.js';
+import { launchParallelAutohandSession } from '../../utils/parallelSessionLauncher.js';
 
 export interface AgentUIRuntimeHost {
   [key: string]: any;
@@ -304,6 +307,112 @@ export function syncCombinedLanes(host: AgentUIRuntimeHost): void {
   }
 }
 
+export async function handleSelectionContextAction(
+  host: AgentUIRuntimeHost,
+  action: SelectionContextAction,
+): Promise<void> {
+  const snippet = action.text.trim();
+  if (!snippet) return;
+
+  try {
+    if (action.type === 'open-lane') {
+      const question = action.question?.trim() || 'Explain and discuss this excerpt from our session:';
+      const prompt = `${question}\n\n\`\`\`\n${snippet}\n\`\`\``;
+      const laneName = `discuss-${Date.now().toString(36).slice(-4)}`;
+      const laneRequest = {
+        agent_name: 'researcher',
+        task: prompt,
+        lane_name: laneName,
+        lane_description: question.slice(0, 80),
+        research_only: true,
+      };
+
+      if (host.laneRuntime?.accepts?.(laneRequest)) {
+        const outcome = host.laneRuntime.open(laneRequest);
+        if (outcome?.success) {
+          host.viewedSwarmWorkerName = null;
+          host.laneRuntime.view(laneName);
+          syncCombinedLanes(host);
+          host.inkRenderer?.addNotification?.(`Opened lane "${laneName}" on selection`, { placement: 'transcript' });
+          return;
+        }
+      }
+
+      if (host.swarmManager) {
+        if (!host.swarmManager.isActive?.()) {
+          host.swarmManager.start('Selection discussion');
+          if (host.toolManager) {
+            syncSwarmTools(host.toolManager, true);
+          }
+        }
+        const result = await host.swarmManager.executeAction(
+          { action: 'add', name: laneName, brief: prompt, workspace: 'inherit' },
+          'coordinator',
+        );
+        if (result?.ok) {
+          host.viewedSwarmWorkerName = laneName;
+          host.laneRuntime?.view?.(null);
+          syncCombinedLanes(host);
+          host.inkRenderer?.addNotification?.(`Opened discussion lane "${laneName}" on selection`, { placement: 'transcript' });
+          return;
+        }
+        host.inkRenderer?.addNotification?.(result?.summary ?? 'Could not open discussion lane');
+        return;
+      }
+
+      host.inkRenderer?.addNotification?.('Lanes are not available in this session');
+      return;
+    }
+
+    if (action.type === 'spawn-swarm') {
+      if (!host.swarmManager) {
+        host.inkRenderer?.addNotification?.('Swarm is not available in this session');
+        return;
+      }
+      if (!host.swarmManager.isActive?.()) {
+        host.swarmManager.start('Selection task');
+        if (host.toolManager) {
+          syncSwarmTools(host.toolManager, true);
+        }
+      }
+      const workerName = `sel-${Date.now().toString(36).slice(-4)}`;
+      const brief = `Investigate and work on the following excerpt selected by the user:\n\n\`\`\`\n${snippet}\n\`\`\``;
+      const result = await host.swarmManager.executeAction(
+        { action: 'add', name: workerName, brief, workspace: 'inherit' },
+        'coordinator',
+      );
+      syncCombinedLanes(host);
+      host.inkRenderer?.addNotification?.(
+        result?.ok ? `Spawned Swarm worker @${workerName} on selection` : (result?.summary ?? 'Failed to spawn Swarm worker'),
+        { placement: 'transcript' },
+      );
+      return;
+    }
+
+    if (action.type === 'parallel-session') {
+      const workspaceRoot = host.runtime?.workspaceRoot ?? process.cwd();
+      const result = await launchParallelAutohandSession({
+        workspaceRoot,
+        selectedText: snippet,
+      });
+      host.inkRenderer?.addNotification?.(result.summary, { placement: 'transcript' });
+      return;
+    }
+
+    if (action.type === 'save-memory') {
+      if (!host.memoryManager?.store) {
+        host.inkRenderer?.addNotification?.('Memory manager is not available');
+        return;
+      }
+      await host.memoryManager.store(snippet, 'project', ['selection'], 'selection');
+      host.inkRenderer?.addNotification?.('Saved selected excerpt to project memory', { placement: 'transcript' });
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    host.inkRenderer?.addNotification?.(`Selection action failed: ${message}`);
+  }
+}
+
 export function initializeAgentUIManager(host: AgentUIRuntimeHost): void {
     if (host.ui) {
       return; // Already initialized
@@ -515,6 +624,9 @@ export function initializeAgentUIManager(host: AgentUIRuntimeHost): void {
         },
         onCloseDreamReview: () => {
           host.inkRenderer?.closeDreamReview?.();
+        },
+        onSelectionAction: (action: SelectionContextAction) => {
+          void handleSelectionContextAction(host, action);
         },
         onUserActivity: () => {
           host.dreamEngine?.recordUserActivity?.();

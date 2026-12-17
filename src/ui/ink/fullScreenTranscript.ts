@@ -469,13 +469,10 @@ export class FullScreenTranscript {
     return this.selectionRange() !== null;
   }
 
-  /** Finish the drag. Returns the selected plain text, or null when the pointer never moved (a click). */
-  endSelection(): string | null {
+  /** Returns the currently selected plain text without clearing or mutating selection state. */
+  getSelectedText(): string | null {
     const range = this.selectionRange();
-    if (!range) {
-      this.selection = null;
-      return null;
-    }
+    if (!range) return null;
     const [start, end] = range;
     const lines: string[] = [];
     for (let line = start.line; line <= end.line; line++) {
@@ -484,8 +481,58 @@ export class FullScreenTranscript {
       lines.push(sliceCells(this.plainLine(line), from, to).trimEnd());
     }
     const text = lines.join('\n').replace(/\n+$/u, '');
-    this.copiedSelection = text.length > 0;
     return text || null;
+  }
+
+  /**
+   * Computes how many rows to auto-scroll per tick when dragging past the top or bottom edge
+   * of the transcript viewport. Returns 0 when inside the body.
+   */
+  edgeScrollStep(viewRow: number): number {
+    if (this.height <= 0) return 0;
+    if (viewRow < 0) {
+      const overshoot = -viewRow;
+      return -Math.min(6, Math.max(1, Math.ceil(overshoot / 2)));
+    }
+    if (viewRow >= this.height) {
+      const overshoot = viewRow - this.height + 1;
+      return Math.min(6, Math.max(1, Math.ceil(overshoot / 2)));
+    }
+    return 0;
+  }
+
+  /**
+   * Scrolls the transcript by `deltaRows` and extends the active selection focus to the
+   * clamped viewport coordinate, keeping anchor pinned in history. Returns true if either
+   * the viewport offset or the selection focus changed.
+   */
+  scrollAndExtendSelection(deltaRows: number, viewRow: number, column: number): boolean {
+    if (!this.selection || deltaRows === 0) return false;
+    const prevOffset = this.offset;
+    const prevFocus = this.selection.focus;
+    this.scroll(deltaRows);
+    const view = this.view(this.height);
+    const clampedRow = Math.max(0, Math.min(Math.max(0, this.height - 1), viewRow));
+    const total = view.total;
+    const nextFocus: SelectionPoint = {
+      line: total > 0 ? Math.max(0, Math.min(total - 1, view.start + clampedRow)) : 0,
+      column: Math.max(0, column),
+    };
+    this.selection.focus = nextFocus;
+    return this.offset !== prevOffset
+      || nextFocus.line !== prevFocus.line
+      || nextFocus.column !== prevFocus.column;
+  }
+
+  /** Finish the drag. Returns the selected plain text, or null when the pointer never moved (a click). */
+  endSelection(): string | null {
+    const text = this.getSelectedText();
+    if (!text) {
+      this.selection = null;
+      return null;
+    }
+    this.copiedSelection = true;
+    return text;
   }
 
   clearSelection(): void {

@@ -61,6 +61,7 @@ import type { InteractionMode } from '../../core/agent/InteractionModeController
 import type { TeamActivitySnapshot } from '../../core/teams/types.js';
 import type { SwarmSnapshot } from '../../core/swarm/types.js';
 import type { DreamReviewEntry } from '../../core/dream/types.js';
+import type { SelectionContextAction } from './SelectionContextMenu.js';
 import type { AgentRunsSnapshot, AgentRunSource } from '../../core/agents/AgentRunStore.js';
 import type { Lane } from '../../core/lanes/LaneManager.js';
 import type { LaneViewState } from '../../core/lanes/laneRuntime.js';
@@ -148,6 +149,7 @@ export interface InkRendererOptions {
   onDreamReviewKeep?: (entry: DreamReviewEntry) => void;
   onDreamReviewDismiss?: (entry: DreamReviewEntry) => void;
   onCloseDreamReview?: () => void;
+  onSelectionAction?: (action: SelectionContextAction) => void;
   onUserActivity?: () => void;
   onCancelAgentRun?: (id: string) => void | Promise<unknown>;
   onMessageAgentRun?: (id: string, text: string) => Promise<boolean>;
@@ -309,6 +311,7 @@ interface AgentUIWrapperProps {
   onDreamReviewKeep?: (entry: DreamReviewEntry) => void;
   onDreamReviewDismiss?: (entry: DreamReviewEntry) => void;
   onCloseDreamReview: () => void;
+  onSelectionAction?: (action: SelectionContextAction) => void;
   onUserActivity?: () => void;
   onAxoCommand: (command: AxoCommand) => void;
   onAxoGone: () => void;
@@ -366,6 +369,7 @@ const AgentUIWrapper = forwardRef<AgentUIWrapperHandle, AgentUIWrapperProps>(
       onDreamReviewKeep,
       onDreamReviewDismiss,
       onCloseDreamReview,
+      onSelectionAction,
       onUserActivity,
       onAxoCommand,
       onAxoGone,
@@ -444,6 +448,7 @@ const AgentUIWrapper = forwardRef<AgentUIWrapperHandle, AgentUIWrapperProps>(
         onDreamReviewKeep={onDreamReviewKeep}
         onDreamReviewDismiss={onDreamReviewDismiss}
         onCloseDreamReview={onCloseDreamReview}
+        onSelectionAction={onSelectionAction}
         onUserActivity={onUserActivity}
         onAxoCommand={onAxoCommand}
         onAxoGone={onAxoGone}
@@ -745,6 +750,7 @@ export class InkRenderer {
             onDreamReviewKeep={this.options.onDreamReviewKeep}
             onDreamReviewDismiss={this.options.onDreamReviewDismiss}
             onCloseDreamReview={this.options.onCloseDreamReview ?? (() => this.closeDreamReview())}
+            onSelectionAction={this.options.onSelectionAction}
             onUserActivity={this.options.onUserActivity}
             onAxoCommand={(command) => this.handleAxoCommand(command)}
             onAxoGone={() => this.sendAxoHome()}

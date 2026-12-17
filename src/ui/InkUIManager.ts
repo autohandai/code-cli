@@ -19,6 +19,7 @@ import type { GoalEditRequest } from './ink/GoalPanel.js';
 import type { InteractionMode } from '../core/agent/InteractionModeController.js';
 import type { SwarmSnapshot } from '../core/swarm/types.js';
 import type { DreamReviewEntry } from '../core/dream/types.js';
+import type { SelectionContextAction } from './ink/SelectionContextMenu.js';
 import type { TaskListPosition } from '../types.js';
 
 export interface InkUIManagerOptions {
@@ -62,6 +63,7 @@ export interface InkUIManagerOptions {
   onDreamReviewKeep?: (entry: DreamReviewEntry) => void;
   onDreamReviewDismiss?: (entry: DreamReviewEntry) => void;
   onCloseDreamReview?: () => void;
+  onSelectionAction?: (action: SelectionContextAction) => void;
   onUserActivity?: () => void;
   onCancelAgentRun?: (id: string) => void | Promise<unknown>;
   onMessageAgentRun?: (id: string, text: string) => Promise<boolean>;

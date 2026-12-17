@@ -116,8 +116,8 @@ export function FullScreenFrame({ model, messages, footer, workspaceRoot, rows, 
   const transcriptRows = view.rows.slice(0, bodyHeight);
   while (transcriptRows.length < bodyHeight) transcriptRows.push({ text: ' ' });
   const hint = model.copiedSelection && model.searchQuery === null
-    ? 'Copied selection'
-    : model.hasSelection && model.searchQuery === null ? 'Ctrl+C to copy'
+    ? 'Copied selection · Right-click for actions · Esc clear'
+    : model.hasSelection && model.searchQuery === null ? 'Ctrl+C to copy · Right-click for actions'
     : model.searchQuery !== null
     ? `Find: ${model.searchQuery} · Enter next · Shift+Enter previous · Esc close${model.searchMatched ? '' : ' · No match'}`
     : view.following ? ' ' : `${view.newActivity ? 'New activity · ' : ''}↓ Back to bottom · Ctrl+End${detailsId ? '' : ' / Esc'}`;
