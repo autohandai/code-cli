@@ -19,7 +19,7 @@ import type { List, ListItem, Nodes, PhrasingContent, Root, RootContent, Table }
 import remarkGfm from 'remark-gfm';
 import remarkParse from 'remark-parse';
 import stringWidth from 'string-width';
-import terminalLink from 'terminal-link';
+import { formatTerminalLink, supportsTerminalHyperlinks } from './terminalLinks.js';
 import { unified } from 'unified';
 import wrapAnsi from 'wrap-ansi';
 import { renderTerminalMarkdown } from '../core/immediateCommandRouter.js';
@@ -130,7 +130,7 @@ function renderLink(label: string, destination: string, ctx: RenderContext): str
   const text = ctx.styles.underline(ctx.styles.token('mdLink', label));
   const target = linkTarget(destination);
   if (ctx.hyperlinks && target) {
-    return terminalLink(text, target, { fallback: () => `${text} (${destination})` });
+    return formatTerminalLink(target, text, true);
   }
   return label === destination || label === destination.replace(/^mailto:/, '')
     ? text
@@ -372,7 +372,7 @@ export function renderMarkdownForTerminal(markdown: string, options: TerminalMar
     source,
     styles: createStyles(options.color ?? chalk.level > 0),
     width: Number.isFinite(requestedWidth) ? Math.max(1, Math.floor(requestedWidth)) : 80,
-    hyperlinks: options.hyperlinks !== false && terminalLink.isSupported,
+    hyperlinks: options.hyperlinks !== false && supportsTerminalHyperlinks(),
     definitions: collectDefinitions(tree),
   };
   const lines = renderBlocks(tree.children, ctx);

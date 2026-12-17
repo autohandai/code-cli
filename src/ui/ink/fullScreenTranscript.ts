@@ -7,6 +7,7 @@ import stripAnsi from 'strip-ansi';
 import stringWidth from 'string-width';
 import wrapAnsi from 'wrap-ansi';
 import type { ChatLogMessage } from '../../session/chatLog.js';
+import { linkifyTerminalUrls } from '../terminalLinks.js';
 import { formatAssistantMarkdown } from '../terminalMarkdown.js';
 import { detailsHint, hasToolDisplayLabel, toolDisplayLabel, type DetailsHint } from '../toolLabels.js';
 import { groupToolRuns, isBlockedResult, summarizeToolCalls } from '../toolCallGroups.js';
@@ -178,6 +179,9 @@ function formatMessage(message: FullScreenMessage, width: number, theme: Theme, 
       : treeLines([rows[index]!], width)), ''];
   }
   else if (message.role === 'thinking') text = `Thinking · ${text}`;
+  if (message.role !== 'user') {
+    text = linkifyTerminalUrls(text);
+  }
   const lines = [...wrapAnsi(text, width, { hard: true, trim: false }).split('\n'), ''];
   return message.role === 'user' ? ['', ...lines] : lines;
 }

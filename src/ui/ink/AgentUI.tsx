@@ -5,6 +5,7 @@
  */
 import { FULL_SCREEN_GUTTER, FULL_SCREEN_HEADER_ROWS, FullScreenFrame, FullScreenInset, FullScreenMouseContext, fullScreenFooterWidth } from './FullScreenFrame.js';
 import { copyToClipboard } from '../clipboard.js';
+import { linkifyTerminalUrls } from '../terminalLinks.js';
 import type { FullScreenMessage, FullScreenTranscript } from './fullScreenTranscript.js';
 import { toolDisplayLabel } from '../toolLabels.js';
 import React, { useState, useEffect, memo, useMemo, useRef, useCallback } from 'react';
@@ -3736,9 +3737,10 @@ const NotificationHistoryMessage = memo(function NotificationHistoryMessage({
   content: string;
 }) {
   const { colors } = useTheme();
+  const linked = useMemo(() => linkifyTerminalUrls(content), [content]);
   return (
     <Box marginTop={1}>
-      <Text color={colors.warning}>{content}</Text>
+      <Text color={colors.warning}>{linked}</Text>
     </Box>
   );
 });
