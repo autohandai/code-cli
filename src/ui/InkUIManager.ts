@@ -166,8 +166,8 @@ export class InkUIManager extends BaseUIManager implements UIManager {
     this.inkRenderer?.setSwarmActivity(snapshot);
   }
 
-  setSwarmPanelVisible(visible: boolean): void {
-    this.inkRenderer?.setSwarmPanelVisible(visible);
+  setSwarmPanelVisible(visible: boolean, initialTab?: 'roster' | 'board' | 'plan'): void {
+    this.inkRenderer?.setSwarmPanelVisible(visible, initialTab);
   }
 
   toggleSwarmPanel(): void {

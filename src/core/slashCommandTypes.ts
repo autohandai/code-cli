@@ -158,7 +158,7 @@ export interface SlashCommandContext {
     /** Swarm manager for /swarm commands */
     swarmManager?: import('../commands/swarm.js').SwarmManagerLike;
     /** Toggle the interactive swarm panel. */
-    onToggleSwarmView?: (visible: boolean) => void;
+    onToggleSwarmView?: (visible: boolean, initialTab?: 'roster' | 'board' | 'plan') => void;
     /** Start a swarm goal by activating swarm tools and queuing the coordinator prompt. */
     onStartSwarmGoal?: (goal: string) => Promise<void> | void;
     /** Register or unregister swarm tools on the active ToolManager. */

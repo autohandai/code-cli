@@ -269,6 +269,8 @@ export interface AgentUIState {
   swarmActivity?: SwarmSnapshot | null;
   /** Whether the expanded swarm panel is visible. */
   swarmPanelVisible?: boolean;
+  /** Active tab when opening the expanded swarm panel. */
+  swarmPanelTab?: 'roster' | 'board' | 'plan';
   /** Whether background memory consolidation (/dream) is actively running. */
   dreamActive?: boolean;
   /** Active reflection lenses currently running during a dream cycle. */
@@ -3455,6 +3457,7 @@ export function AgentUI({
         <SwarmPanel
           snapshot={state.swarmActivity}
           interactive={true}
+          initialTab={state.swarmPanelTab}
           onClose={onCloseSwarmPanel}
           onCommand={onSwarmCommand}
           onCtrlC={onCtrlC}

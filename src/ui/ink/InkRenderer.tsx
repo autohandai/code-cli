@@ -1733,8 +1733,11 @@ export class InkRenderer {
     this.updateState({ swarmActivity: snapshot });
   }
 
-  setSwarmPanelVisible(visible: boolean): void {
-    this.updateState({ swarmPanelVisible: visible });
+  setSwarmPanelVisible(visible: boolean, initialTab?: 'roster' | 'board' | 'plan'): void {
+    this.updateState({
+      swarmPanelVisible: visible,
+      ...(initialTab ? { swarmPanelTab: initialTab } : {}),
+    });
   }
 
   toggleSwarmPanel(): void {

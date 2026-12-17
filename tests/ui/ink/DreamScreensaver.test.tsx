@@ -77,7 +77,7 @@ describe('DreamScreensaver', () => {
 
     expect(output).toContain(DREAM_SKY_FRAMES[0].stars);
     expect(output).toContain(DREAM_SKY_FRAMES[0].bubbles.trim());
-    expect(output).toContain('autohand is dreaming…');
+    expect(output).toContain('autohand code is dreaming…');
     expect(output).toContain('Change · User Learning · Repo Health');
     expect(output).toContain('3 insights saved so far');
     expect(output).toContain('Start typing or press any key to wake · /dream off to disable');
@@ -142,7 +142,7 @@ describe('DreamScreensaver', () => {
     expect(vi.getTimerCount()).toBe(0);
     const output = stripAnsi(lastFrame() ?? '');
     expect(output).toContain(DREAM_SKY_FRAMES[0].stars);
-    expect(output).toContain('autohand is dreaming…');
+    expect(output).toContain('autohand code is dreaming…');
   });
 
   it('respects AUTOHAND_REDUCED_MOTION=1 and TERM=dumb with zero timers', async () => {
@@ -234,7 +234,7 @@ describe('DreamScreensaver', () => {
     });
 
     const output = stripAnsi(lastFrame() ?? '');
-    expect(output).toContain('autohand finished dreaming');
+    expect(output).toContain('autohand code finished dreaming');
     expect(output).toContain('Inspecting git diff, recent commits, and repo hotspots');
     expect(output).toContain('Discovered Insights:');
     expect(output).toContain('[high] Consolidate duplicate panel wiring');

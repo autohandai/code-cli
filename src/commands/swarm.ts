@@ -51,7 +51,7 @@ export interface SwarmManagerLike {
 
 export interface SwarmCommandContext {
   swarmManager?: SwarmManagerLike;
-  onToggleSwarmView?: (visible: boolean) => void;
+  onToggleSwarmView?: (visible: boolean, initialTab?: 'roster' | 'board' | 'plan') => void;
   onStartSwarmGoal?: (goal: string) => Promise<void> | void;
   syncSwarmTools?: (active: boolean) => void;
   isNonInteractive?: boolean;
@@ -363,6 +363,10 @@ export async function handler(ctx: SwarmCommandContext, args: string[] = []): Pr
     case 'status':
       return formatSwarmStatus(manager.getSnapshot());
     case 'board': {
+      if (rest.length === 0 && !ctx.isNonInteractive && ctx.onToggleSwarmView) {
+        ctx.onToggleSwarmView(true, 'board');
+        return null;
+      }
       if (rest.length > 1) return chalk.yellow('Usage: /swarm board [limit]');
       const limit = rest[0] === undefined ? DEFAULT_BOARD_LIMIT : parsePositiveInt(rest[0].trim());
       if (limit === null) return chalk.yellow('Invalid limit. Usage: /swarm board [limit]');

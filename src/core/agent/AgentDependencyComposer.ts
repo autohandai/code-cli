@@ -2596,7 +2596,8 @@ export function initializeAgentDependencies(
       // Team manager for /team, /tasks, /message commands
       teamManager: host.teamManager,
       swarmManager: host.swarmManager,
-      onToggleSwarmView: (visible: boolean) => host.inkRenderer?.setSwarmPanelVisible?.(visible),
+      onToggleSwarmView: (visible: boolean, initialTab?: 'roster' | 'board' | 'plan') =>
+        host.inkRenderer?.setSwarmPanelVisible?.(visible, initialTab),
       syncSwarmTools: (active: boolean) => {
         if (host.toolManager) {
           syncSwarmTools(host.toolManager, active);

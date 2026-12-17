@@ -246,7 +246,7 @@ export const DreamScreensaver = memo(({
       </Box>
       <Box flexDirection="column" alignItems="center" flexShrink={0}>
         <Text color={isDreaming ? colors.accent : colors.success} bold={!isDreaming} dimColor={isDreaming}>
-          {isDreaming ? 'autohand is dreaming…' : '✦ autohand finished dreaming'}
+          {isDreaming ? 'autohand code is dreaming…' : '✦ autohand code finished dreaming'}
         </Text>
         {lensLine ? (
           <Box marginTop={compact ? 0 : 1}>
