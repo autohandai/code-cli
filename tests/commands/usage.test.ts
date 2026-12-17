@@ -434,6 +434,87 @@ describe('/usage command', () => {
     expect(output).toContain('32.3K used / 1.1M');
   });
 
+  it('prefers the runtime context window over configured values', async () => {
+    const { usage } = await import('../../src/commands/usage.js');
+    const output = await usage(makeContext({
+      config: {
+        configPath: '/tmp/autohand-config.json',
+        provider: 'openai',
+        openai: {
+          apiKey: 'test-key',
+          model: 'gpt-5.5',
+          reasoningEffort: 'high',
+          contextWindow: 258_000,
+        },
+        features: {
+          usageV2: true,
+          cliUsageV2: false,
+        },
+      },
+      getContextWindow: () => 258_000,
+      getTotalTokensUsed: () => 37_500,
+      getContextPercentLeft: () => 90,
+      isFeatureEnabled: (key) => key === 'usage_v2',
+    }));
+
+    expect(output).toContain('37.5K used / 258K');
+  });
+
+  it('uses a custom model context window when the runtime window is unavailable', async () => {
+    const { usage } = await import('../../src/commands/usage.js');
+    const output = await usage(makeContext({
+      provider: 'custom:exo',
+      model: 'qwen3-32b',
+      config: {
+        configPath: '/tmp/autohand-config.json',
+        provider: 'custom:exo',
+        customProviders: {
+          exo: {
+            id: 'exo',
+            displayName: 'Exo',
+            apiFormat: 'openai-compatible',
+            baseUrl: 'http://localhost:52415/v1',
+            apiKeyRequired: false,
+            model: 'qwen3-32b',
+            models: [{ id: 'qwen3-32b', contextWindow: 262_144 }],
+          },
+        },
+        features: {
+          usageV2: true,
+          cliUsageV2: false,
+        },
+      },
+      getContextWindow: undefined,
+      getTotalTokensUsed: () => 32_300,
+      getContextPercentLeft: () => 97,
+      isFeatureEnabled: (key) => key === 'usage_v2',
+    }));
+
+    expect(output).toContain('32.3K used / 262.1K');
+  });
+
+  it('honors AUTOHAND_CONTEXT_WINDOW when the runtime window is unavailable', async () => {
+    const { usage } = await import('../../src/commands/usage.js');
+    const previous = process.env.AUTOHAND_CONTEXT_WINDOW;
+    process.env.AUTOHAND_CONTEXT_WINDOW = '65536';
+    try {
+      const output = await usage(makeContext({
+        getContextWindow: undefined,
+        getTotalTokensUsed: () => 32_300,
+        getContextPercentLeft: () => 97,
+        isFeatureEnabled: (key) => key === 'usage_v2',
+      }));
+
+      expect(output).toContain('32.3K used / 65.5K');
+    } finally {
+      if (previous === undefined) {
+        delete process.env.AUTOHAND_CONTEXT_WINDOW;
+      } else {
+        process.env.AUTOHAND_CONTEXT_WINDOW = previous;
+      }
+    }
+  });
+
   it('stays hidden when both usage dashboards are disabled', async () => {
     const { usage } = await import('../../src/commands/usage.js');
 

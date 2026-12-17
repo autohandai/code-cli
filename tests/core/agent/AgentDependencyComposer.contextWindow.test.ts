@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { AutohandAgent } from '../../../src/core/agent.js';
 import type { FileActionManager } from '../../../src/actions/filesystem.js';
 import type { LLMProvider } from '../../../src/providers/LLMProvider.js';
-import type { AgentRuntime } from '../../../src/types.js';
+import type { AgentRuntime, CustomProviderModel } from '../../../src/types.js';
 import type { ContextOrchestrator } from '../../../src/core/context/orchestrator.js';
 
 interface AgentContextState {
@@ -40,6 +40,54 @@ function createAgent(
     },
     workspaceRoot: '/test/workspace',
     options: { model: 'canvas-pirate', ...options },
+  };
+  const agent = new AutohandAgent(provider, files, runtime);
+  return { state: agent as unknown as AgentContextState, runtime };
+}
+
+function createCustomProviderAgent(options: {
+  models?: CustomProviderModel[];
+  providerContextWindow?: number;
+  reportedWindow?: number;
+  runtimeOptions?: AgentRuntime['options'];
+} = {}): { state: AgentContextState; runtime: AgentRuntime } {
+  const provider: LLMProvider = {
+    getName: () => 'custom:exo',
+    complete: vi.fn(),
+    isAvailable: vi.fn(async () => true),
+    listModels: vi.fn(async () => ['qwen3-32b']),
+    setModel: vi.fn(),
+    ...(options.reportedWindow !== undefined
+      ? { getContextWindow: async () => options.reportedWindow }
+      : {}),
+  };
+  const files = {
+    root: '/test/workspace',
+    setTurnProvider: vi.fn(),
+    readFile: vi.fn(),
+    writeFile: vi.fn(),
+  } as unknown as FileActionManager;
+  const runtime: AgentRuntime = {
+    config: {
+      configPath: '/test/config.json',
+      provider: 'custom:exo',
+      customProviders: {
+        exo: {
+          id: 'exo',
+          displayName: 'Exo',
+          apiFormat: 'openai-compatible',
+          baseUrl: 'http://localhost:52415/v1',
+          apiKeyRequired: false,
+          model: 'qwen3-32b',
+          contextWindow: options.providerContextWindow,
+          models: options.models ?? [],
+        },
+      },
+      permissions: { mode: 'unrestricted' },
+      ui: { useInkRenderer: false },
+    },
+    workspaceRoot: '/test/workspace',
+    options: { model: 'qwen3-32b', ...options.runtimeOptions },
   };
   const agent = new AutohandAgent(provider, files, runtime);
   return { state: agent as unknown as AgentContextState, runtime };
@@ -107,5 +155,63 @@ describe('AgentDependencyComposer runtime context discovery', () => {
     const discovery = vi.fn(async () => 4096);
     createAgent(discovery, undefined, options);
     expect(discovery).not.toHaveBeenCalled();
+  });
+});
+
+describe('AgentDependencyComposer custom model context window', () => {
+  it('reads a custom model context window at startup', () => {
+    const { state } = createCustomProviderAgent({
+      models: [{ id: 'qwen3-32b', contextWindow: 262144 }],
+    });
+    expect(state.contextWindow).toBe(262144);
+  });
+
+  it('prefers the model entry over the provider-level context window', () => {
+    const { state } = createCustomProviderAgent({
+      models: [{ id: 'qwen3-32b', contextWindow: 262144 }],
+      providerContextWindow: 8192,
+    });
+    expect(state.contextWindow).toBe(262144);
+  });
+
+  it('falls back to the provider-level window when the model has no entry', () => {
+    const { state } = createCustomProviderAgent({
+      models: [{ id: 'other-model', contextWindow: 262144 }],
+      providerContextWindow: 8192,
+    });
+    expect(state.contextWindow).toBe(8192);
+  });
+
+  it('falls back to the inferred window when neither is configured', () => {
+    const { state } = createCustomProviderAgent({ models: [] });
+    expect(state.contextWindow).toBe(128000);
+  });
+
+  it('treats an invalid model entry as absent and uses the provider-level window', () => {
+    const { state } = createCustomProviderAgent({
+      models: [{ id: 'qwen3-32b', contextWindow: 0 }],
+      providerContextWindow: 8192,
+    });
+    expect(state.contextWindow).toBe(8192);
+  });
+
+  it('floors a fractional model context window', () => {
+    const { state } = createCustomProviderAgent({
+      models: [{ id: 'qwen3-32b', contextWindow: 262144.9 }],
+    });
+    expect(state.contextWindow).toBe(262144);
+  });
+
+  it('caps a custom model window by an authoritative server limit', async () => {
+    const { state } = createCustomProviderAgent({
+      models: [{ id: 'qwen3-32b', contextWindow: 262144 }],
+      reportedWindow: 4096,
+    });
+    await vi.waitFor(() => expect(state.contextWindow).toBe(4096));
+  });
+
+  it('uses an authoritative server limit larger than a model-name estimate', async () => {
+    const { state } = createCustomProviderAgent({ models: [], reportedWindow: 262144 });
+    await vi.waitFor(() => expect(state.contextWindow).toBe(262144));
   });
 });
