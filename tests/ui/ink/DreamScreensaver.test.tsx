@@ -166,4 +166,93 @@ describe('DreamScreensaver', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it('animates the Turing Bombe ASCII logo across frames when dreaming', async () => {
+    vi.useFakeTimers();
+    delete process.env.AUTOHAND_REDUCED_MOTION;
+    process.env.TERM = 'xterm-256color';
+
+    const { lastFrame, unmount } = renderScreensaver({
+      animate: true,
+      isDreaming: true,
+      terminalColumns: 80,
+      terminalRows: 24,
+    });
+
+    await vi.advanceTimersByTimeAsync(0);
+    const frame0 = stripAnsi(lastFrame() ?? '');
+
+    await vi.advanceTimersByTimeAsync(DREAM_FRAME_INTERVAL_MS * 2);
+    await vi.advanceTimersByTimeAsync(0);
+    const frame2 = stripAnsi(lastFrame() ?? '');
+
+    const expectedLogoFrame6 = renderAutohandLogo({
+      columns: 68,
+      rows: 16,
+      includeWordmark: false,
+      frame: 6,
+    });
+    expect(frame2).not.toBe(frame0);
+    for (const line of expectedLogoFrame6.split('\n').filter((l) => l.trim().length > 0)) {
+      expect(frame2).toContain(line.trim());
+    }
+
+    unmount();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('renders live activity dialog, discovered insights, and handles r/d/Esc in dialogMode', async () => {
+    const onReview = vi.fn();
+    const onDreamAgain = vi.fn();
+    const onClose = vi.fn();
+
+    const { stdin, lastFrame, unmount } = renderScreensaver({
+      animate: false,
+      fullScreen: true,
+      dialogMode: true,
+      isDreaming: false,
+      dreamState: 'cooldown',
+      savedCount: 2,
+      activeLenses: ['change', 'health'],
+      activityLog: [
+        'Inspecting git diff, recent commits, and repo hotspots…',
+        '✓ Completed · 2 insights saved',
+      ],
+      liveInsights: [
+        {
+          content: 'Consolidate duplicate panel wiring',
+          confidence: 'high',
+          anchors: [{ file: 'src/ui/ink/AgentUI.tsx', line: 42 }],
+        },
+      ],
+      onReview,
+      onDreamAgain,
+      onClose,
+      terminalColumns: 96,
+      terminalRows: 32,
+    });
+
+    const output = stripAnsi(lastFrame() ?? '');
+    expect(output).toContain('autohand finished dreaming');
+    expect(output).toContain('Inspecting git diff, recent commits, and repo hotspots');
+    expect(output).toContain('Discovered Insights:');
+    expect(output).toContain('[high] Consolidate duplicate panel wiring');
+    expect(output).toContain('src/ui/ink/AgentUI.tsx:42');
+    expect(output).toContain('[r] Review insights · [d] Dream again · [Esc / Enter] Close');
+
+    stdin.write('r');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(onReview).toHaveBeenCalledTimes(1);
+
+    stdin.write('d');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(onDreamAgain).toHaveBeenCalledTimes(1);
+
+    stdin.write('\x1b');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    unmount();
+  });
 });

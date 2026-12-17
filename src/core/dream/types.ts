@@ -107,6 +107,12 @@ export interface DreamCycleSummary {
   error?: string;
 }
 
+export interface DreamLiveInsight {
+  content: string;
+  confidence?: 'high' | 'medium';
+  anchors?: DreamEvidenceAnchor[];
+}
+
 export interface DreamSnapshot {
   state: DreamState;
   enabled: boolean;
@@ -119,6 +125,8 @@ export interface DreamSnapshot {
   maxDreamsPerDay: number;
   unreviewedCount: number;
   activeLenses: DreamLensId[];
+  activityLog?: string[];
+  liveInsights?: DreamLiveInsight[];
 }
 
 export function isDreamingState(state: DreamState): boolean {

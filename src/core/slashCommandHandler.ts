@@ -921,6 +921,7 @@ export class SlashCommandHandler {
             memoryManager: this.ctx.memoryManager,
             onConfigChange: this.ctx.onDreamConfigChange,
             onOpenDreamReview: this.ctx.onOpenDreamReview,
+            onOpenDreamDialog: this.ctx.onOpenDreamDialog,
             isNonInteractive: this.ctx.isNonInteractive,
           }, args);
         }

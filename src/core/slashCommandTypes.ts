@@ -169,6 +169,7 @@ export interface SlashCommandContext {
     onDreamConfigChange?: (update: Partial<import('./dream/types.js').DreamConfig>) => void | Promise<void>;
     /** Open the interactive Ink dream review panel. */
     onOpenDreamReview?: (entries: import('./dream/types.js').DreamReviewEntry[]) => void;
+    onOpenDreamDialog?: () => void;
     onToggleAgentRunsView?: (visible: boolean, source?: import('./agents/AgentRunStore.js').AgentRunSource) => void;
     /** Toggle the expanded persistent goal queue view. */
     onToggleGoalView?: (visible: boolean) => void;

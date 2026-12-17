@@ -31,6 +31,7 @@ export interface DreamCommandContext {
   memoryManager?: Pick<MemoryManager, 'list'>;
   onConfigChange?: (update: Partial<DreamConfig>) => void | Promise<void>;
   onOpenDreamReview?: (entries: DreamReviewEntry[]) => void;
+  onOpenDreamDialog?: () => void;
   isNonInteractive?: boolean;
 }
 
@@ -223,8 +224,14 @@ export async function handler(ctx: DreamCommandContext, args: string[] = []): Pr
         ? chalk.yellow(`Dream reflection disabled. Stopped active dream and saved ${plural(interrupted.savedCount, 'learned insight')}.`)
         : chalk.yellow('Dream reflection disabled.');
     }
-    case 'now':
+    case 'now': {
+      if (!ctx.isNonInteractive && ctx.onOpenDreamDialog) {
+        ctx.onOpenDreamDialog();
+        void engine.triggerNow().catch(() => {});
+        return null;
+      }
       return formatCycleSummary(await engine.triggerNow());
+    }
     case 'review': {
       if (!engine.listReviewableDreams) return chalk.yellow('Dream review is not supported in this session.');
       const entries = await engine.listReviewableDreams({ includeStale: false, autoExpire: true });

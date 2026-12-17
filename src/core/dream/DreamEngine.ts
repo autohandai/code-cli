@@ -24,6 +24,7 @@ import {
   type DreamFocus,
   type DreamInsight,
   type DreamLensId,
+  type DreamLiveInsight,
   type DreamReviewEntry,
   type DreamSnapshot,
   type DreamState,
@@ -672,6 +673,8 @@ export class DreamEngine {
 
   private state: DreamState;
   private activeLenses: DreamLensId[] = [];
+  private activityLog: string[] = [];
+  private liveInsights: DreamLiveInsight[] = [];
   private busy = false;
   private disposed = false;
   private lastActivityAt: number;
@@ -728,6 +731,8 @@ export class DreamEngine {
       maxDreamsPerDay: this.config.maxDreamsPerDay ?? DEFAULT_DREAM_CONFIG.maxDreamsPerDay ?? 5,
       unreviewedCount: this.config.enabled ? this.unreviewedCount : 0,
       activeLenses: [...this.activeLenses],
+      activityLog: [...this.activityLog],
+      liveInsights: [...this.liveInsights],
     };
   }
 
@@ -1227,6 +1232,14 @@ export class DreamEngine {
           cycle.expectedScope,
         );
         cycle.savedIds.push(stored.id);
+        pushBounded(this.liveInsights, {
+          content: insight.content,
+          confidence: insight.confidence,
+          anchors: insight.anchors,
+        }, 6);
+        const badge = insight.confidence ? `[${insight.confidence}] ` : '';
+        const preview = insight.content.replace(/\s+/g, ' ').trim().slice(0, 72);
+        this.recordActivity(`✦ Saved ${badge}${preview}${insight.content.length > 72 ? '…' : ''}`);
       } catch (error) {
         if (!cycle.persistError) cycle.persistError = error instanceof Error ? error.message : String(error);
       }
@@ -1313,13 +1326,22 @@ export class DreamEngine {
     );
   }
 
+  private recordActivity(line: string): void {
+    pushBounded(this.activityLog, line, 8);
+    this.emitStateChange();
+  }
+
   private async runCycle(cycle: ActiveDreamCycle): Promise<void> {
     try {
+      this.activityLog = [];
+      this.liveInsights = [];
       this.transitionTo('gathering');
+      this.recordActivity('Inspecting git diff, recent commits, and repo hotspots…');
       const gather = this.opts.gatherContext ?? gatherDefaultDreamContext;
       const rawContext = await raceWithAbort(gather(this.opts.workspaceRoot, cycle.controller.signal), cycle.controller.signal);
       if (this.isCycleStopped(cycle)) return;
 
+      this.recordActivity('Loading existing dream memory & taste profile…');
       const { context, dismissed } = await raceWithAbort(this.enrichContext(rawContext, cycle.controller.signal), cycle.controller.signal);
       if (this.isCycleStopped(cycle)) return;
 
@@ -1331,6 +1353,7 @@ export class DreamEngine {
       cycle.fingerprint = fingerprint;
 
       if (!cycle.forced && (!hasDreamSignal(context) || (this.lastDreamFingerprint !== null && fingerprint === this.lastDreamFingerprint))) {
+        this.recordActivity('No new repository signal since last dream.');
         const summary = this.buildSummary(cycle, false, []);
         if (this.activeCycle === cycle) this.activeCycle = null;
         if (!this.disposed) {
@@ -1346,6 +1369,8 @@ export class DreamEngine {
       const lenses = selectActiveLenses(context, cycle.forced);
       this.activeLenses = [...lenses];
       this.transitionTo('reflecting');
+      const lensNames = lenses.map((l) => l === 'user-learning' ? 'User Learning' : l === 'health' ? 'Repo Health' : 'Change');
+      this.recordActivity(`Focusing on ${context.focus} · running ${lensNames.join(', ')}…`);
 
       const llmClient = this.opts.resolveLlm?.(this.config) ?? this.opts.llm;
       const results = await Promise.allSettled(
@@ -1397,6 +1422,9 @@ export class DreamEngine {
       let consolidatedCount = 0;
       if (!wasInterrupted && !this.disposed) {
         try {
+          if (cycle.savedIds.length > 0) {
+            this.recordActivity('Consolidating & deduplicating dream memory…');
+          }
           consolidatedCount = await this.consolidateDreamMemories();
         } catch {
           // Best-effort sleep consolidation must not fail dream completion
@@ -1413,6 +1441,13 @@ export class DreamEngine {
       if (this.activeCycle === cycle) this.activeCycle = null;
 
       if (!this.disposed) {
+        if (summary.error && savedIds.length === 0) {
+          pushBounded(this.activityLog, `⚠ Dream failed: ${summary.error}`, 8);
+        } else if (summary.interrupted) {
+          pushBounded(this.activityLog, `⏸ Interrupted · saved ${savedIds.length} ${savedIds.length === 1 ? 'insight' : 'insights'}`, 8);
+        } else {
+          pushBounded(this.activityLog, `✓ Completed · ${savedIds.length} ${savedIds.length === 1 ? 'insight' : 'insights'} saved`, 8);
+        }
         this.activeLenses = [];
         this.syncDailyCounter();
         if (!summary.interrupted && !summary.error) {

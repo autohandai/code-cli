@@ -1128,6 +1128,11 @@ export function initializeAgentDependencies(
           isDreamingState(snapshot.state),
           snapshot.activeLenses,
           host.runtime.config.dream?.screensaver !== false,
+          {
+            state: snapshot.state,
+            activityLog: snapshot.activityLog,
+            liveInsights: snapshot.liveInsights,
+          },
         );
         host.inkRenderer?.setDreamDigestCount?.(snapshot.unreviewedCount);
       },
@@ -2638,6 +2643,9 @@ export function initializeAgentDependencies(
       },
       onOpenDreamReview: (entries: DreamReviewEntry[]) => {
         host.inkRenderer?.openDreamReview?.(entries);
+      },
+      onOpenDreamDialog: () => {
+        host.inkRenderer?.openDreamDialog?.();
       },
       runCancellableOperation: <T>(operation: (signal: AbortSignal) => Promise<T>) => runCancellableAgentCommand({
         get activeAbortController() { return host.activeAbortController; },

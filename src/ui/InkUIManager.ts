@@ -63,6 +63,9 @@ export interface InkUIManagerOptions {
   onDreamReviewKeep?: (entry: DreamReviewEntry) => void;
   onDreamReviewDismiss?: (entry: DreamReviewEntry) => void;
   onCloseDreamReview?: () => void;
+  onDreamDialogReview?: () => void;
+  onDreamDialogRunAgain?: () => void;
+  onCloseDreamDialog?: () => void;
   onSelectionAction?: (action: SelectionContextAction) => void;
   onUserActivity?: () => void;
   onCancelAgentRun?: (id: string) => void | Promise<unknown>;

@@ -625,6 +625,31 @@ export function initializeAgentUIManager(host: AgentUIRuntimeHost): void {
         onCloseDreamReview: () => {
           host.inkRenderer?.closeDreamReview?.();
         },
+        onDreamDialogReview: () => {
+          host.inkRenderer?.closeDreamDialog?.();
+          void (async () => {
+            try {
+              const entries = await host.dreamEngine?.listReviewableDreams?.({ includeStale: false, autoExpire: true }) ?? [];
+              if (entries.length > 0) {
+                host.inkRenderer?.openDreamReview?.(entries);
+              } else {
+                host.inkRenderer?.addNotification?.('No dream insights awaiting review yet.');
+              }
+            } catch (error) {
+              const message = error instanceof Error ? error.message : String(error);
+              host.inkRenderer?.addNotification?.(`Dream review error: ${message}`);
+            }
+          })();
+        },
+        onDreamDialogRunAgain: () => {
+          void host.dreamEngine?.triggerNow?.().catch(() => {});
+        },
+        onCloseDreamDialog: () => {
+          host.inkRenderer?.closeDreamDialog?.();
+          if (host.dreamEngine?.getSnapshot?.().isDreaming) {
+            void host.dreamEngine.interrupt().catch(() => {});
+          }
+        },
         onSelectionAction: (action: SelectionContextAction) => {
           void handleSelectionContextAction(host, action);
         },

@@ -60,7 +60,7 @@ import {
 import type { InteractionMode } from '../../core/agent/InteractionModeController.js';
 import type { TeamActivitySnapshot } from '../../core/teams/types.js';
 import type { SwarmSnapshot } from '../../core/swarm/types.js';
-import type { DreamReviewEntry } from '../../core/dream/types.js';
+import type { DreamLiveInsight, DreamReviewEntry, DreamState } from '../../core/dream/types.js';
 import type { SelectionContextAction } from './SelectionContextMenu.js';
 import type { AgentRunsSnapshot, AgentRunSource } from '../../core/agents/AgentRunStore.js';
 import type { Lane } from '../../core/lanes/LaneManager.js';
@@ -149,6 +149,9 @@ export interface InkRendererOptions {
   onDreamReviewKeep?: (entry: DreamReviewEntry) => void;
   onDreamReviewDismiss?: (entry: DreamReviewEntry) => void;
   onCloseDreamReview?: () => void;
+  onDreamDialogReview?: () => void;
+  onDreamDialogRunAgain?: () => void;
+  onCloseDreamDialog?: () => void;
   onSelectionAction?: (action: SelectionContextAction) => void;
   onUserActivity?: () => void;
   onCancelAgentRun?: (id: string) => void | Promise<unknown>;
@@ -311,6 +314,9 @@ interface AgentUIWrapperProps {
   onDreamReviewKeep?: (entry: DreamReviewEntry) => void;
   onDreamReviewDismiss?: (entry: DreamReviewEntry) => void;
   onCloseDreamReview: () => void;
+  onDreamDialogReview?: () => void;
+  onDreamDialogRunAgain?: () => void;
+  onCloseDreamDialog: () => void;
   onSelectionAction?: (action: SelectionContextAction) => void;
   onUserActivity?: () => void;
   onAxoCommand: (command: AxoCommand) => void;
@@ -369,6 +375,9 @@ const AgentUIWrapper = forwardRef<AgentUIWrapperHandle, AgentUIWrapperProps>(
       onDreamReviewKeep,
       onDreamReviewDismiss,
       onCloseDreamReview,
+      onDreamDialogReview,
+      onDreamDialogRunAgain,
+      onCloseDreamDialog,
       onSelectionAction,
       onUserActivity,
       onAxoCommand,
@@ -448,6 +457,9 @@ const AgentUIWrapper = forwardRef<AgentUIWrapperHandle, AgentUIWrapperProps>(
         onDreamReviewKeep={onDreamReviewKeep}
         onDreamReviewDismiss={onDreamReviewDismiss}
         onCloseDreamReview={onCloseDreamReview}
+        onDreamDialogReview={onDreamDialogReview}
+        onDreamDialogRunAgain={onDreamDialogRunAgain}
+        onCloseDreamDialog={onCloseDreamDialog}
         onSelectionAction={onSelectionAction}
         onUserActivity={onUserActivity}
         onAxoCommand={onAxoCommand}
@@ -750,6 +762,9 @@ export class InkRenderer {
             onDreamReviewKeep={this.options.onDreamReviewKeep}
             onDreamReviewDismiss={this.options.onDreamReviewDismiss}
             onCloseDreamReview={this.options.onCloseDreamReview ?? (() => this.closeDreamReview())}
+            onDreamDialogReview={this.options.onDreamDialogReview}
+            onDreamDialogRunAgain={this.options.onDreamDialogRunAgain}
+            onCloseDreamDialog={this.options.onCloseDreamDialog ?? (() => this.closeDreamDialog())}
             onSelectionAction={this.options.onSelectionAction}
             onUserActivity={this.options.onUserActivity}
             onAxoCommand={(command) => this.handleAxoCommand(command)}
@@ -1726,7 +1741,16 @@ export class InkRenderer {
     this.setSwarmPanelVisible(!this.state.swarmPanelVisible);
   }
 
-  setDreamActive(active: boolean, lenses?: string[], screensaverEnabled?: boolean): void {
+  setDreamActive(
+    active: boolean,
+    lenses?: string[],
+    screensaverEnabled?: boolean,
+    details?: {
+      state?: DreamState;
+      activityLog?: string[];
+      liveInsights?: DreamLiveInsight[];
+    },
+  ): void {
     const partial: Partial<AgentUIState> = { dreamActive: active };
     if (lenses !== undefined) {
       const current = this.state.dreamLenses ?? [];
@@ -1741,7 +1765,27 @@ export class InkRenderer {
     if (screensaverEnabled !== undefined) {
       partial.dreamScreensaverEnabled = screensaverEnabled;
     }
+    if (details?.state !== undefined) {
+      partial.dreamState = details.state;
+    }
+    if (details?.activityLog !== undefined) {
+      partial.dreamActivityLog = [...details.activityLog];
+    }
+    if (details?.liveInsights !== undefined) {
+      partial.dreamLiveInsights = [...details.liveInsights];
+    }
     this.updateState(partial);
+  }
+
+  openDreamDialog(): void {
+    this.updateState({
+      dreamDialogVisible: true,
+      dreamReviewVisible: false,
+    });
+  }
+
+  closeDreamDialog(): void {
+    this.updateState({ dreamDialogVisible: false });
   }
 
   setDreamDigestCount(count: number): void {
