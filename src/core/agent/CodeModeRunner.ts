@@ -83,6 +83,35 @@ export function selectCodeModeTools(tools: readonly FunctionDefinition[], maxToo
     .sort((left, right) => left.name < right.name ? -1 : left.name > right.name ? 1 : 0);
 }
 
+/**
+ * Formats an actionable error when the model directly calls a tool that was not
+ * offered in code mode, pointing to `run_tool_script` / `tool_search` and
+ * including the registered parameter names and schema so it can self-correct.
+ */
+export function formatCodeModeDirectCallError(
+  toolName: string,
+  allTools: readonly FunctionDefinition[],
+): string {
+  const definition = allTools.find((tool) => tool.name === toolName);
+  if (definition && isScriptCallableTool(toolName)) {
+    const properties = definition.parameters?.properties ?? {};
+    const paramNames = Object.keys(properties);
+    const required = new Set(definition.parameters?.required ?? []);
+    const paramsLine = paramNames.length > 0
+      ? `Parameters: ${paramNames.map((name) => `${name}${required.has(name) ? ' (required)' : ''}`).join(', ')}.\nSchema: ${JSON.stringify(definition.parameters)}`
+      : 'Parameters: none (pass `{}`).';
+    return (
+      `Code mode is active: "${toolName}" is not offered as a direct tool call. ` +
+      `Call it inside ${CODE_MODE_TOOL_NAME} instead (e.g., \`await tools.${toolName}({ ... })\`), or use \`tool_search\` to inspect available tools.\n` +
+      paramsLine
+    );
+  }
+  return (
+    `Code mode is active: "${toolName}" is not offered as a direct tool call and is not a registered tool. ` +
+    `Use \`tool_search\` to discover registered tools and their schemas, then call them inside ${CODE_MODE_TOOL_NAME}.`
+  );
+}
+
 function resolveTimeout(requested: number | undefined): number {
   if (requested === undefined || !Number.isFinite(requested) || requested <= 0) {
     return CODE_MODE_DEFAULT_TIMEOUT_MS;

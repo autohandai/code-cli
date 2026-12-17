@@ -13,16 +13,24 @@ import {
   type McpStartupConfiguredServer,
   type McpStartupRuntimeServer,
 } from '../mcpStartupHistory.js';
+import { isLocalOrCustomProvider } from './SystemPromptBuilder.js';
 
 export interface McpStartupCoordinatorOptions {
   isEnabled: () => boolean;
   getConfiguredServers: () => McpStartupConfiguredServer[] | undefined;
   getRuntimeServers: () => McpStartupRuntimeServer[];
+  getProvider?: () => string | undefined;
+  getExplicitlyConfiguredServers?: () => McpStartupConfiguredServer[] | undefined;
   writeLine?: (line: string) => void;
   now?: () => number;
 }
 
 const MAX_PENDING_SERVERS_IN_STATUS = 3;
+
+function isBuiltInMcpServerName(name: string): boolean {
+  const normalized = name.trim().replace(/_/g, '-').toLowerCase();
+  return isComputerUseMcpServerName(normalized) || normalized === 'autohand-squad';
+}
 
 function displayMcpServerName(name: string): string {
   return isComputerUseMcpServerName(name)
@@ -38,13 +46,32 @@ export class McpStartupCoordinator {
 
   constructor(private readonly options: McpStartupCoordinatorOptions) {}
 
+  shouldSkipEagerStartup(): boolean {
+    if (!this.options.isEnabled()) {
+      return true;
+    }
+    if (!isLocalOrCustomProvider(this.options.getProvider?.())) {
+      return false;
+    }
+    if (this.options.getExplicitlyConfiguredServers) {
+      return getAutoConnectMcpServerNames(this.options.getExplicitlyConfiguredServers()).length === 0;
+    }
+    const configured = getAutoConnectMcpServerNames(this.options.getConfiguredServers());
+    return !configured.some((name) => !isBuiltInMcpServerName(name));
+  }
+
   prepareForInteractiveStartup(): void {
-    this.autoConnectServers = getAutoConnectMcpServerNames(this.options.getConfiguredServers());
     this.connectStartedAt = null;
     this.summaryPrinted = false;
     this.summaryPending = false;
 
-    if (!this.options.isEnabled() || this.autoConnectServers.length === 0) {
+    if (this.shouldSkipEagerStartup()) {
+      this.autoConnectServers = [];
+      return;
+    }
+
+    this.autoConnectServers = getAutoConnectMcpServerNames(this.options.getConfiguredServers());
+    if (this.autoConnectServers.length === 0) {
       return;
     }
 
@@ -58,7 +85,7 @@ export class McpStartupCoordinator {
    * shaped for a single status line. Null when nothing is still connecting.
    */
   describePendingConnections(): string | null {
-    if (!this.options.isEnabled() || this.autoConnectServers.length === 0) {
+    if (this.shouldSkipEagerStartup() || this.autoConnectServers.length === 0) {
       return null;
     }
     const settled = new Set(this.options.getRuntimeServers().map((server) => server.name));
@@ -95,11 +122,7 @@ export class McpStartupCoordinator {
     if (this.summaryPrinted) {
       return;
     }
-    if (!this.options.isEnabled()) {
-      this.summaryPrinted = true;
-      return;
-    }
-    if (this.autoConnectServers.length === 0) {
+    if (this.shouldSkipEagerStartup() || this.autoConnectServers.length === 0) {
       this.summaryPrinted = true;
       return;
     }

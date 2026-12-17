@@ -21,8 +21,10 @@ export interface SessionBootstrapBuilderOptions {
   getActiveSkills: () => BootstrapSkill[];
 }
 
+export const SESSION_BOOTSTRAP_KEY = '[Session Bootstrap]';
+
 export async function buildSessionBootstrap(options: SessionBootstrapBuilderOptions): Promise<string> {
-  const parts: string[] = ['[Session Bootstrap]'];
+  const parts: string[] = [SESSION_BOOTSTRAP_KEY];
 
   const memories = await options.getContextMemories(3);
   if (memories) {
@@ -56,7 +58,7 @@ export async function buildSessionBootstrap(options: SessionBootstrapBuilderOpti
     );
   }
 
-  const keyFiles = ['package.json', 'README.md', 'tsconfig.json', ' Cargo.toml', 'pyproject.toml', 'go.mod'];
+  const keyFiles = ['package.json', 'README.md', 'tsconfig.json', 'Cargo.toml', 'pyproject.toml', 'go.mod'];
   const foundKeys: string[] = [];
   for (const file of keyFiles) {
     if (await fs.pathExists(path.join(options.workspaceRoot, file.trim()))) {

@@ -38,11 +38,40 @@ export const CONTEXT_WARNING_THRESHOLD = 0.8;
 /** Critical threshold for auto-cropping */
 export const CONTEXT_CRITICAL_THRESHOLD = 0.9;
 
-function parseContextWindowOverride(value?: number): number | undefined {
+export interface ConfiguredContextWindowSource {
+  contextWindow?: number;
+  models?: ReadonlyArray<{ id: string; contextWindow?: number }>;
+}
+
+export function getContextWindowEnvOverride(): number | undefined {
+  const envOverride = process.env[CONTEXT_ENV_VARS.CONTEXT_WINDOW];
+  if (!envOverride) return undefined;
+  const parsed = parseInt(envOverride, 10);
+  return !isNaN(parsed) && parsed > 0 ? parsed : undefined;
+}
+
+export function parseContextWindowOverride(value?: number): number | undefined {
   if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
     return undefined;
   }
   return Math.floor(value);
+}
+
+/**
+ * Resolve the configured context window for a provider model.
+ *
+ * Precedence: matching `models[]` entry (for custom providers), then the
+ * provider-level `contextWindow`. Invalid values are treated as absent so
+ * callers fall through to model-name inference.
+ */
+export function resolveConfiguredContextWindow(
+  settings: ConfiguredContextWindowSource | null | undefined,
+  model: string,
+): number | undefined {
+  if (!settings) return undefined;
+  const entry = settings.models?.find((candidate) => candidate.id === model);
+  return parseContextWindowOverride(entry?.contextWindow)
+    ?? parseContextWindowOverride(settings.contextWindow);
 }
 
 function normalizeModelId(model: string): string {
@@ -102,11 +131,8 @@ function inferContextWindow(model: string): number | undefined {
  * Respects AUTOHAND_CONTEXT_WINDOW env var override.
  */
 export function getContextWindow(model: string, configuredContextWindow?: number): number {
-  const envOverride = process.env[CONTEXT_ENV_VARS.CONTEXT_WINDOW];
-  if (envOverride) {
-    const parsed = parseInt(envOverride, 10);
-    if (!isNaN(parsed) && parsed > 0) return parsed;
-  }
+  const envOverride = getContextWindowEnvOverride();
+  if (envOverride) return envOverride;
 
   const configured = parseContextWindowOverride(configuredContextWindow);
   if (configured) return configured;

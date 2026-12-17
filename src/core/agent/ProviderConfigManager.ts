@@ -51,7 +51,11 @@ import { EXTERNAL_SOURCE_TAG } from "../../providers/LLMGatewayClient.js";
 import { getOpenRouterModelContextWindow } from "../../providers/modelCapabilities.js";
 import { OPENROUTER_ATTRIBUTION_HEADERS } from "../../providers/OpenRouterClient.js";
 import { saveConfig, getProviderConfig } from "../../config.js";
-import { getContextWindow } from "../context/tokenizer.js";
+import {
+  getContextWindow,
+  getContextWindowEnvOverride,
+  resolveConfiguredContextWindow,
+} from "../context/tokenizer.js";
 import {
   getProviderDefaultModel,
   getAutohandAIModel,
@@ -160,10 +164,12 @@ export class ProviderConfigManager {
   ) {}
 
   private async resolveContextWindow(provider: ProviderName, model: string): Promise<number> {
+    const envOverride = getContextWindowEnvOverride();
+    if (envOverride) return envOverride;
+
     const customSettings = getCustomProviderConfig(this.runtime.config, provider);
     if (customSettings) {
-      const modelMetadata = customSettings.models?.find((entry) => entry.id === model);
-      return modelMetadata?.contextWindow ?? customSettings.contextWindow ?? getContextWindow(model);
+      return getContextWindow(model, resolveConfiguredContextWindow(customSettings, model));
     }
 
     if (provider === "llamacpp") {
@@ -173,21 +179,21 @@ export class ProviderConfigManager {
     if (provider === "openrouter") {
       try {
         const contextWindow = await getOpenRouterModelContextWindow(model);
-        if (contextWindow) return contextWindow;
+        if (contextWindow) return getContextWindow(model, contextWindow);
       } catch {
         // OpenRouter metadata is best-effort; fall back to local inference.
       }
     }
 
     if (provider === "autohandai") {
-      return getAutohandAICloudModelContextWindow(model);
+      return getContextWindow(model, getAutohandAICloudModelContextWindow(model));
     }
 
     if (provider === "anthropic") {
       const catalogModel = getProviderModelOptions("anthropic").find(
         (entry) => entry.id === model,
       );
-      if (catalogModel?.contextWindow) return catalogModel.contextWindow;
+      if (catalogModel?.contextWindow) return getContextWindow(model, catalogModel.contextWindow);
     }
 
     return getContextWindow(model);
@@ -3613,9 +3619,7 @@ export class ProviderConfigManager {
       reasoningEffort = await this.promptAutohandAIReasoningEffort(newModel);
     }
 
-    const contextWindow = provider === "autohandai"
-      ? getAutohandAICloudModelContextWindow(newModel)
-      : await this.resolveContextWindow(provider, newModel);
+    const contextWindow = await this.resolveContextWindow(provider, newModel);
 
     // Save the changes
     if (provider === "azure") {
@@ -4090,8 +4094,10 @@ export class ProviderConfigManager {
       const reported = await resolveRuntimeContextWindow(async signal => provider.getContextWindow?.(signal));
       if (this.getLlm() !== provider || this.getActiveProvider() !== providerName || this.runtime.options.model !== model) return;
       if (typeof reported !== 'number' || !Number.isSafeInteger(reported) || reported <= 0) return;
-      const settings = getProviderConfig(this.runtime.config, providerName);
-      this.updateContextWindow(Math.min(reported, getContextWindow(model, settings?.contextWindow ?? reported)));
+      const settings = getCustomProviderConfig(this.runtime.config, providerName)
+        ?? getProviderConfig(this.runtime.config, providerName);
+      const configuredContextWindow = resolveConfiguredContextWindow(settings, model);
+      this.updateContextWindow(Math.min(reported, getContextWindow(model, configuredContextWindow ?? reported)));
       this.resetContextPercent();
       this.emitStatus();
     })().catch(() => {});
@@ -4295,8 +4301,12 @@ export class ProviderConfigManager {
     });
     this.setDelegator(newDelegator);
     this.setActiveProvider(provider);
+    const configuredContextWindow = resolveConfiguredContextWindow(
+      getCustomProviderConfig(this.runtime.config, provider) ?? providerConfig,
+      model,
+    );
     this.updateContextWindow(
-      getContextWindow(model, providerConfig?.contextWindow),
+      getContextWindow(model, configuredContextWindow),
     );
   }
 }

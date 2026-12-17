@@ -2633,6 +2633,98 @@ describe("AutohandAcpAdapter", () => {
       });
     });
 
+    it("maps successful todo_write tool_end updates to ACP plan updates", async () => {
+      const outputListener = mockAgent.setOutputListener.mock.calls[0][0];
+      connection.sessionUpdate.mockClear();
+
+      const todoOutput = JSON.stringify({
+        tasks: [
+          { title: "Inspect ACP adapter", status: "completed", priority: "high" },
+          { title: "Emit plan updates for todo_write", status: "in_progress" },
+          { title: "Run regression suite", status: "pending", priority: "low" },
+        ],
+        summary: "Updated task list: 33% complete (1/3)",
+      });
+
+      await outputListener({
+        type: "tool_end",
+        toolId: "todo-1",
+        toolName: "todo_write",
+        toolSuccess: true,
+        toolOutput: todoOutput,
+      });
+      await new Promise((resolve) => setImmediate(resolve));
+
+      expect(connection.sessionUpdate).toHaveBeenCalledWith({
+        sessionId,
+        update: {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "todo-1",
+          status: "completed",
+          rawOutput: { output: todoOutput },
+        },
+      });
+      expect(connection.sessionUpdate).toHaveBeenCalledWith({
+        sessionId,
+        update: {
+          sessionUpdate: "plan",
+          entries: [
+            { content: "Inspect ACP adapter", priority: "high", status: "completed" },
+            { content: "Emit plan updates for todo_write", priority: "medium", status: "in_progress" },
+            { content: "Run regression suite", priority: "low", status: "pending" },
+          ],
+        },
+      });
+    });
+
+    it("emits an empty ACP plan update when todo_write clears the task list", async () => {
+      const outputListener = mockAgent.setOutputListener.mock.calls[0][0];
+      connection.sessionUpdate.mockClear();
+
+      await outputListener({
+        type: "tool_end",
+        toolId: "todo-clear",
+        toolName: "todo_write",
+        toolSuccess: true,
+        toolOutput: "Task list cleared (0 tasks)",
+      });
+      await new Promise((resolve) => setImmediate(resolve));
+
+      expect(connection.sessionUpdate).toHaveBeenCalledWith({
+        sessionId,
+        update: {
+          sessionUpdate: "plan",
+          entries: [],
+        },
+      });
+    });
+
+    it("does not emit an ACP plan update when todo_write fails or is skipped", async () => {
+      const outputListener = mockAgent.setOutputListener.mock.calls[0][0];
+      connection.sessionUpdate.mockClear();
+
+      await outputListener({
+        type: "tool_end",
+        toolId: "todo-fail",
+        toolName: "todo_write",
+        toolSuccess: false,
+        toolError: "disk full",
+      });
+      await outputListener({
+        type: "tool_end",
+        toolId: "todo-skip",
+        toolName: "todo_write",
+        toolSuccess: true,
+        toolOutput: "todo_write skipped: tasks must be an array",
+      });
+      await new Promise((resolve) => setImmediate(resolve));
+
+      const planCalls = connection.sessionUpdate.mock.calls.filter(
+        (call: Array<{ update?: { sessionUpdate?: string } }>) => call[0]?.update?.sessionUpdate === "plan",
+      );
+      expect(planCalls).toHaveLength(0);
+    });
+
     it("emits sessionStart hook with startup type on newSession", async () => {
       // newSession already called in beforeEach — check that extNotification was called with sessionStart
       const extNotif = connection.extNotification as ReturnType<typeof vi.fn>;

@@ -51,7 +51,9 @@ import type { ToolManager } from '../toolManager.js';
 import type { ToolsRegistry } from '../toolsRegistry.js';
 import { calculateContextUsage, getContextWindow } from '../context/tokenizer.js';
 import { filterToolsByRelevance, limitToolSelection } from '../toolFilter.js';
-import { selectCodeModeTools } from './CodeModeRunner.js';
+import { formatCodeModeDirectCallError, selectCodeModeTools } from './CodeModeRunner.js';
+import { isCustomProviderName } from '../../providers/customProviders.js';
+import { SESSION_BOOTSTRAP_KEY } from './SessionBootstrapBuilder.js';
 import type { PeerCommunicationRuntime } from './PeerCommunicationRuntime.js';
 import type { AgentPeerRuntime } from './AgentPeerRuntime.js';
 import { pushBounded } from '../../utils/bounded.js';
@@ -294,9 +296,53 @@ function getSessionPromptCacheDirective(host: AgentReactLoopHost) {
 }
 
 /**
- * Seed cloud sessions with available tools so moving from reading to editing does
- * not invalidate the entire conversation cache. Bound the seed for large MCP
- * registries; current relevant tools still take precedence at the provider limit.
+ * Place runtime context blocks (such as `[Session Bootstrap]`) with the leading
+ * system context before the conversation instead of letting `normalizePromptRoles`
+ * append them as trailing user messages after the latest tool result on every turn.
+ */
+export function prepareRequestMessages(messages: readonly MultimodalMessage[]): MultimodalMessage[] {
+  const leading: MultimodalMessage[] = [];
+  const runtimeContext: MultimodalMessage[] = [];
+  const rest: MultimodalMessage[] = [];
+  let inConversation = false;
+
+  for (const message of messages) {
+    const isRuntimeContext = message.role === 'system' && (
+      Boolean(message.runtimeContextKey)
+      || toTextOnlyContent(message.content).startsWith(SESSION_BOOTSTRAP_KEY)
+    );
+    if (isRuntimeContext) {
+      const { runtimeContextKey: _key, ...withoutKey } = message;
+      runtimeContext.push(withoutKey);
+      continue;
+    }
+    if (!inConversation && message.role === 'system') {
+      leading.push(message);
+      continue;
+    }
+    inConversation = true;
+    rest.push(message);
+  }
+
+  return normalizePromptRoles([...leading, ...runtimeContext, ...rest]);
+}
+
+function usesCacheStableTools(host: AgentReactLoopHost): boolean {
+  const provider = host.activeProvider ?? host.runtime.config.provider;
+  if (usesAutohandAICloud(host.runtime.config, provider)) {
+    return host.isPromptCachingEnabled?.() === true;
+  }
+  if (isCustomProviderName(provider)) {
+    return host.runtime.config.features?.promptCaching !== false;
+  }
+  return false;
+}
+
+/**
+ * Seed cloud and custom-provider sessions with available tools so moving from
+ * reading to editing does not invalidate the entire conversation cache. Bound
+ * the seed for large MCP registries; current relevant tools still take
+ * precedence at the provider limit.
  */
 function selectCacheStableTools(
   host: AgentReactLoopHost,
@@ -305,15 +351,17 @@ function selectCacheStableTools(
   toolSet: PromptCacheToolSet,
   messages: LLMMessage[],
 ): FunctionDefinition[] {
-  if (!usesAutohandAICloud(host.runtime.config, host.activeProvider) || host.isPromptCachingEnabled?.() !== true) {
+  if (!usesCacheStableTools(host)) {
     return relevant;
   }
+  const provider = host.activeProvider ?? host.runtime.config.provider;
   const sessionId = host.sessionManager.getCurrentSession()?.metadata.sessionId;
-  if (!sessionId) return relevant;
+  const cacheKey = sessionId ?? (isCustomProviderName(provider) ? `custom:${provider}` : undefined);
+  if (!cacheKey) return relevant;
   const initialTools = limitToolSelection(
     allTools, relevant, messages, host.llm.getCapabilities?.().maxTools ?? 128,
   );
-  return toolSet.select(sessionId, allTools, relevant, initialTools);
+  return toolSet.select(cacheKey, allTools, relevant, initialTools);
 }
 
 /**
@@ -625,6 +673,7 @@ export async function runAgentReactLoop(
     let hadToolWork = false;
     let pendingGoalCompletion: { goalId?: string; commit: () => Promise<GoalMutationResult> } | undefined;
     let advisorRejections = 0;
+    let nestedAdvisorPause: string | undefined;
     let revisingAnswerOnly = false;
     let rejectedRevisionCalls = 0;
     const executeNestedToolCalls: NonNullable<ToolExecutionContext['executeNestedToolCalls']> = async (calls, execute) => {
@@ -636,6 +685,9 @@ export async function runAgentReactLoop(
         const review = await reviewEvidence.consultAdvisor(advisor, checkpoint, JSON.stringify(calls));
         if (review.verdict !== 'approved') {
           advisorRejections += 1;
+          if (review.verdict === 'unavailable' || advisorRejections >= 3) {
+            nestedAdvisorPause = review.feedback;
+          }
           return refused(review.feedback);
         }
       }
@@ -646,6 +698,9 @@ export async function runAgentReactLoop(
           const review = await reviewEvidence.consultAdvisor(advisor, 'repeated_failure', JSON.stringify({ call, result }));
           if (review.verdict !== 'approved') {
             advisorRejections += 1;
+            if (review.verdict === 'unavailable' || advisorRejections >= 3) {
+              nestedAdvisorPause = review.feedback;
+            }
             return refused(review.feedback);
           }
         }
@@ -787,6 +842,9 @@ export async function runAgentReactLoop(
       if (toolsWithheldByLoopGuard || toolsWithheldForRecovery || revisingAnswerOnly) {
         tools = [];
       }
+      const offeredCodeModeToolNames = programmaticTools && tools.length > 0
+        ? new Set(tools.map((tool) => tool.name))
+        : undefined;
 
       // Use ContextOrchestrator for smart auto-compaction
       const model = await resolveTurnModel(host, abortController.signal);
@@ -882,7 +940,7 @@ export async function runAgentReactLoop(
         ) as 'none' | 'normal' | 'extended' | undefined ?? 'normal';
 
         const requestTools = supportsNativeToolCalling && tools.length > 0 ? tools : undefined;
-        let requestMessages = normalizePromptRoles(messagesWithImages);
+        let requestMessages = prepareRequestMessages(messagesWithImages);
         const maxTokens = responseTokenLimit(host.contextWindow);
         const baseUsage = calculateContextUsage(
           requestMessages.map(message => ({ ...message, content: toTextOnlyContent(message.content) })),
@@ -1194,8 +1252,15 @@ export async function runAgentReactLoop(
       }
 
       if (payload.toolCalls && payload.toolCalls.length > 0) {
-        if (advisor && !hadToolWork) await reviewEvidence.recordTurnBaseline();
-        const checkpoint = checkpointForCalls(payload.toolCalls);
+        const unofferedCodeModeCalls = offeredCodeModeToolNames
+          ? payload.toolCalls.filter((call) => !offeredCodeModeToolNames.has(call.tool))
+          : [];
+        const offeredCalls = unofferedCodeModeCalls.length > 0
+          ? payload.toolCalls.filter((call) => offeredCodeModeToolNames!.has(call.tool))
+          : payload.toolCalls;
+
+        if (advisor && !hadToolWork && offeredCalls.length > 0) await reviewEvidence.recordTurnBaseline();
+        const checkpoint = offeredCalls.length > 0 ? checkpointForCalls(offeredCalls) : undefined;
         if (advisor && checkpoint) {
           const review = await reviewEvidence.consultAdvisor(advisor, checkpoint, JSON.stringify(payload));
           if (review.verdict !== 'approved') {
@@ -1242,15 +1307,50 @@ export async function runAgentReactLoop(
           continue;
         }
 
+        if (unofferedCodeModeCalls.length > 0 && offeredCalls.length === 0) {
+          for (const call of unofferedCodeModeCalls) {
+            const error = formatCodeModeDirectCallError(call.tool, allTools);
+            host.conversation.addMessage({
+              role: 'tool',
+              name: call.tool,
+              content: error,
+              tool_call_id: call.id,
+            });
+            await host.saveToolMessage(call.tool, error, call.id);
+          }
+          host.updateContextUsage(host.conversation.history(), tools);
+          expectedOutboundToolResultIds = currentAssistantToolCallIds;
+          continue;
+        }
+
         if (payload.commentary) host.inkRenderer?.addAssistantMessage?.(payload.commentary);
         else host.inkRenderer?.setStreamingResponse?.(null);
 
-        const cropCalls = payload.toolCalls.filter((call) => call.tool === 'smart_context_cropper');
-        const otherCalls = payload.toolCalls.filter((call) => call.tool !== 'smart_context_cropper');
+        const cropCalls = offeredCalls.filter((call) => call.tool === 'smart_context_cropper');
+        const otherCalls = offeredCalls.filter((call) => call.tool !== 'smart_context_cropper');
 
         // Collect all output lines for a single batch write
         const outputLines: string[] = [];
         const stepResults: ToolExecutionResult[] = [];
+
+        if (unofferedCodeModeCalls.length > 0) {
+          for (const call of unofferedCodeModeCalls) {
+            const error = formatCodeModeDirectCallError(call.tool, allTools);
+            host.conversation.addMessage({
+              role: 'tool',
+              name: call.tool,
+              content: error,
+              tool_call_id: call.id,
+            });
+            await host.saveToolMessage(call.tool, error, call.id);
+            stepResults.push({
+              tool: call.tool,
+              success: false,
+              kind: 'validation',
+              error,
+            });
+          }
+        }
 
         // Extract thought for display
         // Note: by this point, parseAssistantReactPayload has already extracted
@@ -1624,6 +1724,13 @@ export async function runAgentReactLoop(
             );
           }
 
+          if (nestedAdvisorPause !== undefined) {
+            const feedback = nestedAdvisorPause;
+            nestedAdvisorPause = undefined;
+            renderFinalResponse(diagnosticWithReply(`Work paused for Moa review: ${feedback}`));
+            return { status: 'incomplete', reason: 'advisor_review' };
+          }
+
           // Track per-tool consecutive failures (catches loops where LLM varies args but same tool keeps failing)
           for (const [resultIndex, result] of results.entries()) {
             const call = otherCalls[resultIndex];
@@ -1640,6 +1747,12 @@ export async function runAgentReactLoop(
               continue;
             }
             if (!result.success) {
+              if (
+                result.kind === 'authorization'
+                && (result.error?.startsWith('Checkpoint review:') || result.output?.startsWith('Checkpoint review:'))
+              ) {
+                continue;
+              }
               const count = (toolConsecutiveFailures.get(result.tool) ?? 0) + 1;
               toolConsecutiveFailures.set(result.tool, count);
               if (count >= perToolFailureLimit) {

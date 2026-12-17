@@ -66,6 +66,11 @@ export interface NormalizeOutboundMessagesOptions {
   orphanedToolResults?: "drop" | "recover";
   /** Builds the replacement message when `orphanedToolResults` is `recover`. */
   recoverOrphanedToolResult?: (message: MultimodalMessage) => Record<string, unknown>;
+  /**
+   * Preserve `reasoning_content` on assistant messages within the current turn
+   * (after the last real user message). Defaults to `true`.
+   */
+  preserveReasoningContent?: boolean;
 }
 
 export function isBlankContent(content: unknown): boolean {
@@ -173,9 +178,34 @@ export function normalizePromptRoles(messages: readonly MultimodalMessage[]): Mu
   return [...normalized, ...currentContext];
 }
 
+function readReasoningContent(message: MultimodalMessage): string | undefined {
+  if (message.role !== "assistant") {
+    return undefined;
+  }
+  const direct = (message as MultimodalMessage & { reasoning_content?: unknown }).reasoning_content;
+  if (typeof direct === "string" && direct.trim().length > 0) {
+    return direct;
+  }
+  if (!message.reasoningBlocks?.length) {
+    return undefined;
+  }
+  const parts: string[] = [];
+  for (const block of message.reasoningBlocks) {
+    if (
+      block.type === "reasoning_content"
+      && typeof block.reasoning_content === "string"
+      && block.reasoning_content.trim().length > 0
+    ) {
+      parts.push(block.reasoning_content);
+    }
+  }
+  return parts.length > 0 ? parts.join("\n") : undefined;
+}
+
 function toOutboundMessage(
   message: MultimodalMessage,
   transformContent: (content: MultimodalMessage["content"]) => unknown,
+  includeReasoningContent: boolean,
 ): Record<string, unknown> {
   const outbound: Record<string, unknown> = {
     role: message.role,
@@ -193,6 +223,13 @@ function toOutboundMessage(
     // which Anthropic rejects as a malformed request.
     if (isBlankContent(outbound.content)) {
       outbound.content = null;
+    }
+  }
+
+  if (includeReasoningContent) {
+    const reasoningContent = readReasoningContent(message);
+    if (reasoningContent !== undefined) {
+      outbound.reasoning_content = reasoningContent;
     }
   }
 
@@ -221,7 +258,18 @@ export function normalizeOutboundMessages(
   messages: MultimodalMessage[],
   options: NormalizeOutboundMessagesOptions = {},
 ): Record<string, unknown>[] {
+  const preserveReasoningContent = options.preserveReasoningContent !== false;
+  // Locate the last real user turn before normalizePromptRoles turns system/runtime
+  // context entries into trailing user messages.
+  let lastRealUser: MultimodalMessage | undefined;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i]?.role === "user") {
+      lastRealUser = messages[i];
+      break;
+    }
+  }
   messages = normalizePromptRoles(normalizeToolCallHistory(messages));
+  const turnStartIndex = lastRealUser ? messages.lastIndexOf(lastRealUser) : -1;
   const transformContent = options.transformContent ?? ((content) => content);
   const knownToolCallIds = new Set<string>();
   const answeredToolCallIds = new Set<string>();
@@ -249,11 +297,12 @@ export function normalizeOutboundMessages(
     }
   };
 
-  for (const message of messages) {
+  for (let index = 0; index < messages.length; index++) {
+    const message = messages[index];
     if (message.role === "tool") {
       const isOrphaned = !message.tool_call_id || !knownToolCallIds.has(message.tool_call_id);
       if (!isOrphaned) {
-        outbound.push(toOutboundMessage(message, transformContent));
+        outbound.push(toOutboundMessage(message, transformContent, false));
         continue;
       }
       if (options.orphanedToolResults !== "recover" || isBlankContent(message.content)) {
@@ -276,7 +325,8 @@ export function normalizeOutboundMessages(
       continue;
     }
 
-    outbound.push(toOutboundMessage(message, transformContent));
+    const includeReasoningContent = preserveReasoningContent && index > turnStartIndex;
+    outbound.push(toOutboundMessage(message, transformContent, includeReasoningContent));
 
     if (!hasToolCalls) {
       continue;

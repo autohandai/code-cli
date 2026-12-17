@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { TurnTodos } from '../../../src/core/agent/TurnTodos.js';
+import { parseTodoWritePlanEntries, TurnTodos } from '../../../src/core/agent/TurnTodos.js';
 import { SteeringQueue, MAX_STEERING_MESSAGES } from '../../../src/core/agent/SteeringQueue.js';
 import { ToolLoopGuard, ToolReflectionGuard } from '../../../src/core/agent/ToolLoopPolicy.js';
 
@@ -66,6 +66,24 @@ describe('tool and input transitions', () => {
     fail = false;
     await todos.replace([]);
     expect(todos.pendingTitles()).toEqual([]);
+  });
+
+  it('round-trips TurnTodos output into ACP plan entries', async () => {
+    const todos = new TurnTodos(async () => {}, () => true);
+    const updated = await todos.replace([
+      { content: 'Read adapter', status: 'completed', priority: 'high' },
+      { title: 'Wire todo_write plan', status: 'in_progress' },
+      { content: 'Add tests', status: 'unknown_status', priority: 'low' },
+    ]);
+    expect(parseTodoWritePlanEntries(updated)).toEqual([
+      { content: 'Read adapter', priority: 'high', status: 'completed' },
+      { content: 'Wire todo_write plan', priority: 'medium', status: 'in_progress' },
+      { content: 'Add tests', priority: 'low', status: 'pending' },
+    ]);
+
+    const cleared = await todos.replace([]);
+    expect(parseTodoWritePlanEntries(cleared)).toEqual([]);
+    expect(parseTodoWritePlanEntries('todo_write skipped: tasks must be an array')).toBeNull();
   });
 
   it('preserves every accepted steering message in arrival order under backpressure', () => {

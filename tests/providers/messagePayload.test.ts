@@ -132,3 +132,124 @@ describe('custom provider reasoning effort', () => {
     expect(payload.reasoning_effort).toBe('none');
   });
 });
+
+describe('reasoning_content preservation across tool calls (#781)', () => {
+  it('preserves reasoning_content on current-turn assistant messages even with trailing runtime context', () => {
+    const history: MultimodalMessage[] = [
+      { role: 'system', content: 'System prompt' },
+      { role: 'user', content: 'Earlier question' },
+      {
+        role: 'assistant',
+        content: 'Earlier answer',
+        reasoningBlocks: [{ type: 'reasoning_content', reasoning_content: 'old turn thinking' }],
+      },
+      { role: 'user', content: 'Read package.json' },
+      {
+        role: 'assistant',
+        content: '',
+        tool_calls: [call('tc-1', '{"path":"package.json"}')],
+        reasoningBlocks: [{ type: 'reasoning_content', reasoning_content: 'Need to inspect package.json first.' }],
+      },
+      { role: 'tool', tool_call_id: 'tc-1', content: '{"name":"autohand"}' },
+      { role: 'system', runtimeContextKey: 'todo', content: 'Active todos: 1' },
+    ];
+
+    const payload = normalizeOutboundMessages(history);
+    const assistants = payload.filter((message) => message.role === 'assistant');
+    expect(assistants).toHaveLength(2);
+    // Earlier turn reasoning is dropped.
+    expect(assistants[0]).not.toHaveProperty('reasoning_content');
+    // Current turn reasoning is preserved alongside tool_calls and null content.
+    expect(assistants[1]).toMatchObject({
+      role: 'assistant',
+      content: null,
+      reasoning_content: 'Need to inspect package.json first.',
+      tool_calls: [call('tc-1', '{"path":"package.json"}')],
+    });
+  });
+
+  it('ignores non-reasoning_content provider blocks and honors preserveReasoningContent: false', () => {
+    const history: MultimodalMessage[] = [
+      { role: 'user', content: 'Inspect' },
+      {
+        role: 'assistant',
+        content: '',
+        tool_calls: [call('tc-1', '{"path":"a.ts"}')],
+        reasoningBlocks: [
+          { type: 'reasoning', id: 'rs_1', encrypted_content: 'opaque' },
+          { type: 'thinking', thinking: 'anthropic thinking', signature: 'sig' },
+        ],
+      },
+      { role: 'tool', tool_call_id: 'tc-1', content: 'ok' },
+    ];
+    expect(normalizeOutboundMessages(history)[1]).not.toHaveProperty('reasoning_content');
+
+    const withReasoning: MultimodalMessage[] = [
+      { role: 'user', content: 'Inspect' },
+      {
+        role: 'assistant',
+        content: '',
+        tool_calls: [call('tc-1', '{"path":"a.ts"}')],
+        reasoningBlocks: [{ type: 'reasoning_content', reasoning_content: 'step 1' }],
+      },
+      { role: 'tool', tool_call_id: 'tc-1', content: 'ok' },
+    ];
+    expect(normalizeOutboundMessages(withReasoning, { preserveReasoningContent: false })[1])
+      .not.toHaveProperty('reasoning_content');
+  });
+
+  it('round-trips reasoning_content through CustomOpenAICompatibleProvider across buffered and streamed tool turns', async () => {
+    const sseBody = [
+      `data: ${JSON.stringify({ id: 's1', choices: [{ delta: { reasoning_content: 'Think step 1. ' } }] })}\n\n`,
+      `data: ${JSON.stringify({ id: 's1', choices: [{ delta: { reasoning_content: 'Call read_file.' } }] })}\n\n`,
+      `data: ${JSON.stringify({ id: 's1', choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: { name: 'read_file', arguments: '{"path":"README.md"}' } }] }, finish_reason: 'tool_calls' }] })}\n\n`,
+      'data: [DONE]\n\n',
+    ].join('');
+
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(sseBody, { status: 200, headers: { 'content-type': 'text/event-stream' } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        choices: [{ message: { content: 'Done', reasoning_content: 'Final check.' }, finish_reason: 'stop' }],
+      }), { status: 200, headers: { 'content-type': 'application/json' } }));
+
+    const provider = new CustomOpenAICompatibleProvider({
+      id: 'exo', displayName: 'EXO', apiFormat: 'openai-compatible',
+      baseUrl: 'http://localhost:52415/v1', apiKeyRequired: false, model: 'qwen3.6',
+    }, { maxRetries: 0 });
+
+    const firstReply = await provider.complete({
+      messages: [{ role: 'user', content: 'Summarize README' }],
+      stream: true,
+    });
+    expect(firstReply.reasoning).toBe('Think step 1. Call read_file.');
+    expect(firstReply.reasoningBlocks).toEqual([
+      { type: 'reasoning_content', reasoning_content: 'Think step 1. Call read_file.' },
+    ]);
+
+    const secondReply = await provider.complete({
+      messages: [
+        { role: 'user', content: 'Summarize README' },
+        {
+          role: 'assistant',
+          content: firstReply.content,
+          tool_calls: firstReply.toolCalls,
+          reasoningBlocks: firstReply.reasoningBlocks,
+        },
+        { role: 'tool', tool_call_id: 'call_1', content: '# Autohand' },
+      ],
+      stream: false,
+    });
+    expect(secondReply.reasoningBlocks).toEqual([
+      { type: 'reasoning_content', reasoning_content: 'Final check.' },
+    ]);
+
+    const secondPayload = JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body)) as {
+      messages: Array<Record<string, unknown>>;
+    };
+    expect(secondPayload.messages[1]).toMatchObject({
+      role: 'assistant',
+      content: null,
+      reasoning_content: 'Think step 1. Call read_file.',
+    });
+  });
+});

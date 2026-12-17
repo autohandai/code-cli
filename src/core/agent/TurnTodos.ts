@@ -1,6 +1,16 @@
 import chalk from 'chalk';
 
 export const TODO_ACTIVITY_STATE_PATH = '.autohand/agents/tasks/todos.json';
+export const TODO_LIST_CLEARED_OUTPUT = 'Task list cleared (0 tasks)';
+
+export type TodoPlanPriority = 'high' | 'medium' | 'low';
+export type TodoPlanStatus = 'pending' | 'in_progress' | 'completed';
+
+export interface TodoPlanEntry {
+  content: string;
+  priority: TodoPlanPriority;
+  status: TodoPlanStatus;
+}
 
 export interface ActivityTodo {
   id: string;
@@ -8,7 +18,72 @@ export interface ActivityTodo {
   title: string;
   status: string;
   activeForm: string;
+  priority?: TodoPlanPriority;
   [key: string]: unknown;
+}
+
+function isTodoPlanPriority(value: unknown): value is TodoPlanPriority {
+  return value === 'high' || value === 'medium' || value === 'low';
+}
+
+function normalizeTodoPlanStatus(value: unknown): TodoPlanStatus {
+  if (value === 'completed' || value === 'in_progress' || value === 'pending') {
+    return value;
+  }
+  return 'pending';
+}
+
+export function toTodoPlanEntries(todos: readonly ActivityTodo[]): TodoPlanEntry[] {
+  const entries: TodoPlanEntry[] = [];
+  for (const todo of todos) {
+    const content = (todo.content || todo.title).trim();
+    if (!content) continue;
+    entries.push({
+      content,
+      priority: isTodoPlanPriority(todo.priority) ? todo.priority : 'medium',
+      status: normalizeTodoPlanStatus(todo.status),
+    });
+  }
+  return entries;
+}
+
+export function parseTodoWritePlanEntries(output: string | undefined): TodoPlanEntry[] | null {
+  if (typeof output !== 'string') {
+    return null;
+  }
+  if (output === TODO_LIST_CLEARED_OUTPUT) {
+    return [];
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(output);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return null;
+  }
+  const tasks = (parsed as { tasks?: unknown }).tasks;
+  if (!Array.isArray(tasks)) {
+    return null;
+  }
+  const entries: TodoPlanEntry[] = [];
+  for (const item of tasks) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const record = item as Record<string, unknown>;
+    const content = typeof record.content === 'string' && record.content.trim()
+      ? record.content.trim()
+      : typeof record.title === 'string' && record.title.trim()
+        ? record.title.trim()
+        : '';
+    if (!content) continue;
+    entries.push({
+      content,
+      priority: isTodoPlanPriority(record.priority) ? record.priority : 'medium',
+      status: normalizeTodoPlanStatus(record.status),
+    });
+  }
+  return entries;
 }
 
 function normalizeTasks(tasks: unknown[]): ActivityTodo[] {
@@ -37,7 +112,7 @@ function describeTasks(allTodos: ActivityTodo[], activitySurfaceHandled: boolean
       console.log(chalk.dim('\n📋 Task list cleared'));
       console.log();
     }
-    return 'Task list cleared (0 tasks)';
+    return TODO_LIST_CLEARED_OUTPUT;
   }
 
   const completedTasks = allTodos.filter((t) => t.status === 'completed');
@@ -89,6 +164,7 @@ function describeTasks(allTodos: ActivityTodo[], activitySurfaceHandled: boolean
     tasks: allTodos.map((task) => ({
       title: task.title,
       status: typeof task.status === 'string' ? task.status : 'pending',
+      ...(isTodoPlanPriority(task.priority) ? { priority: task.priority } : {}),
     })),
     summary,
   });

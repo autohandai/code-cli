@@ -42,6 +42,12 @@ interface PromptTeam {
   }>;
 }
 
+export interface PromptMcpServerInfo {
+  name: string;
+  status?: 'connected' | 'disconnected' | 'error';
+  instructions?: string;
+}
+
 export interface SystemPromptBuilderOptions {
   runtime: AgentRuntime;
   supportsNativeToolCalling?: boolean;
@@ -55,6 +61,24 @@ export interface SystemPromptBuilderOptions {
   getActiveSkills: () => PromptSkillSummary[];
   getTeam: () => PromptTeam | null;
   getSwarm?: () => import('../swarm/types.js').SwarmSnapshot | null;
+  getMcpServers?: () => readonly PromptMcpServerInfo[];
+}
+
+const LOCAL_OR_CUSTOM_PROVIDER_NAMES = new Set(['ollama', 'llamacpp', 'lmstudio', 'mlx']);
+
+export function isLocalOrCustomProvider(provider: string | undefined): boolean {
+  if (!provider) {
+    return false;
+  }
+  const normalized = provider.trim().toLowerCase();
+  return normalized.startsWith('custom:') || LOCAL_OR_CUSTOM_PROVIDER_NAMES.has(normalized);
+}
+
+export function hasExplicitMcpServersConfigured(config: AgentRuntime['config']): boolean {
+  if (config.mcp?.enabled === false) {
+    return false;
+  }
+  return (config.mcp?.servers?.length ?? 0) > 0;
 }
 
 const VENDOR_SKILL_SOURCES: readonly SkillSource[] = [
@@ -129,7 +153,15 @@ export class SystemPromptBuilder {
     }
 
     await this.options.refreshRuntimeExtensions?.();
+    const isLocalProvider = isLocalOrCustomProvider(runtime.config.provider);
     const toolDefs = this.options.getToolDefinitions();
+    const mcpServers = this.options.getMcpServers?.() ?? [];
+    const connectedMcpServers = mcpServers.filter((server) => server.status === 'connected');
+    const hasExplicitMcp = hasExplicitMcpServersConfigured(runtime.config);
+    const hasActiveMcp = hasExplicitMcp
+      || connectedMcpServers.length > 0
+      || toolDefs.some((tool) => tool.name.startsWith('mcp__'));
+    const omitUnusedMcpGuidance = isLocalProvider && !hasActiveMcp;
     const codeMode = isCodeModeEnabled(runtime.config);
     const toolCatalog = codeMode
       ? [
@@ -375,7 +407,9 @@ export class SystemPromptBuilder {
         'Batch independent calls with Promise.all; await dependent calls in order. Return concise results and the evidence needed for your next decision, keeping irrelevant intermediate output inside the script.',
         'All registered task tools, including goals and research, use the same permission and hook checks as direct calls. Denial or cancellation stops the script.',
         'If a script tool result has images: true, return immediately so the next model response can inspect the attached images before taking further action.',
-        'Use ask_followup_question directly for user questions. Browser, desktop, and MCP tools use the script bridge; return after image observations so the model can inspect them. Scripts cannot nest another script.',
+        omitUnusedMcpGuidance
+          ? 'Use ask_followup_question directly for user questions. Browser and desktop tools use the script bridge; return after image observations so the model can inspect them. Scripts cannot nest another script.'
+          : 'Use ask_followup_question directly for user questions. Browser, desktop, and MCP tools use the script bridge; return after image observations so the model can inspect them. Scripts cannot nest another script.',
       ] : [
         'Exact tool schemas are selected per request based on the user intent and recent tool results.',
         'The native tool list for the current request is the source of truth for callable arguments.',
@@ -506,12 +540,33 @@ export class SystemPromptBuilder {
       parts.push('', ...instructions);
     }
 
+    const mcpInstructionServers = mcpServers.filter((server) => {
+      if (!server.instructions?.trim()) {
+        return false;
+      }
+      if (isLocalProvider && !hasExplicitMcp) {
+        return server.status === 'connected';
+      }
+      return server.status !== 'disconnected' && server.status !== 'error';
+    });
+    if (mcpInstructionServers.length > 0) {
+      parts.push('', '## MCP Server Instructions');
+      for (const server of mcpInstructionServers) {
+        parts.push('', `### ${server.name}`, server.instructions!.trim());
+      }
+    }
+
     const adaptiveSkills = isAdaptiveSkillsEnabled(runtime.config);
     if (adaptiveSkills) parts.push('', '## Skill Discovery', SKILL_DISCOVERY_CONTRACT);
     const allSkills = adaptiveSkills ? [] : this.options.listSkills();
     if (allSkills.length > 0) {
       parts.push('', '## Available Skills');
-      if (this.options.compactSkillIndex !== false) {
+      if (isLocalProvider) {
+        parts.push(
+          'Skills are loaded on demand when invoked or activated. Use the `skill` tool with command `info` or `activate` when a listed skill name looks relevant.'
+        );
+        parts.push(formatSkillNameIndex(allSkills));
+      } else if (this.options.compactSkillIndex !== false) {
         parts.push(
           'Skills are specialized instruction packages. When one of these names looks relevant, use the `skill` tool with command `info` to read its description, then `activate` to load it (`list` shows every skill with its description).'
         );

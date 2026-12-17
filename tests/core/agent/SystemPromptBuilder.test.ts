@@ -4,7 +4,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import { describe, expect, it, vi } from 'vitest';
-import { SystemPromptBuilder } from '../../../src/core/agent/SystemPromptBuilder.js';
+import {
+  isLocalOrCustomProvider,
+  SystemPromptBuilder,
+} from '../../../src/core/agent/SystemPromptBuilder.js';
 
 describe('SystemPromptBuilder', () => {
   function createBuilder(overrides: Partial<ConstructorParameters<typeof SystemPromptBuilder>[0]> = {}) {
@@ -61,5 +64,132 @@ describe('SystemPromptBuilder', () => {
 
     expect(prompt).not.toContain('## Final Answer');
     expect(prompt).not.toContain('SITREP:');
+  });
+
+  it('identifies local and custom providers', () => {
+    for (const provider of ['ollama', 'llamacpp', 'lmstudio', 'mlx', 'custom:local-demo', 'CUSTOM:VLLM']) {
+      expect(isLocalOrCustomProvider(provider)).toBe(true);
+    }
+    for (const provider of ['openrouter', 'anthropic', 'openai', undefined, '']) {
+      expect(isLocalOrCustomProvider(provider)).toBe(false);
+    }
+  });
+
+  it.each(['ollama', 'llamacpp', 'lmstudio', 'mlx', 'custom:local-demo'] as const)(
+    'uses a compact on-demand skills index for local/custom provider %s even when compactSkillIndex is false',
+    async (provider) => {
+      const prompt = await createBuilder({
+        compactSkillIndex: false,
+        runtime: {
+          options: {},
+          workspaceRoot: process.cwd(),
+          config: {
+            provider: provider as never,
+          },
+        },
+        listSkills: () => [
+          {
+            name: 'zebra-skill',
+            description: 'Very long verbose description that should not be dumped for local models',
+          },
+          {
+            name: 'alpha-skill',
+            description: 'Another verbose description that wastes local context tokens',
+            isActive: true,
+          },
+        ],
+      }).build();
+
+      expect(prompt).toContain('## Available Skills');
+      expect(prompt).toContain('loaded on demand when invoked or activated');
+      expect(prompt).toContain('alpha-skill [ACTIVE], zebra-skill');
+      expect(prompt).not.toContain('Very long verbose description that should not be dumped for local models');
+      expect(prompt).not.toContain('Another verbose description that wastes local context tokens');
+    },
+  );
+
+  it('preserves verbose skills descriptions for cloud providers when compactSkillIndex is false', async () => {
+    const prompt = await createBuilder({
+      compactSkillIndex: false,
+      runtime: {
+        options: {},
+        workspaceRoot: process.cwd(),
+        config: {
+          provider: 'openrouter',
+        },
+      },
+      listSkills: () => [
+        {
+          name: 'alpha-skill',
+          description: 'Detailed cloud skill description',
+        },
+      ],
+    }).build();
+
+    expect(prompt).toContain('- **alpha-skill**: Detailed cloud skill description');
+  });
+
+  it('omits unused/unconnected MCP server instructions and MCP bridge guidance for local providers when no MCP servers are explicitly enabled', async () => {
+    const prompt = await createBuilder({
+      supportsNativeToolCalling: false,
+      runtime: {
+        options: {},
+        workspaceRoot: process.cwd(),
+        config: {
+          provider: 'ollama',
+          features: { codeMode: true },
+        },
+      },
+      getMcpServers: () => [
+        {
+          name: 'unused-server',
+          status: 'disconnected',
+          instructions: 'Unused server prompt instructions that should be omitted.',
+        },
+        {
+          name: 'errored-server',
+          status: 'error',
+          instructions: 'Errored server prompt instructions that should be omitted.',
+        },
+      ],
+    }).build();
+
+    expect(prompt).not.toContain('## MCP Server Instructions');
+    expect(prompt).not.toContain('Unused server prompt instructions');
+    expect(prompt).not.toContain('Errored server prompt instructions');
+    expect(prompt).toContain('Browser and desktop tools use the script bridge');
+    expect(prompt).not.toContain('Browser, desktop, and MCP tools use the script bridge');
+  });
+
+  it('preserves MCP guidance and connected MCP server instructions for local providers when MCP servers are explicitly configured or connected', async () => {
+    const prompt = await createBuilder({
+      supportsNativeToolCalling: false,
+      runtime: {
+        options: {},
+        workspaceRoot: process.cwd(),
+        config: {
+          provider: 'llamacpp',
+          features: { codeMode: true },
+          mcp: {
+            enabled: true,
+            servers: [
+              { name: 'github', transport: 'stdio', command: 'npx', args: ['-y', '@modelcontextprotocol/server-github'] },
+            ],
+          },
+        },
+      },
+      getMcpServers: () => [
+        {
+          name: 'github',
+          status: 'connected',
+          instructions: 'Use github MCP tools to query pull requests.',
+        },
+      ],
+    }).build();
+
+    expect(prompt).toContain('## MCP Server Instructions');
+    expect(prompt).toContain('### github');
+    expect(prompt).toContain('Use github MCP tools to query pull requests.');
+    expect(prompt).toContain('Browser, desktop, and MCP tools use the script bridge');
   });
 });

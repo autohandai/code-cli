@@ -37,6 +37,7 @@ import type {
   SessionModeState,
   SetSessionConfigOptionRequest,
   SetSessionConfigOptionResponse,
+  PlanEntry,
   ToolCallStatus,
   CreateElicitationResponse,
 } from '@agentclientprotocol/sdk';
@@ -47,6 +48,7 @@ import type { SwarmActionInput } from '../../core/swarm/types.js';
 import type { DreamEngine } from '../../core/dream/DreamEngine.js';
 import type { DreamSnapshot } from '../../core/dream/types.js';
 import { AutohandAgent } from '../../core/agent.js';
+import { parseTodoWritePlanEntries } from '../../core/agent/TurnTodos.js';
 import { isLikelyFilePathSlashInput } from '../../core/slashInputDetection.js';
 import { ConversationManager } from '../../core/conversationManager.js';
 import type { ImageMimeType } from '../../core/ImageManager.js';
@@ -2064,6 +2066,13 @@ export class AutohandAcpAdapter implements Agent {
               },
             });
 
+            if (event.toolName === 'todo_write' && event.toolSuccess === true) {
+              const planEntries = parseTodoWritePlanEntries(event.toolOutput);
+              if (planEntries !== null) {
+                await this.emitPlanUpdate(sessionId, planEntries);
+              }
+            }
+
             // Hook: compute duration and emit post-tool notification
             const startTime = this.toolStartTimes.get(toolCallId);
             const duration = startTime ? Date.now() - startTime : 0;
@@ -2080,31 +2089,25 @@ export class AutohandAcpAdapter implements Agent {
           if (!snapshot?.team) {
             break;
           }
-          await this.connection.sessionUpdate({
-            sessionId,
-            update: {
-              sessionUpdate: 'plan',
-              entries: snapshot.tasks.map((task) => {
-                const status = task.status;
-                const interrupted = status === 'failed' || status === 'cancelled';
-                const content = task.owner ? `${task.subject} → ${task.owner}` : task.subject;
-                return {
-                  content: interrupted ? `[${status}] ${content}` : content,
-                  priority: 'medium' as const,
-                  status: interrupted ? 'pending' as const : status,
-                  _meta: {
-                    teamName: snapshot.team?.name,
-                    taskId: task.id,
-                    taskStatus: status,
-                    ...(task.owner ? { owner: task.owner } : {}),
-                  },
-                };
-              }),
+          const entries: PlanEntry[] = snapshot.tasks.map((task) => {
+            const status = task.status;
+            const interrupted = status === 'failed' || status === 'cancelled';
+            const content = task.owner ? `${task.subject} → ${task.owner}` : task.subject;
+            return {
+              content: interrupted ? `[${status}] ${content}` : content,
+              priority: 'medium' as const,
+              status: interrupted ? 'pending' as const : status,
               _meta: {
-                teamName: snapshot.team.name,
-                memberCount: snapshot.team.members.length,
+                teamName: snapshot.team?.name,
+                taskId: task.id,
+                taskStatus: status,
+                ...(task.owner ? { owner: task.owner } : {}),
               },
-            },
+            };
+          });
+          await this.emitPlanUpdate(sessionId, entries, {
+            teamName: snapshot.team.name,
+            memberCount: snapshot.team.members.length,
           });
           break;
         }
@@ -2157,6 +2160,21 @@ export class AutohandAcpAdapter implements Agent {
         `[ACP] Failed to send session update: ${err instanceof Error ? err.message : String(err)}\n`
       );
     }
+  }
+
+  private async emitPlanUpdate(
+    sessionId: string,
+    entries: PlanEntry[],
+    meta?: Record<string, unknown>,
+  ): Promise<void> {
+    await this.connection.sessionUpdate({
+      sessionId,
+      update: {
+        sessionUpdate: 'plan',
+        entries,
+        ...(meta ? { _meta: meta } : {}),
+      },
+    });
   }
 
   /**

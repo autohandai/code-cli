@@ -3635,8 +3635,8 @@ export class ActionExecutor {
   }
 
   private async recordSuccessfulMutation(filePath: string, receipt: FileWriteReceipt | undefined, source?: string): Promise<void> {
-    if (!receipt?.previousSha256 || !receipt.sourceMatchesPrevious || resolveStatefulReadMode(this.runtime.config) === 'off') return;
-    if (source !== undefined && createHash('sha256').update(source).digest('hex') !== receipt.previousSha256) return;
+    if (!receipt || !receipt.sourceMatchesPrevious || resolveStatefulReadMode(this.runtime.config) === 'off') return;
+    if (source !== undefined && (receipt.previousSha256 === null || createHash('sha256').update(source).digest('hex') !== receipt.previousSha256)) return;
     try {
       const inspection = await this.files.inspectPath(filePath);
       if (inspection.kind !== 'file') return;
@@ -4126,19 +4126,78 @@ export class ActionExecutor {
 
     // Git-style format: <<<<<<< SEARCH ... ======= ... >>>>>>> REPLACE
     const MARKERS = { search: '<<<<<<< SEARCH', div: '=======', replace: '>>>>>>> REPLACE' };
-    let remaining = blocks;
+    const lines: Array<{ text: string; start: number; end: number; lineEnd: number }> = [];
+    let offset = 0;
+    while (offset <= blocks.length) {
+      const nlIdx = blocks.indexOf('\n', offset);
+      if (nlIdx === -1) {
+        const raw = blocks.slice(offset);
+        const end = raw.endsWith('\r') ? blocks.length - 1 : blocks.length;
+        lines.push({ text: blocks.slice(offset, end), start: offset, end, lineEnd: blocks.length });
+        break;
+      }
+      const end = nlIdx > offset && blocks[nlIdx - 1] === '\r' ? nlIdx - 1 : nlIdx;
+      lines.push({ text: blocks.slice(offset, end), start: offset, end, lineEnd: nlIdx + 1 });
+      offset = nlIdx + 1;
+    }
 
-    while (remaining.includes(MARKERS.search)) {
-      const searchStart = remaining.indexOf(MARKERS.search);
-      const divPos = remaining.indexOf(MARKERS.div, searchStart);
-      const replaceEnd = remaining.indexOf(MARKERS.replace, divPos);
-
-      if (divPos === -1 || replaceEnd === -1) {
-        throw new Error('Malformed SEARCH/REPLACE block');
+    let i = 0;
+    while (i < lines.length) {
+      if (lines[i]!.text !== MARKERS.search) {
+        i += 1;
+        continue;
       }
 
-      const searchText = remaining.slice(searchStart + MARKERS.search.length, divPos).replace(/^\n/, '').replace(/\n$/, '');
-      const replaceText = remaining.slice(divPos + MARKERS.div.length, replaceEnd).replace(/^\n/, '').replace(/\n$/, '');
+      let replaceLineIdx = -1;
+      for (let j = i + 1; j < lines.length; j += 1) {
+        const text = lines[j]!.text;
+        if (text === MARKERS.search) {
+          throw new Error('Malformed SEARCH/REPLACE block: nested <<<<<<< SEARCH before >>>>>>> REPLACE');
+        }
+        if (text === MARKERS.replace) {
+          replaceLineIdx = j;
+          break;
+        }
+      }
+
+      if (replaceLineIdx === -1) {
+        throw new Error('Malformed SEARCH/REPLACE block: missing >>>>>>> REPLACE marker');
+      }
+
+      let conflictDepth = 0;
+      const allDividers: number[] = [];
+      const topLevelDividers: number[] = [];
+      for (let k = i + 1; k < replaceLineIdx; k += 1) {
+        const text = lines[k]!.text;
+        if (text === MARKERS.div) {
+          allDividers.push(k);
+          if (conflictDepth === 0) {
+            topLevelDividers.push(k);
+          }
+        } else if (text.startsWith('<<<<<<< ')) {
+          conflictDepth += 1;
+        } else if (text.startsWith('>>>>>>> ') && conflictDepth > 0) {
+          conflictDepth -= 1;
+        }
+      }
+
+      if (allDividers.length === 0) {
+        throw new Error('Malformed SEARCH/REPLACE block: missing ======= divider');
+      }
+
+      if (topLevelDividers.length !== 1 || conflictDepth !== 0) {
+        throw new Error(
+          'Ambiguous SEARCH/REPLACE block: contains multiple or unclosed ======= divider lines (for example, git merge conflict markers). Use write_file to rewrite the file cleanly instead.'
+        );
+      }
+
+      const divLineIdx = topLevelDividers[0]!;
+      const searchText = divLineIdx === i + 1
+        ? ''
+        : blocks.slice(lines[i]!.lineEnd, lines[divLineIdx - 1]!.end);
+      const replaceText = replaceLineIdx === divLineIdx + 1
+        ? ''
+        : blocks.slice(lines[divLineIdx]!.lineEnd, lines[replaceLineIdx - 1]!.end);
 
       const idx = result.indexOf(searchText);
       if (idx === -1) {
@@ -4146,7 +4205,7 @@ export class ActionExecutor {
       }
 
       result = result.slice(0, idx) + replaceText + result.slice(idx + searchText.length);
-      remaining = remaining.slice(replaceEnd + MARKERS.replace.length);
+      i = replaceLineIdx + 1;
     }
 
     return result;

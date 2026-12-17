@@ -41,9 +41,11 @@ import { recordRateLimitHeaders } from './rateLimitHeaders.js';
 function sanitizeMessages(
   messages: MultimodalMessage[],
   supportsImageInput: boolean,
+  preserveReasoningContent: boolean,
 ): Record<string, unknown>[] {
   return normalizeOutboundMessages(messages, {
     transformContent: supportsImageInput ? (content) => content : toTextOnlyContent,
+    preserveReasoningContent,
     orphanedToolResults: "recover",
     recoverOrphanedToolResult: (message) => {
       const label = message.name ? `: ${message.name}` : "";
@@ -79,6 +81,127 @@ export interface LLMGatewayCompatibleErrorLabels {
   credentialName: string;
   accountName: string;
   statusUrl?: string;
+}
+
+export interface LLMGatewayStreamTimeouts {
+  /** Timeout (ms) waiting for response headers and the first streamed chunk (e.g. local model prefill). */
+  firstTokenTimeoutMs?: number;
+  /** Idle timeout (ms) between subsequent streamed chunks once streaming has started. */
+  idleTimeoutMs?: number;
+}
+
+/**
+ * Wait for the first chunk of a streaming response using a dedicated first-token
+ * timeout (for long local-model prefill) before handing off to the inter-token
+ * stream reader with a shorter idle timeout.
+ */
+async function awaitFirstStreamChunk(
+  response: Response,
+  firstTokenTimeoutMs: number,
+  signal?: AbortSignal,
+): Promise<Response> {
+  if (!response.body) {
+    return response;
+  }
+
+  const reader = response.body.getReader();
+  const abort = (): void => {
+    void reader.cancel().catch(() => undefined);
+  };
+  signal?.addEventListener("abort", abort, { once: true });
+  if (signal?.aborted) {
+    abort();
+  }
+
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  let firstChunk: Awaited<ReturnType<typeof reader.read>>;
+  try {
+    signal?.throwIfAborted();
+    firstChunk = await Promise.race([
+      reader.read(),
+      new Promise<never>((_, reject) => {
+        timeoutId = setTimeout(() => {
+          reject(
+            new ApiError(
+              `Request timed out waiting for first streamed token (${Math.round(firstTokenTimeoutMs / 1000)}s).`,
+              "timeout",
+              0,
+              false,
+            ),
+          );
+          void reader.cancel().catch(() => undefined);
+        }, firstTokenTimeoutMs);
+      }),
+    ]);
+    signal?.throwIfAborted();
+  } catch (error) {
+    void reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+    if (signal?.aborted) {
+      throw new ApiError("Request aborted.", "cancelled", 0, false);
+    }
+    throw error;
+  } finally {
+    if (timeoutId !== undefined) {
+      clearTimeout(timeoutId);
+    }
+    signal?.removeEventListener("abort", abort);
+  }
+
+  let firstChunkSent = firstChunk.done;
+  let readerReleased = firstChunk.done;
+  if (firstChunk.done) {
+    reader.releaseLock();
+  }
+
+  const releaseReader = (): void => {
+    if (!readerReleased) {
+      readerReleased = true;
+      reader.releaseLock();
+    }
+  };
+
+  const passthrough = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      if (!firstChunkSent) {
+        firstChunkSent = true;
+        if (firstChunk.value !== undefined) {
+          controller.enqueue(firstChunk.value);
+        }
+        return;
+      }
+      if (readerReleased) {
+        controller.close();
+        return;
+      }
+      try {
+        const next = await reader.read();
+        if (next.done) {
+          releaseReader();
+          controller.close();
+        } else {
+          controller.enqueue(next.value);
+        }
+      } catch (err) {
+        releaseReader();
+        controller.error(err);
+      }
+    },
+    cancel(reason) {
+      if (readerReleased) {
+        return;
+      }
+      return reader.cancel(reason).catch(() => undefined).finally(() => {
+        releaseReader();
+      });
+    },
+  });
+
+  return new Response(passthrough, {
+    status: response.status || 200,
+    statusText: response.statusText,
+    headers: response.headers,
+  });
 }
 
 const DEFAULT_ERROR_LABELS: LLMGatewayCompatibleErrorLabels = {
@@ -296,6 +419,8 @@ export class LLMGatewayClient {
   private readonly maxRetries: number;
   private readonly retryDelay: number;
   private readonly timeout: number;
+  private readonly streamFirstTokenTimeoutMs: number;
+  private readonly streamIdleTimeoutMs: number;
   private readonly errorLabels: LLMGatewayCompatibleErrorLabels;
   private readonly reasoningEffort?: LLMGatewaySettings["reasoningEffort"];
   private readonly supportsImageInput: boolean;
@@ -306,6 +431,7 @@ export class LLMGatewayClient {
     networkSettings?: NetworkSettings,
     errorLabels: LLMGatewayCompatibleErrorLabels = DEFAULT_ERROR_LABELS,
     private readonly inferenceProvider: 'autohandai' | 'external' = 'external',
+    streamTimeouts?: LLMGatewayStreamTimeouts,
   ) {
     this.apiKey = settings.apiKey ?? "";
     this.accountId = settings.accountId;
@@ -325,6 +451,8 @@ export class LLMGatewayClient {
     );
     this.retryDelay = networkSettings?.retryDelay ?? DEFAULT_RETRY_DELAY;
     this.timeout = networkSettings?.timeout ?? DEFAULT_TIMEOUT;
+    this.streamFirstTokenTimeoutMs = streamTimeouts?.firstTokenTimeoutMs ?? this.timeout;
+    this.streamIdleTimeoutMs = streamTimeouts?.idleTimeoutMs ?? this.timeout;
   }
 
   setDefaultModel(model: string): void {
@@ -444,7 +572,11 @@ export class LLMGatewayClient {
   private buildPayload(request: LLMRequest): Record<string, unknown> {
     const payload: Record<string, unknown> = {
       model: request.model ?? this.defaultModel,
-      messages: sanitizeMessages(request.messages, this.supportsImageInput),
+      messages: sanitizeMessages(
+        request.messages,
+        this.supportsImageInput,
+        this.inferenceProvider !== "autohandai",
+      ),
       temperature: request.temperature ?? 0.2,
       max_tokens: request.maxTokens ?? 16000,
       stream: request.stream ?? false,
@@ -472,12 +604,16 @@ export class LLMGatewayClient {
   ): Promise<LLMResponse> {
     let response: Response;
 
+    const headerTimeoutMs = isStreaming
+      ? this.streamFirstTokenTimeoutMs
+      : Math.max(this.timeout, COMPLETION_TIMEOUT);
+
     try {
       // Create timeout controller
       const timeoutController = new AbortController();
       const timeoutId = setTimeout(
         () => timeoutController.abort(),
-        isStreaming ? this.timeout : Math.max(this.timeout, COMPLETION_TIMEOUT)
+        headerTimeoutMs
       );
 
       // Combine user signal with timeout
@@ -505,7 +641,7 @@ export class LLMGatewayClient {
         const isAutohandAI = this.inferenceProvider === "autohandai";
         const requestId = headers["x-autohand-client-request-id"];
         throw new ApiError(
-          `Request timed out waiting for ${this.errorLabels.serviceName} to start a response (${Math.round((isStreaming ? this.timeout : Math.max(this.timeout, COMPLETION_TIMEOUT)) / 1000)}s).`
+          `Request timed out waiting for ${this.errorLabels.serviceName} to start a response (${Math.round(headerTimeoutMs / 1000)}s).`
             + (isAutohandAI ? `\nThe request may have reached the server. Check /usage before retrying. Request ID: ${requestId}.` : ""),
           "timeout",
           0,
@@ -532,7 +668,22 @@ export class LLMGatewayClient {
     // Preserve that response without inventing incremental deltas or retrying billed work.
     if (isStreaming && !response.headers?.get('content-type')?.includes('application/json')) {
       try {
-        return await readOpenAIEventStream(response, onDelta, signal, this.timeout);
+        const streamSource = this.streamFirstTokenTimeoutMs > this.streamIdleTimeoutMs
+          ? await awaitFirstStreamChunk(response, this.streamFirstTokenTimeoutMs, signal)
+          : response;
+        const streamResult = await readOpenAIEventStream(
+          streamSource,
+          onDelta,
+          signal,
+          this.streamIdleTimeoutMs,
+        );
+        if (this.inferenceProvider !== 'autohandai' && streamResult.reasoning && !streamResult.reasoningBlocks?.length) {
+          return {
+            ...streamResult,
+            reasoningBlocks: [{ type: 'reasoning_content', reasoning_content: streamResult.reasoning }],
+          };
+        }
+        return streamResult;
       } catch (error) {
         if (error instanceof ApiError && error.code !== 'cancelled' && error.code !== 'content_blocked' && this.inferenceProvider === 'autohandai') {
           throw new ApiError(
@@ -575,6 +726,9 @@ export class LLMGatewayClient {
     }
 
     const usage = normalizeLLMUsage(json?.usage);
+    const reasoningBlocks = this.inferenceProvider !== "autohandai" && reasoning
+      ? [{ type: "reasoning_content", reasoning_content: reasoning }]
+      : undefined;
 
     return {
       id: json.id ?? "llmgateway-response",
@@ -585,6 +739,7 @@ export class LLMGatewayClient {
       finishReason: normalizeProviderFinishReason(finishReason),
       usage,
       reasoning,
+      ...(reasoningBlocks ? { reasoningBlocks } : {}),
       raw: json,
     };
   }

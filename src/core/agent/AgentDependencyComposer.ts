@@ -23,7 +23,8 @@ import { getOpenRouterModelContextWindow } from '../../providers/modelCapabiliti
 import { getHelpOrderedSlashCommands, promptInterrupt, promptNotify } from '../../ui/inputPrompt.js';
 import { isShellCommand, parseShellCommand } from '../../ui/shellCommand.js';
 import { shouldUseInkRenderer } from '../../ui/inkMode.js';
-import { getContextWindow } from '../context/tokenizer.js';
+import { getCustomProviderConfig } from '../../providers/customProviders.js';
+import { getContextWindow, resolveConfiguredContextWindow } from '../context/tokenizer.js';
 import { GitIgnoreParser } from '../../utils/gitIgnore.js';
 import { createToolFilter } from '../toolFilter.js';
 import { PEER_TOOL_NAMES } from '../peerTools.js';
@@ -500,16 +501,25 @@ export function initializeAgentDependencies(
     });
     const initialProvider = runtime.config.provider ?? 'openrouter';
     const providerSettings = getProviderConfig(runtime.config, initialProvider);
+    const customSettings = getCustomProviderConfig(runtime.config, initialProvider);
     const model = runtime.options.model ?? providerSettings?.model ?? 'unconfigured';
-    host.contextWindow = getContextWindow(model, providerSettings?.contextWindow);
+    host.contextWindow = getContextWindow(
+      model,
+      resolveConfiguredContextWindow(customSettings ?? providerSettings, model),
+    );
     if (!runtime.options.bare && runtime.options.daemon !== false && llm.getContextWindow) {
       void (async () => {
         const reported = await resolveRuntimeContextWindow(async signal => llm.getContextWindow?.(signal));
         const currentSettings = getProviderConfig(runtime.config, initialProvider);
+        const currentCustomSettings = getCustomProviderConfig(runtime.config, initialProvider);
         const currentModel = runtime.options.model ?? currentSettings?.model ?? 'unconfigured';
         if (host.llm !== llm || (runtime.config.provider ?? 'openrouter') !== initialProvider || currentModel !== model) return;
         if (typeof reported !== 'number' || !Number.isSafeInteger(reported) || reported <= 0) return;
-        const contextWindow = Math.min(reported, getContextWindow(model, currentSettings?.contextWindow ?? reported));
+        const configuredContextWindow = resolveConfiguredContextWindow(
+          currentCustomSettings ?? currentSettings,
+          model,
+        );
+        const contextWindow = Math.min(reported, getContextWindow(model, configuredContextWindow ?? reported));
         if (contextWindow === host.contextWindow) return;
         host.contextWindow = contextWindow;
         host.contextOrchestrator?.setContextWindow?.(contextWindow);
@@ -518,8 +528,10 @@ export function initializeAgentDependencies(
     }
     if (!runtime.options.bare && runtime.options.daemon !== false && initialProvider === 'openrouter' && !providerSettings?.contextWindow && model !== 'unconfigured') {
       void getOpenRouterModelContextWindow(model)
-        .then((contextWindow) => {
-          if (!contextWindow || contextWindow === host.contextWindow) return;
+        .then((reportedContextWindow) => {
+          if (!reportedContextWindow) return;
+          const contextWindow = getContextWindow(model, reportedContextWindow);
+          if (contextWindow === host.contextWindow) return;
           host.contextWindow = contextWindow;
           host.contextOrchestrator?.setContextWindow?.(contextWindow);
           if (host.conversation) {

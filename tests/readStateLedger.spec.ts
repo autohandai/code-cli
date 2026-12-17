@@ -93,6 +93,26 @@ describe('stateful read ledger', () => {
     expect(await fse.readFile(target, 'utf8')).toBe('external');
   });
 
+  it('records newly created files so immediate follow-up edits succeed in enforce mode and detect external changes (#780)', async () => {
+    const target = path.join(workspaceRoot, 'newly-created.txt');
+    const executor = createExecutor({ readBeforeWrite: true });
+    const created = await executor.executeForTool({ type: 'write_file', path: 'newly-created.txt', contents: 'hello world' }, { approvalHandled: true });
+    expect(created.success).toBe(true);
+
+    const edited = await executor.executeForTool({
+      type: 'search_replace',
+      path: 'newly-created.txt',
+      blocks: '<<<<<<< SEARCH\nhello\n=======\ngoodbye\n>>>>>>> REPLACE',
+    }, { approvalHandled: true });
+    expect(edited.success).toBe(true);
+    expect(await fse.readFile(target, 'utf8')).toBe('goodbye world');
+
+    await fse.writeFile(target, 'external edit');
+    const blocked = await executor.executeForTool({ type: 'write_file', path: 'newly-created.txt', contents: 'overwrite' }, { approvalHandled: true });
+    expect(blocked).toMatchObject({ success: false, kind: 'authorization', error: expect.stringContaining('changed after it was read') });
+    expect(await fse.readFile(target, 'utf8')).toBe('external edit');
+  });
+
   it.each([
     { type: 'append_file', path: 'chain.txt', contents: ' appended' },
     { type: 'apply_patch', path: 'chain.txt', patch: '*** Begin Patch\n*** Update File: chain.txt\n@@\n-hello world\n+goodbye world\n*** End Patch' },

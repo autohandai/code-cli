@@ -95,17 +95,47 @@ export class ReadSessionLedger {
     });
   }
 
-  async recordMutation(filePath: string, previousSha256: string, sha256: string, revision: ReadFileRevision, totalLines: number): Promise<void> {
+  async recordMutation(
+    filePath: string,
+    previousSha256: string | null,
+    sha256: string,
+    revision: ReadFileRevision,
+    totalLines: number,
+  ): Promise<void> {
     await this.runExclusive(async () => {
       await this.activateCurrentSession();
-      const entry = this.state.entries.find(current => current.path === normalizeLedgerPath(filePath));
+      const normalizedPath = normalizeLedgerPath(filePath);
+      const now = new Date().toISOString();
+      if (previousSha256 === null) {
+        const entry: SessionReadFileEntry = {
+          path: normalizedPath,
+          revision: { ...revision },
+          coverage: totalLines ? [{ startLine: 0, endLineExclusive: totalLines }] : [],
+          totalLines,
+          sha256,
+          complete: true,
+          views: [],
+          lastReadAt: now,
+        };
+        this.state.entries = [
+          entry,
+          ...this.state.entries.filter(current => current.path !== normalizedPath),
+        ].slice(0, MAX_LEDGER_ENTRIES);
+        await this.persistCurrentState();
+        return;
+      }
+      const entry = this.state.entries.find(current => current.path === normalizedPath);
       if (!entry?.complete || entry.sha256 !== previousSha256) return;
       entry.revision = { ...revision };
       entry.sha256 = sha256;
       entry.totalLines = totalLines;
       entry.coverage = totalLines ? [{ startLine: 0, endLineExclusive: totalLines }] : [];
       entry.views = [];
-      entry.lastReadAt = new Date().toISOString();
+      entry.lastReadAt = now;
+      this.state.entries = [
+        entry,
+        ...this.state.entries.filter(current => current.path !== normalizedPath),
+      ].slice(0, MAX_LEDGER_ENTRIES);
       await this.persistCurrentState();
     });
   }

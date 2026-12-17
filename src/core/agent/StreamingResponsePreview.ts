@@ -117,6 +117,113 @@ export class StreamedOutputRelay {
   }
 }
 
+const THINK_OPEN_TAGS = ['<think>', '<thinking>'] as const;
+type ThinkOpenTag = (typeof THINK_OPEN_TAGS)[number];
+
+interface ParsedPreviewDelta {
+  reasoning?: string;
+  content?: string;
+}
+
+/**
+ * Splits streamed content into live reasoning (`<think>` / `<thinking>` blocks)
+ * and user-facing prose while keeping structured protocol payloads (JSON tool
+ * envelopes, `[TOOL_CALL]`, `<tool_call>`, `<function_calls>`, etc.) hidden.
+ */
+class PreviewContentParser {
+  private pending = '';
+  private closePending = '';
+  private closeTag = '';
+  private hadThinking = false;
+  private mode: 'leading' | 'thinking' | 'text' | 'protocol' = 'leading';
+
+  accept(text: string): ParsedPreviewDelta {
+    if (!text || this.mode === 'protocol') return {};
+    if (this.mode === 'text') return { content: text };
+    if (this.mode === 'thinking') return this.acceptThinking(text);
+    return this.acceptLeading(text);
+  }
+
+  flushPending(): ParsedPreviewDelta {
+    if (this.mode !== 'thinking' || !this.closePending) return {};
+    const remaining = this.closePending;
+    this.closePending = '';
+    return { reasoning: remaining };
+  }
+
+  private acceptLeading(text: string): ParsedPreviewDelta {
+    this.pending += text;
+    const trimmed = this.pending.trimStart();
+    if (!trimmed) return {};
+
+    const first = trimmed[0];
+    if (first === '{' || first === '[') {
+      this.mode = 'protocol';
+      this.pending = '';
+      return {};
+    }
+
+    if (first === '<') {
+      const lower = trimmed.toLowerCase();
+      const matchedOpen = THINK_OPEN_TAGS.find((tag) => lower.startsWith(tag));
+      if (matchedOpen) {
+        this.mode = 'thinking';
+        this.closeTag = this.closingTagFor(matchedOpen);
+        const rest = trimmed.slice(matchedOpen.length);
+        this.pending = '';
+        return rest ? this.acceptThinking(rest) : {};
+      }
+      if (THINK_OPEN_TAGS.some((tag) => tag.startsWith(lower))) {
+        return {};
+      }
+      this.mode = 'protocol';
+      this.pending = '';
+      return {};
+    }
+
+    this.mode = 'text';
+    const exposed = this.hadThinking ? trimmed : this.pending;
+    this.pending = '';
+    return { content: exposed };
+  }
+
+  private acceptThinking(text: string): ParsedPreviewDelta {
+    const combined = this.closePending + text;
+    this.closePending = '';
+
+    const lower = combined.toLowerCase();
+    const closeIdx = lower.indexOf(this.closeTag);
+    if (closeIdx !== -1) {
+      const thoughtPart = combined.slice(0, closeIdx);
+      const afterClose = combined.slice(closeIdx + this.closeTag.length);
+      this.mode = 'leading';
+      this.hadThinking = true;
+      this.closeTag = '';
+      const after = afterClose ? this.acceptLeading(afterClose) : {};
+      return {
+        ...(thoughtPart || after.reasoning ? { reasoning: `${thoughtPart}${after.reasoning ?? ''}` } : {}),
+        ...(after.content ? { content: after.content } : {}),
+      };
+    }
+
+    const maxTail = Math.min(combined.length, this.closeTag.length - 1);
+    let tailLen = 0;
+    for (let len = maxTail; len >= 1; len--) {
+      if (this.closeTag.startsWith(lower.slice(-len))) {
+        tailLen = len;
+        break;
+      }
+    }
+    this.closePending = tailLen > 0 ? combined.slice(-tailLen) : '';
+    const thoughtPart = tailLen > 0 ? combined.slice(0, -tailLen) : combined;
+    return thoughtPart ? { reasoning: thoughtPart } : {};
+  }
+
+  private closingTagFor(openTag: ThinkOpenTag): string {
+    return openTag === '<think>' ? '</think>' : '</thinking>';
+  }
+}
+
 /**
  * A transient, bounded view; the completed response remains the sole history entry. A reply that
  * arrived whole is left on screen for the turn to replace (the next streamed reply, a draft, the
@@ -124,8 +231,9 @@ export class StreamedOutputRelay {
  * tool calls and the completion review ran.
  */
 export class StreamingResponsePreview {
-  private readonly gate = new StreamedContentGate();
+  private readonly parser = new PreviewContentParser();
   private text = '';
+  private reasoning = '';
   private rendered = false;
   private disposed = false;
   private timer?: ReturnType<typeof setTimeout>;
@@ -133,26 +241,59 @@ export class StreamingResponsePreview {
   constructor(private readonly render: (text: string | null) => void) {}
 
   readonly onDelta: DeltaHandler = (delta) => {
-    if (this.disposed || delta.type !== 'content') return;
-    const text = this.gate.accept(delta.text);
-    if (!text) return;
-    this.text = (this.text + text).slice(-4096);
+    if (this.disposed) return;
+
+    let updated = false;
+    if (delta.type === 'reasoning') {
+      if (delta.text) {
+        this.reasoning = (this.reasoning + delta.text).slice(-4096);
+        updated = true;
+      }
+    } else if (delta.type === 'content') {
+      const parsed = this.parser.accept(delta.text);
+      if (parsed.reasoning) {
+        this.reasoning = (this.reasoning + parsed.reasoning).slice(-4096);
+        updated = true;
+      }
+      if (parsed.content) {
+        this.text = (this.text + parsed.content).slice(-4096);
+        updated = true;
+      }
+    }
+
+    if (!updated || !this.formatPreview()) return;
     if (!this.rendered) this.flush();
     else this.timer ??= setTimeout(() => this.flush(), 80);
   };
 
+  private formatPreview(): string {
+    if (this.text) {
+      // Do not let model output execute terminal control sequences in a live frame.
+      return safePreviewText(this.text).split('\n').slice(-12).join('\n');
+    }
+    const safeReasoning = safePreviewText(this.reasoning).trimStart();
+    if (!safeReasoning) return '';
+    const lines = safeReasoning.split('\n').slice(-12);
+    lines[0] = `Thinking: ${lines[0]}`;
+    return lines.join('\n');
+  }
+
   private flush(): void {
     this.timer = undefined;
+    const output = this.formatPreview();
+    if (!output) return;
     this.rendered = true;
-    // Do not let model output execute terminal control sequences in a live frame.
-    const safeText = safePreviewText(this.text);
-    this.render(safeText.split('\n').slice(-12).join('\n'));
+    this.render(output);
   }
 
   /** The reply arrived whole: show its last text now and stop updating, without clearing it. */
   settle(): void {
     if (this.disposed) return;
-    if (this.timer) {
+    const pending = this.parser.flushPending();
+    if (pending.reasoning) {
+      this.reasoning = (this.reasoning + pending.reasoning).slice(-4096);
+    }
+    if (this.timer || (pending.reasoning && this.formatPreview())) {
       clearTimeout(this.timer);
       this.flush();
     }
@@ -164,7 +305,9 @@ export class StreamingResponsePreview {
     if (this.disposed) return;
     this.disposed = true;
     clearTimeout(this.timer);
+    this.timer = undefined;
     this.text = '';
+    this.reasoning = '';
     this.render(null);
   }
 }

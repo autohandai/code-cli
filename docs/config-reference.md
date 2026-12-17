@@ -329,17 +329,33 @@ Requires `features.autohand_inference: true` or `AUTOHAND_FEATURE_AUTOHAND_INFER
 | `authMode`       | `"account"` or `"api-key"` | Cloud    | `"account"` in CLI when logged in | CLI can use account auth; SDK Cloud must use API key |
 | `apiKey`         | string                     | SDK Cloud/API-key Cloud | -                   | Autohand AI API key                                       |
 | `baseUrl`        | string                     | No       | `https://inference.autohand.ai/v1` | OpenAI-compatible API endpoint                       |
-| `model`          | string                     | Yes      | `fantail`                     | `fantail`, `moa`, or a selected local MLX coding model    |
-| `contextWindow`  | number                     | No       | `262144` for Fantail, `1000000` for Moa, `256000` for Local | Model context window                      |
-| `reasoningEffort` | Model-specific string | Autohand AI Cloud | Model catalog default | Reasoning depth for the selected model |
-
-Cloud model context and output limits come from the active `models.json` catalog. The catalog is authoritative over stale persisted `contextWindow` values, so existing Fantail configurations automatically adopt its 256k input window and 16k output ceiling without requiring users to rewrite `~/.autohand/config.json`.
-
+| `model`          | string                     | Yes      | `moa`                         | Any cataloged Autohand AI Cloud model ID (such as `moa`, `fantail`, `auto`, or other hosted models listed below) or a selected local MLX coding model |
+| `contextWindow`  | number                     | No       | Catalog value for Cloud (`1000000` for Moa, `262144` for Fantail and Auto), `256000` for Local | Model context window |
+| `reasoningEffort` | Model-specific string     | Autohand AI Cloud | Model catalog default | Reasoning depth for the selected model                   |
 | `port`           | number                     | Local    | `8080`                        | Local MLX server port                                     |
 | `localModelPath` | string                     | No       | -                             | Downloaded local coding model path                        |
 | `serverCommand`  | string                     | No       | -                             | Local server start command                                |
 
-Cloud configurations persisted with a retired model ID are automatically migrated to `fantail` before a request is sent. Cloud mode currently accepts only the catalog's `fantail` and `moa` IDs.
+Cloud model context and output limits come from the active `models.json` catalog. The catalog is authoritative over stale persisted `contextWindow` values, so existing Fantail configurations automatically adopt its 256k input window and 16k output ceiling without requiring users to rewrite `~/.autohand/config.json`.
+
+Cloud configurations persisted with a retired model ID are automatically migrated to `fantail` before a request is sent. Cloud mode accepts the Autohand AI models defined in `src/providers/models.json` (availability depends on your plan tier):
+
+| Model ID | Display Name | Context Window | Notes |
+| -------- | ------------ | -------------- | ----- |
+| `fantail` | Fantail | `262144` | Ultra-fast coding model with tool calls and 256k input context |
+| `moa` | Moa (Thinking) | `1000000` | Default Cloud model. Pro and above; reasoning model (`medium`, `high`, `xhigh`) |
+| `auto` | Auto | `262144` | Autohand router for text, coding, reasoning, tools, and screenshots |
+| `gpt-5.6-luna` | GPT-5.6 Luna | `1050000` | Lite and above |
+| `deepseek-v4-flash` | DeepSeek V4 Flash | `1048576` | Lite and above (`none`, `low`, `high`, `max` reasoning effort) |
+| `gpt-6-sol` | GPT-6 Sol | `1050000` | Pro, Pro+, Max, Team, and Enterprise |
+| `grok-4.7` | Grok 4.7 | `500000` | Pro+, Max, Team, and Enterprise |
+| `qwen3.8-27b` | qwen3.8-27b | `262144` | Pro+, Max, Team, and Enterprise |
+| `muse-wonder-1.0` | Muse Wonder 1.0 | `262144` | Lite and above |
+| `qwen3.8-max` | Qwen 3.8 Max | `262144` | Lite and above |
+| `gemini-4-argon` | Gemini 4 Argon | `1048576` | Max, Team, and Enterprise |
+| `gemini-4-hydrogen` | Gemini 4 Hydrogen | `1048576` | Pro+, Max, Team, and Enterprise |
+| `gemini-4-carbon` | Gemini 4 Carbon | `1048576` | Pro+, Max, Team, and Enterprise |
+| `gemini-4-neon` | Gemini 4 Neon | `1048576` | Pro+, Max, Team, and Enterprise |
 
 ### `openrouter`
 

@@ -1,5 +1,6 @@
 import type { SessionMessage } from '../../session/types.js';
 import type { ToolExecutionResult, ToolOutputChunk } from '../../types.js';
+import { stripAnsiCodes } from '../../ui/displayUtils.js';
 
 export interface AgentToolOutputRuntimeHost {
   sessionManager: {
@@ -78,10 +79,23 @@ export async function saveAgentToolMessage(
   await session.append(message);
 }
 
+function sanitizeModelObservation(value: string): string {
+  const stripped = stripAnsiCodes(value);
+  if (stripped === value) {
+    return value;
+  }
+  return stripped
+    .split('\n')
+    .map((line) => line.replace(/ +(\r?)$/, '$1'))
+    .join('\n');
+}
+
 export function formatToolObservation(result: ToolExecutionResult): string {
-  if (result.modelOutput !== undefined) return result.modelOutput;
-  if (result.success) return result.output ?? '(no output)';
-  if (!result.output) return result.error ?? 'Tool failed without error message';
-  if (!result.error || result.output.includes(result.error)) return result.output;
-  return `${result.error}\n${result.output}`;
+  if (result.modelOutput !== undefined) return sanitizeModelObservation(result.modelOutput);
+  if (result.success) return sanitizeModelObservation(result.output ?? '(no output)');
+  const output = result.output ? sanitizeModelObservation(result.output) : undefined;
+  const error = result.error ? sanitizeModelObservation(result.error) : undefined;
+  if (!output) return error ?? 'Tool failed without error message';
+  if (!error || output.includes(error)) return output;
+  return `${error}\n${output}`;
 }

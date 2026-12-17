@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { LLMGatewayClient } from "./LLMGatewayClient.js";
+import { LLMGatewayClient, type LLMGatewayStreamTimeouts } from "./LLMGatewayClient.js";
 import type { LLMProvider, LLMProviderCapabilities } from "./LLMProvider.js";
 import type {
   CustomProviderId,
@@ -16,6 +16,9 @@ import type {
 } from "../types.js";
 import { toCustomProviderName } from "./customProviders.js";
 
+export const CUSTOM_PROVIDER_FIRST_TOKEN_TIMEOUT_MS = 180_000;
+export const CUSTOM_PROVIDER_STREAM_IDLE_TIMEOUT_MS = 45_000;
+
 export class CustomOpenAICompatibleProvider implements LLMProvider {
   private readonly providerName: CustomProviderId;
   private readonly client: LLMGatewayClient;
@@ -25,7 +28,11 @@ export class CustomOpenAICompatibleProvider implements LLMProvider {
   private readonly apiKey?: string;
   private model: string;
 
-  constructor(config: CustomProviderSettings, networkSettings?: NetworkSettings) {
+  constructor(
+    config: CustomProviderSettings,
+    networkSettings?: NetworkSettings,
+    streamTimeouts?: LLMGatewayStreamTimeouts,
+  ) {
     this.providerName = toCustomProviderName(config.id);
     this.model = config.model;
     this.models = config.models?.map((entry) => entry.id) ?? [config.model];
@@ -34,6 +41,9 @@ export class CustomOpenAICompatibleProvider implements LLMProvider {
     }
     this.apiKeyRequired = config.apiKeyRequired !== false;
     this.apiKey = config.apiKey;
+    const firstTokenTimeoutMs = streamTimeouts?.firstTokenTimeoutMs
+      ?? Math.max(networkSettings?.timeout ?? CUSTOM_PROVIDER_FIRST_TOKEN_TIMEOUT_MS, CUSTOM_PROVIDER_FIRST_TOKEN_TIMEOUT_MS);
+    const idleTimeoutMs = streamTimeouts?.idleTimeoutMs ?? CUSTOM_PROVIDER_STREAM_IDLE_TIMEOUT_MS;
     this.client = new LLMGatewayClient(
       {
         apiKey: config.apiKey ?? "",
@@ -48,6 +58,11 @@ export class CustomOpenAICompatibleProvider implements LLMProvider {
         credentialName: `${config.displayName} API key`,
         accountName: `${config.displayName} account`,
       },
+      "external",
+      {
+        firstTokenTimeoutMs,
+        idleTimeoutMs,
+      },
     );
   }
 
@@ -56,7 +71,7 @@ export class CustomOpenAICompatibleProvider implements LLMProvider {
   }
 
   getCapabilities(): LLMProviderCapabilities {
-    return { nativeToolCalling: true };
+    return { nativeToolCalling: true, streaming: true };
   }
 
   setModel(model: string): void {
@@ -74,7 +89,12 @@ export class CustomOpenAICompatibleProvider implements LLMProvider {
 
   async complete(request: LLMRequest): Promise<LLMResponse> {
     const modelEffort = this.modelReasoningEfforts.get(request.model ?? this.model);
-    return this.client.complete({ ...request, reasoningEffort: request.reasoningEffort ?? modelEffort });
+    const stream = request.stream ?? Boolean(request.onDelta);
+    return this.client.complete({
+      ...request,
+      stream,
+      reasoningEffort: request.reasoningEffort ?? modelEffort,
+    });
   }
 }
 
