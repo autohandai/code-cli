@@ -192,4 +192,32 @@ newline2
 newline3
 line3`);
   });
+
+  it('handles files containing git conflict markers without splitting on inner =======', async () => {
+    const original = [
+      '<<<<<<< HEAD',
+      'const value = 1;',
+      '=======',
+      'const value = 2;',
+      '>>>>>>> feature'
+    ].join('\n');
+    const files = createFiles({ readFile: vi.fn().mockResolvedValue(original) });
+    const executor = createExecutor(files);
+
+    const blocks = [
+      '<<<<<<< SEARCH',
+      '<<<<<<< HEAD',
+      'const value = 1;',
+      '=======',
+      'const value = 2;',
+      '>>>>>>> feature',
+      '=======',
+      'const value = 2;',
+      '>>>>>>> REPLACE'
+    ].join('\n');
+
+    await executor.execute({ type: 'search_replace', path: 'conflict.ts', blocks });
+
+    expect(files.writeFile).toHaveBeenCalledWith('conflict.ts', 'const value = 2;');
+  });
 });

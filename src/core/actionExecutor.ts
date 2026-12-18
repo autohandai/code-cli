@@ -4408,19 +4408,44 @@ export class ActionExecutor {
 
     // Git-style format: <<<<<<< SEARCH ... ======= ... >>>>>>> REPLACE
     const MARKERS = { search: '<<<<<<< SEARCH', div: '=======', replace: '>>>>>>> REPLACE' };
-    let remaining = blocks;
+    const lines = blocks.split(/\r?\n/);
+    let cursor = 0;
 
-    while (remaining.includes(MARKERS.search)) {
-      const searchStart = remaining.indexOf(MARKERS.search);
-      const divPos = remaining.indexOf(MARKERS.div, searchStart);
-      const replaceEnd = remaining.indexOf(MARKERS.replace, divPos);
+    while (cursor < lines.length) {
+      const searchLine = lines.findIndex((line, i) => i >= cursor && line === MARKERS.search);
+      if (searchLine === -1) {
+        break;
+      }
 
-      if (divPos === -1 || replaceEnd === -1) {
+      let divLine = -1;
+      let replaceLine = -1;
+      let conflictDepth = 0;
+
+      for (let i = searchLine + 1; i < lines.length; i++) {
+        const line = lines[i];
+        if (line === MARKERS.replace && divLine !== -1 && conflictDepth === 0) {
+          replaceLine = i;
+          break;
+        }
+        if (line.startsWith('<<<<<<< ') && line !== MARKERS.search) {
+          conflictDepth++;
+          continue;
+        }
+        if (line.startsWith('>>>>>>> ') && line !== MARKERS.replace && conflictDepth > 0) {
+          conflictDepth--;
+          continue;
+        }
+        if (line === MARKERS.div && divLine === -1 && conflictDepth === 0) {
+          divLine = i;
+        }
+      }
+
+      if (divLine === -1 || replaceLine === -1) {
         throw new Error('Malformed SEARCH/REPLACE block');
       }
 
-      const searchText = remaining.slice(searchStart + MARKERS.search.length, divPos).replace(/^\n/, '').replace(/\n$/, '');
-      const replaceText = remaining.slice(divPos + MARKERS.div.length, replaceEnd).replace(/^\n/, '').replace(/\n$/, '');
+      const searchText = lines.slice(searchLine + 1, divLine).join('\n');
+      const replaceText = lines.slice(divLine + 1, replaceLine).join('\n');
 
       const idx = result.indexOf(searchText);
       if (idx === -1) {
@@ -4428,7 +4453,7 @@ export class ActionExecutor {
       }
 
       result = result.slice(0, idx) + replaceText + result.slice(idx + searchText.length);
-      remaining = remaining.slice(replaceEnd + MARKERS.replace.length);
+      cursor = replaceLine + 1;
     }
 
     return result;
