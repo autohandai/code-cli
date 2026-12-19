@@ -52,7 +52,7 @@ describe('extension JSON Schema artifact', () => {
 
   it('is referenced by every portable example manifest', async () => {
     const schema = await fs.readJson(SCHEMA_PATH) as ExtensionJsonSchema;
-    const ids = await fs.readdir(EXAMPLES_ROOT);
+    const ids = (await fs.readdir(EXAMPLES_ROOT)).filter((entry) => !entry.startsWith('.'));
 
     for (const id of ids) {
       const manifest = await fs.readJson(path.join(EXAMPLES_ROOT, id, 'autohand.extension.json')) as {

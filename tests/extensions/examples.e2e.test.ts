@@ -104,7 +104,9 @@ describe('extension example compatibility', () => {
   }
 
   it('ships exactly eight documented, independently valid packages', async () => {
-    const directories = (await fs.readdir(EXAMPLES_ROOT)).sort();
+    const directories = (await fs.readdir(EXAMPLES_ROOT))
+      .filter((entry) => !entry.startsWith('.'))
+      .sort();
 
     expect(directories).toEqual(Object.keys(EXPECTED_EXAMPLES).sort());
 

@@ -20,6 +20,7 @@ import {
   type SettingCategory,
 } from '../../src/commands/settings.js';
 import stripAnsi from 'strip-ansi';
+import { resolveMouseComposerCursor } from '../../src/ui/mouseReporting.js';
 import { resolveAwarenessTier } from '../../src/session/peers/PeerWarnings.js';
 import type { LoadedConfig } from '../../src/types.js';
 
@@ -290,13 +291,15 @@ describe('SETTINGS_REGISTRY', () => {
     });
   });
 
-  it('exposes mouse composer cursor editing as an on-by-default UI setting', () => {
+  it('exposes mouse composer cursor editing as a UI setting whose default follows the terminal', () => {
     const setting = SETTINGS_REGISTRY.find(s => s.key === 'ui.mouseComposerCursor');
     expect(setting).toMatchObject({
       category: 'ui',
       type: 'boolean',
-      defaultValue: true,
     });
+    // The default is decided at runtime: on outside iTerm2, off inside it.
+    // The terminal matrix itself is covered by tests/ui/mouseReporting.test.ts.
+    expect(setting?.defaultValue).toBe(resolveMouseComposerCursor(undefined));
   });
 
   it('exposes idle logout as an on-by-default agent setting', () => {

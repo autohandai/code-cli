@@ -130,8 +130,7 @@ describe('AgentRegistry built-in agents', () => {
   });
 
   it('should parse frontmatter for description and tools', async () => {
-    const registry = AgentRegistry.getInstance();
-    await registry.loadAgents();
+    const registry = await loadIsolatedRegistry();
     const researcher = registry.getAgent('researcher');
     expect(researcher).toBeDefined();
     expect(researcher!.description).toContain('searching and understanding');
