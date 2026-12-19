@@ -192,4 +192,35 @@ describe('SystemPromptBuilder', () => {
     expect(prompt).toContain('Use github MCP tools to query pull requests.');
     expect(prompt).toContain('Browser, desktop, and MCP tools use the script bridge');
   });
+
+  it('includes a sorted Custom Tools section in the system prompt when custom meta-tools exist', async () => {
+    const prompt = await createBuilder({
+      runtime: {
+        workspaceRoot: '/repo',
+        options: {},
+        config: {
+          provider: 'autohandai',
+          features: { codeMode: true },
+        },
+      },
+      listCustomTools: () => [
+        { name: 'z_lookup', description: 'Lookup records by key' },
+        { name: 'search_people', description: 'Search for people by name or handle in the team directory' },
+      ],
+    }).build();
+
+    expect(prompt).toContain('## Custom Tools');
+    expect(prompt).toContain('await tools.<name>(...)');
+    expect(prompt).toContain('- **search_people**: Search for people by name or handle in the team directory');
+    expect(prompt).toContain('- **z_lookup**: Lookup records by key');
+    expect(prompt.indexOf('search_people')).toBeLessThan(prompt.indexOf('z_lookup'));
+  });
+
+  it('omits Custom Tools section when no custom tools are registered', async () => {
+    const prompt = await createBuilder({
+      listCustomTools: () => [],
+    }).build();
+
+    expect(prompt).not.toContain('## Custom Tools');
+  });
 });

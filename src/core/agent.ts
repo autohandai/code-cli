@@ -1636,6 +1636,7 @@ export class AutohandAgent {
       getActiveSkills: () => this.skillsRegistry.getActiveSkills(),
       getTeam: () => this.teamManager.getTeam(),
       getSwarm: () => (this.swarmManager?.isActive() ? this.swarmManager.getSnapshot() : null),
+      listCustomTools: () => this.toolsRegistry?.listMetaTools() ?? [],
     }).build();
   }
 

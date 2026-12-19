@@ -48,6 +48,13 @@ export interface PromptMcpServerInfo {
   instructions?: string;
 }
 
+export interface PromptCustomToolSummary {
+  name: string;
+  description: string;
+  scope?: string;
+  source?: string;
+}
+
 export interface SystemPromptBuilderOptions {
   runtime: AgentRuntime;
   supportsNativeToolCalling?: boolean;
@@ -62,6 +69,7 @@ export interface SystemPromptBuilderOptions {
   getTeam: () => PromptTeam | null;
   getSwarm?: () => import('../swarm/types.js').SwarmSnapshot | null;
   getMcpServers?: () => readonly PromptMcpServerInfo[];
+  listCustomTools?: () => readonly PromptCustomToolSummary[];
 }
 
 const LOCAL_OR_CUSTOM_PROVIDER_NAMES = new Set(['ollama', 'llamacpp', 'lmstudio', 'mlx']);
@@ -99,6 +107,34 @@ function hasCodexSkillInstallerMarkers(skill: PromptSkillSummary): boolean {
 function shouldAddAutohandSkillCompatibilityOverride(skill: PromptSkillSummary): boolean {
   return Boolean(skill.source && VENDOR_SKILL_SOURCES.includes(skill.source))
     || hasCodexSkillInstallerMarkers(skill);
+}
+
+export function formatCustomToolsSection(
+  tools: readonly PromptCustomToolSummary[],
+  codeMode: boolean,
+): string[] {
+  if (tools.length === 0) {
+    return [];
+  }
+  const sorted = [...tools]
+    .filter((tool) => tool.name.trim().length > 0)
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .slice(0, 30);
+  if (sorted.length === 0) {
+    return [];
+  }
+  const invocationHint = codeMode
+    ? 'Call them inside `run_tool_script` as `await tools.<name>(...)` (or inspect parameters with `tool_search`).'
+    : 'Call them directly by name when relevant.';
+  return [
+    '## Custom Tools',
+    `These custom tools were created for this user or workspace. Prefer them whenever their description matches the user's request. ${invocationHint}`,
+    ...sorted.map((tool) => {
+      const desc = tool.description.replace(/\s+/g, ' ').trim();
+      const clipped = desc.length > 160 ? `${desc.slice(0, 159).trimEnd()}…` : desc;
+      return clipped ? `- **${tool.name}**: ${clipped}` : `- **${tool.name}**`;
+    }),
+  ];
 }
 
 /** Compact, stable skill index for the system prompt: sorted names, active ones marked. */
@@ -538,6 +574,12 @@ export class SystemPromptBuilder {
 
     if (instructions.length) {
       parts.push('', ...instructions);
+    }
+
+    const customTools = this.options.listCustomTools?.() ?? [];
+    const customToolLines = formatCustomToolsSection(customTools, isCodeModeEnabled(runtime.config));
+    if (customToolLines.length > 0) {
+      parts.push('', ...customToolLines);
     }
 
     const mcpInstructionServers = mcpServers.filter((server) => {
