@@ -121,6 +121,9 @@ async function refreshDynamicRuntimeExtensions(
     setRuntimeLineExtensions?: (
       lineExtensions: ReturnType<typeof extensionRuntimeHost.getLineExtensions>
     ) => void;
+    setExtensionSelectionActions?: (
+      actions: ReturnType<typeof extensionRuntimeHost.getSelectionActions>
+    ) => void;
   } | null | undefined;
   inkRenderer?.setRuntimeSlashCommands?.([
     ...SLASH_COMMANDS,
@@ -132,6 +135,7 @@ async function refreshDynamicRuntimeExtensions(
   ]);
   inkRenderer?.setExtensionKeybindings?.(extensionRuntimeHost.getKeybindings());
   inkRenderer?.setRuntimeLineExtensions?.(extensionRuntimeHost.getLineExtensions());
+  inkRenderer?.setExtensionSelectionActions?.(extensionRuntimeHost.getSelectionActions());
 
   if (!host.toolsRegistry || !host.toolManager) {
     return snapshot;

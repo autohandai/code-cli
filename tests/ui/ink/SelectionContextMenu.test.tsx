@@ -23,6 +23,7 @@ function renderMenu(props: Partial<React.ComponentProps<typeof SelectionContextM
     <ThemeProvider>
       <SelectionContextMenu
         selectedText={props.selectedText ?? 'const answer = 42;\nconsole.log(answer);'}
+        extensionActions={props.extensionActions}
         interactive={props.interactive ?? true}
         terminalColumns={props.terminalColumns ?? 90}
         onAction={onAction}
@@ -149,6 +150,36 @@ describe('SelectionContextMenu', () => {
 
     expect(actions).toEqual([
       { type: 'spawn-swarm', text: 'const answer = 42;\nconsole.log(answer);' },
+    ]);
+    unmount();
+  });
+
+  it('renders extension-provided selection actions and dispatches extension shortcut', async () => {
+    const actions: SelectionContextAction[] = [];
+    const { stdin, lastFrame, unmount } = renderMenu({
+      extensionActions: [
+        {
+          id: 'explain-ast',
+          label: 'Inspect AST',
+          hint: 'Parse selected snippet',
+          shortcut: 'a',
+          extensionId: 'ast-tools',
+          execute: vi.fn(),
+        },
+      ],
+      onAction: action => actions.push(action),
+    });
+
+    expect(lastFrame()).toContain('[a] Inspect AST');
+    stdin.write('a');
+    await flush();
+    expect(actions).toEqual([
+      {
+        type: 'extension',
+        extensionId: 'ast-tools',
+        actionId: 'explain-ast',
+        text: 'const answer = 42;\nconsole.log(answer);',
+      },
     ]);
     unmount();
   });

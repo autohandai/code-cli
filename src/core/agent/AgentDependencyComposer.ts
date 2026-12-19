@@ -138,7 +138,7 @@ import { AutoReportManager } from '../../reporting/AutoReportManager.js';
 import { RemoteFeatureFlagManager } from '../../features/RemoteFeatureFlagManager.js';
 import { getAnnouncementManager } from '../../announcements/AnnouncementManager.js';
 import { entitlementToken, getAuthClient, selectedAccountId } from '../../auth/index.js';
-import { syncAgentAnnouncementLine, syncCombinedLanes } from './AgentUIRuntime.js';
+import { buildReplInspectorSnapshot, syncAgentAnnouncementLine, syncCombinedLanes } from './AgentUIRuntime.js';
 import { activityItemsFromTodos, formatSubAgentActivityLabel } from '../../ui/ink/TaskActivityPanel.js';
 import { getFeatureState } from '../../features/featureRegistry.js';
 import { isPromptCachingEnabled } from './PromptCache.js';
@@ -2659,6 +2659,38 @@ export function initializeAgentDependencies(
       },
       onOpenDreamDialog: () => {
         host.inkRenderer?.openDreamDialog?.();
+      },
+      getReplInspectorSnapshot: () => buildReplInspectorSnapshot(host),
+      onOpenReplInspector: (snapshot: import('../../ui/ink/ReplInspectorPanel.js').ReplInspectorSnapshot) => {
+        host.inkRenderer?.openReplInspector?.(snapshot);
+      },
+      onOpenExtensionView: host.inkRenderer?.isRunning?.()
+        ? (
+            view: import('../../extensions/ExtensionRuntimeHost.js').ExtensionRuntimeView,
+            options: { workspaceRoot: string; args: string[]; props?: Record<string, unknown> },
+          ) => host.inkRenderer!.openExtensionView(view, options)
+        : undefined,
+      onOpenEditor: async () => {
+        const { openInExternalEditor } = await import('../../utils/externalEditor.js');
+        const draft = host.ui?.getCurrentInput?.() ?? '';
+        const run = async () => openInExternalEditor(draft);
+        const result = host.ui?.runWithPausedSurface
+          ? await host.ui.runWithPausedSurface(run)
+          : await run();
+        if (!result.ok) {
+          return chalk.yellow(result.error ?? `External editor "${result.editor}" failed.`);
+        }
+        const trimmed = result.text.trim();
+        if (trimmed && result.changed) {
+          host.pendingInkInstructions.push(createQueuedAgentInstruction({ text: trimmed }));
+          if (host.inkInstructionResolver) {
+            const resolve = host.inkInstructionResolver;
+            host.inkInstructionResolver = null;
+            resolve();
+          }
+          return chalk.green(`Queued edited prompt from ${result.editor}.`);
+        }
+        return chalk.gray('No changes made in external editor.');
       },
       runCancellableOperation: <T>(operation: (signal: AbortSignal) => Promise<T>) => runCancellableAgentCommand({
         get activeAbortController() { return host.activeAbortController; },

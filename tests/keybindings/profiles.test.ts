@@ -97,7 +97,7 @@ describe('keybinding profiles', () => {
   it('keeps Autohand defaults without exit or history chords', () => {
     expect(DEFAULT_KEYBINDINGS.profile).toBe('autohand');
     expect(DEFAULT_KEYBINDINGS.bindings.exit).toEqual([]);
-    expect(DEFAULT_KEYBINDINGS.bindings.openHistory).toEqual([]);
+    expect(DEFAULT_KEYBINDINGS.bindings.openHistory).toEqual([{ key: 'r', ctrl: true, shift: false, meta: false }]);
     expect(DEFAULT_KEYBINDINGS.bindings.newline.map(formatChord)).toEqual(['shift + enter', 'alt + enter']);
     expect(DEFAULT_KEYBINDINGS.matches('exit', inkEvent('d', { ctrl: true }))).toBe(false);
   });

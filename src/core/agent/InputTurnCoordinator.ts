@@ -5,17 +5,15 @@
  */
 import chalk from 'chalk';
 import { deliverAgentTargetMessage, listAgentMessageTargets, type MessageTargetHost } from './AgentMessageTargets.js';
-import { parseLeadingTargetMessage } from '../../ui/messageTargets.js';
 import readline from 'node:readline';
 import { format as formatText } from 'node:util';
 import { ApiError, classifyApiError, readStorageCapacityError } from '../../providers/errors.js';
 import { safeEmitKeypressEvents } from '../../ui/inputPrompt.js';
 import { safeSetRawMode } from '../../ui/rawMode.js';
-import { isImmediateCommand, isShellCommand, parseShellCommand } from '../../ui/shellCommand.js';
 import { canSteerComposerInput } from '../../ui/composerSteering.js';
 import { routeOutput } from '../immediateCommandRouter.js';
-import { isLikelyFilePathSlashInput } from '../slashInputDetection.js';
 import { describeInstruction, formatElapsedTime } from './AgentFormatter.js';
+import { classifyReplInput } from './ReplInputRouter.js';
 import { BARE_SLASH_COMMANDS_DISABLED_MESSAGE } from '../../runtime/bareMode.js';
 import type { PersistentInput } from '../../ui/persistentInput.js';
 import type { AgentRuntime } from '../../types.js';
@@ -55,6 +53,7 @@ export interface AgentInputTurnHost extends MessageTargetHost {
   handleSlashCommand(command: string, args: string[]): Promise<string | null>;
   inkRenderer?: InputInkRenderer | null;
   taskStartedAt?: number | null;
+  isSlashCommandSupported?(command: string): boolean;
   isUsingTerminalRegionsForActiveTurn(): boolean;
   parseSlashCommand(input: string): { command: string; args: string[] };
   persistentConsoleBridgeCleanup: (() => void) | null;
@@ -102,25 +101,32 @@ export function setupAgentEscListener(host: AgentInputTurnHost, controller: Abor
     let lineReader: readline.Interface | null = null;
 
     const submitQueueInput = () => {
-      if (!host.queueInput.trim()) {
+      const route = classifyReplInput(host.queueInput, {
+        bare: host.runtime.options.bare,
+        parseSlashCommand: (input) => host.parseSlashCommand(input),
+        isKnownSlashCommand: (cmd) => host.isSlashCommandSupported?.(cmd) ?? false,
+        targets: listAgentMessageTargets(host),
+      });
+
+      if (route.kind === 'empty') {
         return;
       }
 
-      const text = host.queueInput.trim();
       host.queueInput = '';
 
-      // Shell commands (!) and slash commands (/) execute immediately, never queued.
-      // Route output through writeAbove() when terminal regions are active.
-      if (isImmediateCommand(text)) {
-        const routeOpts = {
-          persistentInputActiveTurn: host.persistentInputActiveTurn,
-          terminalRegionsDisabled: process.env.AUTOHAND_TERMINAL_REGIONS === '0',
-          writeAbove: (t: string) => host.persistentInput.writeAbove(t),
-        };
+      const createRouteOpts = (): ImmediateShellRouteOptions => ({
+        persistentInputActiveTurn: host.persistentInputActiveTurn,
+        terminalRegionsDisabled: process.env.AUTOHAND_TERMINAL_REGIONS === '0',
+        writeAbove: (t: string) => host.persistentInput.writeAbove(t),
+      });
 
-        if (isShellCommand(text)) {
-          const cmd = parseShellCommand(text);
-          host.executeImmediateShellCommandForComposer(cmd, routeOpts)
+      // Shell commands (!), slash commands (/), target messages (:alias), and ~axo
+      // execute immediately and are never queued. Route output through writeAbove()
+      // when terminal regions are active.
+      switch (route.kind) {
+        case 'shell': {
+          const routeOpts = createRouteOpts();
+          host.executeImmediateShellCommandForComposer(route.command, routeOpts)
             .then((result) => {
               if (!result.success) {
                 routeOutput(chalk.red(result.error || 'Command failed'), routeOpts);
@@ -129,15 +135,18 @@ export function setupAgentEscListener(host: AgentInputTurnHost, controller: Abor
             .catch((error: Error) => {
               routeOutput(chalk.red(error.message || 'Command failed'), routeOpts);
             });
-        } else if (text.startsWith('/') && !isLikelyFilePathSlashInput(text)) {
+          host.updateInputLine();
+          return;
+        }
+        case 'slash': {
+          const routeOpts = createRouteOpts();
           if (host.runtime.options.bare) {
             routeOutput(chalk.gray(BARE_SLASH_COMMANDS_DISABLED_MESSAGE), routeOpts);
             host.updateInputLine();
             return;
           }
 
-          const { command, args } = host.parseSlashCommand(text);
-          host.handleSlashCommand(command, args)
+          host.handleSlashCommand(route.command, route.args)
             .then((handled) => {
               if (handled !== null) {
                 routeOutput(handled, routeOpts);
@@ -146,35 +155,43 @@ export function setupAgentEscListener(host: AgentInputTurnHost, controller: Abor
             .catch((err: Error) => {
               routeOutput(chalk.red(`\nCommand error: ${err.message}`), routeOpts);
             });
+          host.updateInputLine();
+          return;
         }
-        host.updateInputLine();
-        return;
-      }
+        case 'target': {
+          const routeOpts = createRouteOpts();
+          deliverAgentTargetMessage(host, route.raw)
+            .then((delivery) => {
+              if (delivery) {
+                routeOutput(delivery.ok ? chalk.gray(delivery.receipt) : chalk.red(delivery.receipt), routeOpts);
+              }
+            })
+            .catch((error: Error) => routeOutput(chalk.red(error.message), routeOpts));
+          host.updateInputLine();
+          return;
+        }
+        case 'axo': {
+          if (!host.inkRenderer) {
+            routeOutput(chalk.gray('Axo only lives in the full terminal UI.'), createRouteOpts());
+          }
+          host.updateInputLine();
+          return;
+        }
+        case 'instruction': {
+          if (host.persistentInput.getQueueLength() >= 10) {
+            host.updateInputLine();
+            return;
+          }
+          host.persistentInput.enqueue(route.text);
 
-      if (parseLeadingTargetMessage(text, listAgentMessageTargets(host))) {
-        const routeOpts = {
-          persistentInputActiveTurn: host.persistentInputActiveTurn,
-          terminalRegionsDisabled: process.env.AUTOHAND_TERMINAL_REGIONS === '0',
-          writeAbove: (t: string) => host.persistentInput.writeAbove(t),
-        };
-        deliverAgentTargetMessage(host, text)
-          .then((delivery) => { if (delivery) routeOutput(delivery.ok ? chalk.gray(delivery.receipt) : chalk.red(delivery.receipt), routeOpts); })
-          .catch((error: Error) => routeOutput(chalk.red(error.message), routeOpts));
-        host.updateInputLine();
-        return;
+          const preview = route.text.length > 30 ? route.text.slice(0, 27) + '...' : route.text;
+          if (host.runtime.spinner) {
+            host.runtime.spinner.text = chalk.cyan(`✓ Queued: "${preview}" (${host.persistentInput.getQueueLength()} pending)`);
+          }
+          host.updateInputLine();
+          return;
+        }
       }
-
-      if (host.persistentInput.getQueueLength() >= 10) {
-        host.updateInputLine();
-        return;
-      }
-      host.persistentInput.enqueue(text);
-
-      const preview = text.length > 30 ? text.slice(0, 27) + '...' : text;
-      if (host.runtime.spinner) {
-        host.runtime.spinner.text = chalk.cyan(`✓ Queued: "${preview}" (${host.persistentInput.getQueueLength()} pending)`);
-      }
-      host.updateInputLine();
     };
 
     const ingestTextChunk = (chunk: string) => {

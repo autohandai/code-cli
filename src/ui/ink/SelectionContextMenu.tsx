@@ -6,6 +6,7 @@
 import React, { memo, useMemo, useRef, useState } from 'react';
 import { Box, Text, useInput, type Key } from 'ink';
 import { sanitizeAnnouncementText } from '../../announcements/AnnouncementContent.js';
+import type { ExtensionSelectionAction } from '../../extensions/ExtensionRuntimeHost.js';
 import { isEscapeInput } from './components/Modal.js';
 import { parseCursorPositionReport, parseSgrMouseInput } from './mouseInput.js';
 import { useTheme } from '../theme/ThemeContext.js';
@@ -16,10 +17,12 @@ export type SelectionContextAction =
   | { type: 'spawn-swarm'; text: string }
   | { type: 'parallel-session'; text: string }
   | { type: 'save-memory'; text: string }
-  | { type: 'copy'; text: string };
+  | { type: 'copy'; text: string }
+  | { type: 'extension'; extensionId: string; actionId: string; text: string };
 
 export interface SelectionContextMenuProps {
   selectedText: string;
+  extensionActions?: readonly ExtensionSelectionAction[];
   interactive?: boolean;
   terminalColumns?: number;
   onAction: (action: SelectionContextAction) => void;
@@ -28,29 +31,23 @@ export interface SelectionContextMenuProps {
 }
 
 interface MenuItem {
-  id: SelectionContextAction['type'];
+  id: string;
+  actionType: SelectionContextAction['type'];
   shortcut: string;
   label: string;
   hint: string;
+  extensionId?: string;
+  actionId?: string;
 }
 
-const MENU_ITEMS: readonly MenuItem[] = [
-  { id: 'open-lane', shortcut: 'l', label: 'Open new Lane to discuss...', hint: 'Ask a focused question in a dedicated lane' },
-  { id: 'quote', shortcut: 'q', label: 'Quote into composer', hint: 'Insert excerpt into main prompt' },
-  { id: 'spawn-swarm', shortcut: 's', label: 'Spawn Swarm worker', hint: 'Delegate excerpt to a background worker' },
-  { id: 'parallel-session', shortcut: 'p', label: 'Open parallel session', hint: 'Launch a new Autohand terminal tab' },
-  { id: 'save-memory', shortcut: 'm', label: 'Save to Memory', hint: 'Store excerpt in project memory' },
-  { id: 'copy', shortcut: 'c', label: 'Copy to clipboard', hint: 'Re-copy selected text' },
+const BUILTIN_MENU_ITEMS: readonly MenuItem[] = [
+  { id: 'open-lane', actionType: 'open-lane', shortcut: 'l', label: 'Open new Lane to discuss...', hint: 'Ask a focused question in a dedicated lane' },
+  { id: 'quote', actionType: 'quote', shortcut: 'q', label: 'Quote into composer', hint: 'Insert excerpt into main prompt' },
+  { id: 'spawn-swarm', actionType: 'spawn-swarm', shortcut: 's', label: 'Spawn Swarm worker', hint: 'Delegate excerpt to a background worker' },
+  { id: 'parallel-session', actionType: 'parallel-session', shortcut: 'p', label: 'Open parallel session', hint: 'Launch a new Autohand terminal tab' },
+  { id: 'save-memory', actionType: 'save-memory', shortcut: 'm', label: 'Save to Memory', hint: 'Store excerpt in project memory' },
+  { id: 'copy', actionType: 'copy', shortcut: 'c', label: 'Copy to clipboard', hint: 'Re-copy selected text' },
 ];
-
-const SHORTCUT_TO_ACTION: Record<string, SelectionContextAction['type']> = {
-  l: 'open-lane',
-  q: 'quote',
-  s: 'spawn-swarm',
-  p: 'parallel-session',
-  m: 'save-memory',
-  c: 'copy',
-};
 
 function decodeKittyCsiU(raw: string): string | null {
   const match = raw.match(/^(?:\x1b)?\[(\d+)(?:;(\d+))?u$/);
@@ -105,6 +102,7 @@ function formatSnippetPreview(text: string, maxChars: number): string {
 
 export const SelectionContextMenu = memo(({
   selectedText,
+  extensionActions,
   interactive = true,
   terminalColumns = 80,
   onAction,
@@ -116,8 +114,34 @@ export const SelectionContextMenu = memo(({
   const [mode, setMode] = useState<'menu' | 'lane-prompt'>('menu');
   const [question, setQuestion] = useState('');
 
-  const stateRef = useRef({ selectedIndex, mode, question, selectedText, onAction, onClose, onCtrlC });
-  stateRef.current = { selectedIndex, mode, question, selectedText, onAction, onClose, onCtrlC };
+  const items = useMemo<readonly MenuItem[]>(() => {
+    if (!extensionActions?.length) return BUILTIN_MENU_ITEMS;
+    return [
+      ...BUILTIN_MENU_ITEMS,
+      ...extensionActions.map((ext): MenuItem => ({
+        id: `ext:${ext.extensionId}:${ext.id}`,
+        actionType: 'extension',
+        shortcut: ext.shortcut?.toLowerCase() ?? '·',
+        label: ext.label,
+        hint: ext.hint ?? `Extension: ${ext.extensionId}`,
+        extensionId: ext.extensionId,
+        actionId: ext.id,
+      })),
+    ];
+  }, [extensionActions]);
+
+  const shortcutMap = useMemo(() => {
+    const map = new Map<string, MenuItem>();
+    for (const item of items) {
+      if (item.shortcut && item.shortcut !== '·' && !map.has(item.shortcut)) {
+        map.set(item.shortcut, item);
+      }
+    }
+    return map;
+  }, [items]);
+
+  const stateRef = useRef({ selectedIndex, mode, question, selectedText, items, shortcutMap, onAction, onClose, onCtrlC });
+  stateRef.current = { selectedIndex, mode, question, selectedText, items, shortcutMap, onAction, onClose, onCtrlC };
 
   const stats = useMemo(() => {
     const lineCount = selectedText.split(/\r?\n/).length;
@@ -174,33 +198,44 @@ export const SelectionContextMenu = memo(({
     }
 
     if (norm.isUp || norm.shortcut === 'k') {
-      setSelectedIndex(prev => (prev - 1 + MENU_ITEMS.length) % MENU_ITEMS.length);
+      setSelectedIndex(prev => (prev - 1 + cur.items.length) % cur.items.length);
       return;
     }
 
     if (norm.isDown || norm.shortcut === 'j') {
-      setSelectedIndex(prev => (prev + 1) % MENU_ITEMS.length);
+      setSelectedIndex(prev => (prev + 1) % cur.items.length);
       return;
     }
 
-    const triggerAction = (actionType: SelectionContextAction['type']) => {
-      if (actionType === 'open-lane') {
+    const triggerItem = (item: MenuItem) => {
+      if (item.actionType === 'open-lane') {
         setQuestion('');
         setMode('lane-prompt');
         return;
       }
-      cur.onAction({ type: actionType, text: cur.selectedText });
+      if (item.actionType === 'extension' && item.extensionId && item.actionId) {
+        cur.onAction({
+          type: 'extension',
+          extensionId: item.extensionId,
+          actionId: item.actionId,
+          text: cur.selectedText,
+        });
+        return;
+      }
+      if (item.actionType !== 'extension') {
+        cur.onAction({ type: item.actionType, text: cur.selectedText });
+      }
     };
 
     if (norm.isEnter) {
-      const item = MENU_ITEMS[cur.selectedIndex];
-      if (item) triggerAction(item.id);
+      const item = cur.items[cur.selectedIndex];
+      if (item) triggerItem(item);
       return;
     }
 
-    const mapped = SHORTCUT_TO_ACTION[norm.shortcut];
+    const mapped = cur.shortcutMap.get(norm.shortcut);
     if (mapped) {
-      triggerAction(mapped);
+      triggerItem(mapped);
     }
   }, { isActive: interactive });
 
@@ -235,17 +270,23 @@ export const SelectionContextMenu = memo(({
         </Box>
       ) : (
         <Box flexDirection="column">
-          {MENU_ITEMS.map((item, idx) => {
+          {items.map((item, idx) => {
             const isSelected = idx === selectedIndex;
+            const showExtDivider = idx === BUILTIN_MENU_ITEMS.length;
             return (
-              <Box key={item.id} justifyContent="space-between" width={innerWidth}>
-                <Text color={isSelected ? colors.accent : colors.text} bold={isSelected} wrap="truncate">
-                  {`${isSelected ? '›' : ' '} [${item.shortcut}] ${item.label}`}
-                </Text>
-                {innerWidth >= 62 && (
-                  <Text color={colors.muted} wrap="truncate">{item.hint}</Text>
-                )}
-              </Box>
+              <React.Fragment key={item.id}>
+                {showExtDivider ? (
+                  <Text color={colors.muted} dimColor>{'─'.repeat(Math.max(10, innerWidth))}</Text>
+                ) : null}
+                <Box justifyContent="space-between" width={innerWidth}>
+                  <Text color={isSelected ? colors.accent : colors.text} bold={isSelected} wrap="truncate">
+                    {`${isSelected ? '›' : ' '} [${item.shortcut}] ${item.label}`}
+                  </Text>
+                  {innerWidth >= 62 && (
+                    <Text color={colors.muted} wrap="truncate">{item.hint}</Text>
+                  )}
+                </Box>
+              </React.Fragment>
             );
           })}
           <Box marginTop={1}>

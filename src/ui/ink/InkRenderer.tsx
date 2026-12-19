@@ -39,7 +39,12 @@ import type { SlashCommand } from '../../core/slashCommandTypes.js';
 import type { ResolvedKeybindings } from '../../keybindings/profiles.js';
 import type { SkillMentionInfo } from '../mentionFilter.js';
 import type { MessageTarget } from '../messageTargets.js';
-import type { ExtensionKeybinding } from '../../extensions/ExtensionRuntimeHost.js';
+import type {
+  ExtensionKeybinding,
+  ExtensionRuntimeView,
+  ExtensionSelectionAction,
+} from '../../extensions/ExtensionRuntimeHost.js';
+import type { ReplInspectorSnapshot } from './ReplInspectorPanel.js';
 import { ThemeProvider } from '../theme/ThemeContext.js';
 import { getTypedMessageHistory } from '../../session/TypedMessageHistory.js';
 import { I18nProvider } from '../i18n/index.js';
@@ -152,6 +157,8 @@ export interface InkRendererOptions {
   onDreamDialogReview?: () => void;
   onDreamDialogRunAgain?: () => void;
   onCloseDreamDialog?: () => void;
+  onCloseReplInspector?: () => void;
+  onOpenEditor?: (currentText: string, onApply: (editedText: string) => void) => void;
   onSelectionAction?: (action: SelectionContextAction) => void;
   onUserActivity?: () => void;
   onCancelAgentRun?: (id: string) => void | Promise<unknown>;
@@ -317,6 +324,9 @@ interface AgentUIWrapperProps {
   onDreamDialogReview?: () => void;
   onDreamDialogRunAgain?: () => void;
   onCloseDreamDialog: () => void;
+  onCloseReplInspector: () => void;
+  onCloseExtensionView: (value?: string) => void;
+  onOpenEditor?: (currentText: string, onApply: (editedText: string) => void) => void;
   onSelectionAction?: (action: SelectionContextAction) => void;
   onUserActivity?: () => void;
   onAxoCommand: (command: AxoCommand) => void;
@@ -378,6 +388,9 @@ const AgentUIWrapper = forwardRef<AgentUIWrapperHandle, AgentUIWrapperProps>(
       onDreamDialogReview,
       onDreamDialogRunAgain,
       onCloseDreamDialog,
+      onCloseReplInspector,
+      onCloseExtensionView,
+      onOpenEditor,
       onSelectionAction,
       onUserActivity,
       onAxoCommand,
@@ -460,6 +473,9 @@ const AgentUIWrapper = forwardRef<AgentUIWrapperHandle, AgentUIWrapperProps>(
         onDreamDialogReview={onDreamDialogReview}
         onDreamDialogRunAgain={onDreamDialogRunAgain}
         onCloseDreamDialog={onCloseDreamDialog}
+        onCloseReplInspector={onCloseReplInspector}
+        onCloseExtensionView={onCloseExtensionView}
+        onOpenEditor={onOpenEditor}
         onSelectionAction={onSelectionAction}
         onUserActivity={onUserActivity}
         onAxoCommand={onAxoCommand}
@@ -765,6 +781,9 @@ export class InkRenderer {
             onDreamDialogReview={this.options.onDreamDialogReview}
             onDreamDialogRunAgain={this.options.onDreamDialogRunAgain}
             onCloseDreamDialog={this.options.onCloseDreamDialog ?? (() => this.closeDreamDialog())}
+            onCloseReplInspector={this.options.onCloseReplInspector ?? (() => this.closeReplInspector())}
+            onCloseExtensionView={(value) => this.closeExtensionView(value)}
+            onOpenEditor={this.options.onOpenEditor}
             onSelectionAction={this.options.onSelectionAction}
             onUserActivity={this.options.onUserActivity}
             onAxoCommand={(command) => this.handleAxoCommand(command)}
@@ -1789,6 +1808,47 @@ export class InkRenderer {
 
   closeDreamDialog(): void {
     this.updateState({ dreamDialogVisible: false });
+  }
+
+  openReplInspector(snapshot: ReplInspectorSnapshot): void {
+    this.updateState({
+      replInspectorVisible: true,
+      replInspectorSnapshot: snapshot,
+    });
+  }
+
+  closeReplInspector(): void {
+    this.updateState({ replInspectorVisible: false });
+  }
+
+  setExtensionSelectionActions(actions: ExtensionSelectionAction[]): void {
+    this.updateState({ extensionSelectionActions: [...actions] });
+  }
+
+  openExtensionView(
+    view: ExtensionRuntimeView,
+    options: { workspaceRoot: string; args: string[]; props?: Record<string, unknown> },
+  ): Promise<string | null> {
+    if (this.state.activeExtensionView) {
+      this.state.activeExtensionView.resolve(null);
+    }
+    return new Promise<string | null>((resolve) => {
+      this.updateState({
+        activeExtensionView: {
+          view,
+          workspaceRoot: options.workspaceRoot,
+          args: options.args,
+          props: options.props,
+          resolve,
+        },
+      });
+    });
+  }
+
+  closeExtensionView(value?: string): void {
+    const current = this.state.activeExtensionView;
+    this.updateState({ activeExtensionView: null });
+    current?.resolve(value ?? null);
   }
 
   setDreamDigestCount(count: number): void {

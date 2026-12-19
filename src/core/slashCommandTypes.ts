@@ -170,6 +170,13 @@ export interface SlashCommandContext {
     /** Open the interactive Ink dream review panel. */
     onOpenDreamReview?: (entries: import('./dream/types.js').DreamReviewEntry[]) => void;
     onOpenDreamDialog?: () => void;
+    getReplInspectorSnapshot?: () => import('../ui/ink/ReplInspectorPanel.js').ReplInspectorSnapshot;
+    onOpenReplInspector?: (snapshot: import('../ui/ink/ReplInspectorPanel.js').ReplInspectorSnapshot) => void;
+    onOpenExtensionView?: (
+      view: import('../extensions/ExtensionRuntimeHost.js').ExtensionRuntimeView,
+      options: { workspaceRoot: string; args: string[]; props?: Record<string, unknown> },
+    ) => Promise<string | null>;
+    onOpenEditor?: () => Promise<string | null>;
     onToggleAgentRunsView?: (visible: boolean, source?: import('./agents/AgentRunStore.js').AgentRunSource) => void;
     /** Toggle the expanded persistent goal queue view. */
     onToggleGoalView?: (visible: boolean) => void;

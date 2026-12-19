@@ -88,6 +88,13 @@ import * as readinessCmd from '../commands/readiness.js';
 import * as discoveryCmd from '../commands/discovery.js';
 import { metadata as swarmMetadata } from '../commands/swarm.js';
 import { metadata as dreamMetadata } from '../commands/dream.js';
+import { metadata as replMetadata } from '../commands/repl.js';
+
+const editMetadata: SlashCommand = {
+  command: '/edit',
+  description: 'Compose or edit the current prompt in your external $EDITOR',
+  implemented: true,
+};
 
 import type { SlashCommand } from './slashCommandTypes.js';
 import { t } from '../i18n/index.js';
@@ -235,6 +242,8 @@ export const SLASH_COMMANDS: SlashCommand[] = ([
   readinessCmd.metadata,
   swarmMetadata,
   dreamMetadata,
+  replMetadata,
+  editMetadata,
 ] as (SlashCommand | undefined)[])
   .filter((cmd): cmd is SlashCommand => cmd != null && typeof cmd.command === 'string')
   .map(localizeDescription);

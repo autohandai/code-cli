@@ -20,6 +20,7 @@ export const KEYBINDING_ACTIONS = [
   'toggleTeamPanel',
   'toggleGoals',
   'openHistory',
+  'openEditor',
   'toggleShortcutsHelp',
 ] as const;
 
@@ -105,7 +106,8 @@ export const DEFAULT_BINDING_SPECS: Readonly<Record<KeybindingAction, readonly s
   toggleLiveOutput: ['ctrl+o'],
   toggleTeamPanel: ['ctrl+t', 'meta+t'],
   toggleGoals: ['ctrl+g', 'meta+g'],
-  openHistory: [],
+  openHistory: ['ctrl+r'],
+  openEditor: ['meta+e'],
   toggleShortcutsHelp: ['?'],
 };
 
@@ -171,6 +173,7 @@ const ACTION_HELP: Record<KeybindingAction, string> = {
   toggleTeamPanel: 'toggles the team panel',
   toggleGoals: 'toggles the goals panel',
   openHistory: 'opens history',
+  openEditor: 'opens external editor',
   toggleShortcutsHelp: 'toggles this shortcuts panel',
 };
 
@@ -283,6 +286,7 @@ function buildHelpRows(bindings: Record<KeybindingAction, Chord[]>): KeybindingH
     '↑ / ↓ recalls typed messages',
     '/whatityped opens history',
     ...describe('openHistory', bindings.openHistory),
+    ...describe('openEditor', bindings.openEditor),
     ...describe('toggleLiveOutput', bindings.toggleLiveOutput.slice(0, 1)),
     ...describe('toggleShortcutsHelp', bindings.toggleShortcutsHelp.slice(0, 1)),
     'esc interrupts active turn',

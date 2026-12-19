@@ -56,7 +56,10 @@ import {
 import { syncSwarmTools } from '../swarm/swarmTool.js';
 import type { SwarmSnapshot } from '../swarm/types.js';
 import type { SelectionContextAction } from '../../ui/ink/SelectionContextMenu.js';
+import type { ReplInspectorSnapshot } from '../../ui/ink/ReplInspectorPanel.js';
 import { launchParallelAutohandSession } from '../../utils/parallelSessionLauncher.js';
+import { openInExternalEditor } from '../../utils/externalEditor.js';
+import { supportsTerminalHyperlinks } from '../../ui/terminalLinks.js';
 
 export interface AgentUIRuntimeHost {
   [key: string]: any;
@@ -406,11 +409,116 @@ export async function handleSelectionContextAction(
       }
       await host.memoryManager.store(snippet, 'project', ['selection'], 'selection');
       host.inkRenderer?.addNotification?.('Saved selected excerpt to project memory', { placement: 'transcript' });
+      return;
+    }
+
+    if (action.type === 'extension') {
+      const extAction = extensionRuntimeHost
+        .getSelectionActions()
+        .find((item) => item.extensionId === action.extensionId && item.id === action.actionId);
+      if (!extAction) {
+        host.inkRenderer?.addNotification?.(`Extension action "${action.actionId}" is unavailable.`);
+        return;
+      }
+      const result = await extAction.execute({
+        text: snippet,
+        workspaceRoot: host.runtime?.workspaceRoot ?? process.cwd(),
+      });
+      if (typeof result === 'string' && result.trim()) {
+        host.inkRenderer?.addNotification?.(result.trim(), { placement: 'transcript' });
+      }
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     host.inkRenderer?.addNotification?.(`Selection action failed: ${message}`);
   }
+}
+
+export function buildReplInspectorSnapshot(host: AgentUIRuntimeHost): ReplInspectorSnapshot {
+  const profile = host.runtime?.config?.ui?.keybindings ?? 'autohand';
+  const keybindings = resolveKeybindings(
+    profile,
+    loadExternalKeybindingOverrides(profile),
+  );
+  const fullScreen = Boolean(
+    host.inkRenderer?.isRunning?.()
+    && shouldUseFullScreen(
+      host.runtime?.config?.ui?.fullScreen,
+      process.stdin.isTTY,
+      process.stdout.isTTY,
+      process.env.TERM,
+    ),
+  );
+  const renderer: ReplInspectorSnapshot['renderer'] = fullScreen
+    ? 'full-screen-ink'
+    : host.inkRenderer?.isRunning?.()
+      ? 'ink'
+      : 'plain';
+
+  const builtinTriggers: ReplInspectorSnapshot['triggers'] = [
+    { prefix: '/', label: 'Slash commands', source: 'builtin' },
+    { prefix: '!', label: 'Immediate local shell command', source: 'builtin' },
+    { prefix: '@', label: 'File mention autocomplete', source: 'builtin' },
+    { prefix: '@@', label: 'Peer session mention', source: 'builtin' },
+    { prefix: '$', label: 'Skill mention autocomplete', source: 'builtin' },
+    { prefix: ':', label: 'Direct lane / swarm / peer message', source: 'builtin' },
+    { prefix: '~axo', label: 'Axo companion overlay', source: 'builtin' },
+  ];
+  const extTriggers: ReplInspectorSnapshot['triggers'] = extensionRuntimeHost
+    .getMentionProviders()
+    .map((provider) => ({
+      prefix: provider.prefix,
+      label: provider.description,
+      source: provider.extensionId,
+    }));
+
+  const commands = extensionRuntimeHost.getCommands();
+  const views = extensionRuntimeHost.getViews();
+  const extKeybindings = extensionRuntimeHost.getKeybindings();
+  const hooks = extensionRuntimeHost.getHooks();
+  const providers = extensionRuntimeHost.getProviders();
+  const selectionActions = extensionRuntimeHost.getSelectionActions();
+  const mentionProviders = extensionRuntimeHost.getMentionProviders();
+  const inputTransforms = extensionRuntimeHost.getInputTransforms();
+
+  const extIds = new Set<string>([
+    ...commands.map((c) => c.extensionId),
+    ...views.map((v) => v.extensionId),
+    ...extKeybindings.map((k) => k.extensionId),
+    ...hooks.map((h) => h.extensionId),
+    ...providers.map((p) => p.extensionId),
+    ...selectionActions.map((a) => a.extensionId),
+    ...mentionProviders.map((m) => m.extensionId),
+    ...inputTransforms.map((t) => t.extensionId),
+  ]);
+
+  const extensions: ReplInspectorSnapshot['extensions'] = [...extIds].sort().map((id) => ({
+    id,
+    version: 'runtime',
+    scope: 'active',
+    trusted: true,
+    commands: commands.filter((c) => c.extensionId === id).map((c) => c.command),
+    views: views.filter((v) => v.extensionId === id).map((v) => v.id),
+    keybindings: extKeybindings.filter((k) => k.extensionId === id).length,
+    hooks: hooks.filter((h) => h.extensionId === id).length,
+    providers: providers.filter((p) => p.extensionId === id).map((p) => p.name),
+    selectionActions: selectionActions.filter((a) => a.extensionId === id).length,
+    mentionProviders: mentionProviders.filter((m) => m.extensionId === id).length,
+    inputTransforms: inputTransforms.filter((t) => t.extensionId === id).length,
+  }));
+
+  return {
+    renderer,
+    terminalColumns: process.stdout.columns ?? 80,
+    terminalRows: process.stdout.rows ?? 24,
+    mouseEnabled: resolveMouseComposerCursor(host.runtime?.config),
+    osc8Links: supportsTerminalHyperlinks(),
+    keybindingProfile: keybindings.profile,
+    keybindings: keybindings.helpRows(),
+    triggers: [...builtinTriggers, ...extTriggers],
+    extensions,
+    diagnostics: [],
+  };
 }
 
 export function initializeAgentUIManager(host: AgentUIRuntimeHost): void {
@@ -650,6 +758,24 @@ export function initializeAgentUIManager(host: AgentUIRuntimeHost): void {
             void host.dreamEngine.interrupt().catch(() => {});
           }
         },
+        onCloseReplInspector: () => {
+          host.inkRenderer?.closeReplInspector?.();
+        },
+        onOpenEditor: (currentText: string, onApply: (editedText: string) => void) => {
+          void (async () => {
+            const run = async () => openInExternalEditor(currentText);
+            const result = host.ui?.runWithPausedSurface
+              ? await host.ui.runWithPausedSurface(run)
+              : await run();
+            if (result.ok) {
+              if (result.changed) {
+                onApply(result.text);
+              }
+            } else {
+              host.inkRenderer?.addNotification?.(result.error ?? `External editor "${result.editor}" failed.`);
+            }
+          })();
+        },
         onSelectionAction: (action: SelectionContextAction) => {
           void handleSelectionContextAction(host, action);
         },
@@ -666,6 +792,9 @@ export function initializeAgentUIManager(host: AgentUIRuntimeHost): void {
           })),
       });
       host.ui = inkUIManager;
+      extensionRuntimeHost.setNotifier((message) => {
+        host.inkRenderer?.addNotification?.(message, { placement: 'transcript' });
+      });
     } else {
       // Create Plain UIManager
       const disableTerminalRegions = process.env.AUTOHAND_TERMINAL_REGIONS === '0';

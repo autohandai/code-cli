@@ -92,6 +92,13 @@ export class SlashCommandHandler {
           if (!view) {
             throw new Error(`Extension view "${result.viewId}" is unavailable`);
           }
+          if (this.ctx.onOpenExtensionView && !this.ctx.isNonInteractive) {
+            return await this.ctx.onOpenExtensionView(view, {
+              workspaceRoot: this.ctx.workspaceRoot,
+              args,
+              props: result.props,
+            });
+          }
           await this.ctx.onBeforeModal?.();
           try {
             const { showExtensionView } = await import('../extensions/ExtensionView.js');
@@ -924,6 +931,23 @@ export class SlashCommandHandler {
             onOpenDreamDialog: this.ctx.onOpenDreamDialog,
             isNonInteractive: this.ctx.isNonInteractive,
           }, args);
+        }
+        case '/repl': {
+          const { handler } = await import('../commands/repl.js');
+          if (!this.ctx.getReplInspectorSnapshot) {
+            return chalk.yellow('REPL inspector is not available in this session.');
+          }
+          return handler({
+            getSnapshot: this.ctx.getReplInspectorSnapshot,
+            onOpenReplInspector: this.ctx.onOpenReplInspector,
+            isNonInteractive: this.ctx.isNonInteractive,
+          }, args);
+        }
+        case '/edit': {
+          if (this.ctx.isNonInteractive || !this.ctx.onOpenEditor) {
+            return chalk.yellow('/edit requires an interactive terminal.');
+          }
+          return await this.ctx.onOpenEditor();
         }
         default:
           usageOutcome = 'failed';

@@ -33,18 +33,22 @@ import { PeerMentionDropdown } from './PeerMentionDropdown.js';
 import type { PeerDescriptor, PeerReceipt, PeerScope } from '../../session/peers/PeerProtocol.js';
 import type { PeerComposerDraft, PeerInstructionMetadata } from '../peerMention.js';
 import type { SlashCommand } from '../../core/slashCommandTypes.js';
-import type { ExtensionKeybinding } from '../../extensions/ExtensionRuntimeHost.js';
+import type { ExtensionKeybinding, ExtensionSelectionAction } from '../../extensions/ExtensionRuntimeHost.js';
 import type { SkillMentionInfo } from '../mentionFilter.js';
 import { UserMessage } from './UserMessage.js';
 import { ShortcutsHelpPanel } from './ShortcutsHelpPanel.js';
 import { SitrepMessage, parseSitrepText } from './SitrepMessage.js';
 import { TaskActivityPanel, type ActivityItem } from './TaskActivityPanel.js';
 import { TeamPanel } from './TeamPanel.js';
-import { SwarmPanel } from './SwarmPanel.js';
-import { DreamReviewPanel } from './DreamReviewPanel.js';
-import { DreamScreensaver } from './DreamScreensaver.js';
 import { SelectionContextMenu, type SelectionContextAction } from './SelectionContextMenu.js';
-import { AgentRunsPanel } from './AgentRunsPanel.js';
+import {
+  FullScreenPanelRouter,
+  hasActiveFullScreenPanel,
+  hasInputOwningFullScreenPanel,
+  type ActiveExtensionViewState,
+} from './FullScreenPanelRouter.js';
+import type { ReplInspectorSnapshot } from './ReplInspectorPanel.js';
+import { useTranscriptMouse } from './hooks/useTranscriptMouse.js';
 import type { AgentRunsSnapshot, AgentRunSource } from '../../core/agents/AgentRunStore.js';
 import type { Lane } from '../../core/lanes/LaneManager.js';
 import { LanesList, lanesRowBudget } from './LanesList.js';
@@ -291,6 +295,14 @@ export interface AgentUIState {
   dreamLiveInsights?: DreamLiveInsight[];
   /** Whether the explicit /dream now full-screen dialog is visible. */
   dreamDialogVisible?: boolean;
+  /** Whether the interactive /repl inspector panel is visible. */
+  replInspectorVisible?: boolean;
+  /** Snapshot displayed inside the /repl inspector panel. */
+  replInspectorSnapshot?: ReplInspectorSnapshot | null;
+  /** Native full-screen extension view currently mounted in FullScreenInset. */
+  activeExtensionView?: ActiveExtensionViewState | null;
+  /** Extension-registered actions shown in the right-click SelectionContextMenu. */
+  extensionSelectionActions?: ExtensionSelectionAction[];
   agentRuns?: AgentRunsSnapshot;
   agentRunsPanelVisible: boolean;
   agentRunsSource?: AgentRunSource;
@@ -361,6 +373,9 @@ export interface AgentUIProps {
   onDreamDialogReview?: () => void;
   onDreamDialogRunAgain?: () => void;
   onCloseDreamDialog?: () => void;
+  onCloseReplInspector?: () => void;
+  onCloseExtensionView?: (value?: string) => void;
+  onOpenEditor?: (currentText: string, onApply: (editedText: string) => void) => void;
   onSelectionAction?: (action: SelectionContextAction) => void;
   onUserActivity?: () => void;
   onCloseAgentRunsPanel?: () => void;
@@ -1124,6 +1139,9 @@ export function AgentUI({
   onDreamDialogReview,
   onDreamDialogRunAgain,
   onCloseDreamDialog,
+  onCloseReplInspector,
+  onCloseExtensionView,
+  onOpenEditor,
   onSelectionAction,
   onUserActivity,
   onCloseAgentRunsPanel,
@@ -1169,23 +1187,27 @@ export function AgentUI({
     };
   }, [fullScreenOwnsMouse, stdout]);
   const fullScreenKeys = useRef(false);
-  const transcriptDragRef = useRef(false);
-  const lastDragPosRef = useRef<{ viewRow: number; column: number } | null>(null);
-  const dragScrollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const stopDragAutoScroll = useCallback(() => {
-    if (dragScrollTimerRef.current !== null) {
-      clearInterval(dragScrollTimerRef.current);
-      dragScrollTimerRef.current = null;
-    }
-  }, []);
-  useEffect(() => stopDragAutoScroll, [stopDragAutoScroll]);
   const [selectionMenuText, setSelectionMenuText] = useState<string | null>(null);
+  const [historySearchOpen, setHistorySearchOpen] = useState(false);
   const selectionMenuOpen = selectionMenuText !== null;
   const teamViewVisible = state.teamPanelVisible && Boolean(state.teamActivity?.team);
   const swarmViewVisible = Boolean(state.swarmPanelVisible && state.swarmActivity?.active);
   const dreamReviewOpen = Boolean(state.dreamReviewVisible);
   const dreamDialogOpen = Boolean(state.dreamDialogVisible);
-  fullScreenKeys.current = Boolean(fullScreenTranscript) && !state.agentRunsPanelVisible && !teamViewVisible && !swarmViewVisible && !dreamReviewOpen && !dreamDialogOpen && !selectionMenuOpen;
+  const replInspectorOpen = Boolean(state.replInspectorVisible && state.replInspectorSnapshot);
+  const extensionViewOpen = Boolean(state.activeExtensionView);
+  const modalPanelOpen = hasInputOwningFullScreenPanel({
+    agentRunsPanelVisible: state.agentRunsPanelVisible,
+    teamViewVisible,
+    swarmViewVisible,
+    dreamReviewOpen,
+    dreamDialogOpen,
+    showDreamScreensaver: false,
+    historySearchOpen,
+    replInspectorOpen,
+    extensionViewOpen,
+  });
+  fullScreenKeys.current = Boolean(fullScreenTranscript) && !modalPanelOpen && !selectionMenuOpen;
   const { colors } = useTheme();
   const { t } = useTranslation();
   const slashCommands = state.runtimeSlashCommands ?? slashCommandProps;
@@ -2138,75 +2160,25 @@ export function AgentUI({
     onSelectionAction?.(action);
   }, [fullScreenTranscript, onSelectionAction, stdout, syncInputFromBuffer]);
 
-  const handleTranscriptPointer = useCallback((mouse: SgrMouseInput): boolean => {
-    if (!fullScreenTranscript || mouse.action === 'wheel') return false;
-    if (mouse.button === 'right' && mouse.action === 'press') {
-      const selected = fullScreenTranscript.getSelectedText();
-      if (!selected) return false;
-      stopDragAutoScroll();
-      transcriptDragRef.current = false;
-      lastDragPosRef.current = null;
-      setSelectionMenuText(selected);
-      return true;
-    }
-    if (mouse.button !== 'left') return false;
-    const viewRow = mouse.row - 1 - FULL_SCREEN_HEADER_ROWS;
-    const column = Math.max(0, mouse.column - 1 - FULL_SCREEN_GUTTER);
-    if (mouse.action === 'press') {
-      if (!fullScreenTranscript.isBodyRow(viewRow)) return false;
-      stopDragAutoScroll();
-      transcriptDragRef.current = true;
-      lastDragPosRef.current = { viewRow, column };
-      fullScreenTranscript.beginSelection(viewRow, column);
-      return true;
-    }
-    if (!transcriptDragRef.current) return false;
-    lastDragPosRef.current = { viewRow, column };
-    fullScreenTranscript.extendSelection(viewRow, column);
-    if (mouse.action === 'drag') {
-      const step = fullScreenTranscript.edgeScrollStep(viewRow);
-      if (step !== 0) {
-        if (dragScrollTimerRef.current === null) {
-          dragScrollTimerRef.current = setInterval(() => {
-            const pos = lastDragPosRef.current;
-            if (!pos || !transcriptDragRef.current) {
-              stopDragAutoScroll();
-              return;
-            }
-            const nextStep = fullScreenTranscript.edgeScrollStep(pos.viewRow);
-            if (nextStep === 0) {
-              stopDragAutoScroll();
-              return;
-            }
-            if (fullScreenTranscript.scrollAndExtendSelection(nextStep, pos.viewRow, pos.column)) {
-              redrawFullScreen(value => value + 1);
-            }
-          }, 60);
-        }
+  const onOpenEditorRef = useRef(onOpenEditor);
+  onOpenEditorRef.current = onOpenEditor;
+
+  const {
+    handlePointer: handleTranscriptPointer,
+    handleWheel: handleTranscriptWheel,
+  } = useTranscriptMouse({
+    fullScreenTranscript,
+    stdout,
+    onRedraw: () => redrawFullScreen(value => value + 1),
+    onOpenSelectionMenu: (selected) => setSelectionMenuText(selected),
+    onToggleDetails: (detailsId) => {
+      if (liveCommandsRef.current.some(command => command.id === detailsId)) {
+        onToggleLiveCommandExpandedRef.current?.(detailsId);
       } else {
-        stopDragAutoScroll();
+        onToggleToolOutputExpandedRef.current?.(detailsId);
       }
-      return true;
-    }
-    stopDragAutoScroll();
-    lastDragPosRef.current = null;
-    transcriptDragRef.current = false;
-    const text = fullScreenTranscript.endSelection();
-    if (text) {
-      copyToClipboard(text, { write: data => stdout.write(data) });
-      return true;
-    }
-    // A click on a group's summary line opens or closes the group; a click on one of its calls opens that call.
-    if (fullScreenTranscript.toggleGroupAt(viewRow)) {
-      redrawFullScreen(value => value + 1);
-      return true;
-    }
-    const detailsId = fullScreenTranscript.detailsAt(viewRow);
-    if (!detailsId) return true;
-    if (liveCommandsRef.current.some(command => command.id === detailsId)) onToggleLiveCommandExpandedRef.current?.(detailsId);
-    else onToggleToolOutputExpandedRef.current?.(detailsId);
-    return true;
-  }, [fullScreenTranscript, stdout, stopDragAutoScroll]);
+    },
+  });
 
   const handleInput = useCallback((char: string, rawKey: InkKey) => {
     // Ink leaves xterm modifyOtherKeys Enter as an unparsed escape fragment.
@@ -2239,14 +2211,7 @@ export function AgentUI({
     if (mouseComposerCursor) {
       if (mouseInput) {
         if (mouseInput.action === 'wheel') {
-          if (fullScreenTranscript) {
-            const delta = mouseInput.button === 'wheel-up' ? -3 : 3;
-            if (transcriptDragRef.current && lastDragPosRef.current) {
-              fullScreenTranscript.scrollAndExtendSelection(delta, lastDragPosRef.current.viewRow, lastDragPosRef.current.column);
-            } else {
-              fullScreenTranscript.scroll(delta);
-            }
-            redrawFullScreen(value => value + 1);
+          if (handleTranscriptWheel(mouseInput)) {
             return;
           }
           // Mouse reporting redirects the wheel away from native scrollback.
@@ -2557,7 +2522,15 @@ export function AgentUI({
     }
 
     if (activeKeybindings.matches('openHistory', keyEvent)) {
-      onInstructionRef.current('/whatityped');
+      setHistorySearchOpen(true);
+      return;
+    }
+
+    if (activeKeybindings.matches('openEditor', keyEvent)) {
+      onOpenEditorRef.current?.(textBufferRef.current.getText(), (editedText) => {
+        textBufferRef.current.setText(editedText);
+        syncInputFromBuffer();
+      });
       return;
     }
 
@@ -3224,17 +3197,17 @@ export function AgentUI({
   }, []);
 
   const handlePaste = useCallback((pastedText: string) => {
-    if (state.agentRunsPanelVisible || teamViewVisible || swarmViewVisible || dreamReviewOpen || dreamDialogOpen || selectionMenuOpen || (isWorkingRef.current && !enableQueueInputRef.current)) {
+    if (modalPanelOpen || selectionMenuOpen || (isWorkingRef.current && !enableQueueInputRef.current)) {
       return;
     }
     insertPastedText(pastedText);
-  }, [insertPastedText, state.agentRunsPanelVisible, teamViewVisible, swarmViewVisible, dreamReviewOpen, dreamDialogOpen, selectionMenuOpen]);
+  }, [insertPastedText, modalPanelOpen, selectionMenuOpen]);
 
   // Ink owns bracketed-paste framing at the stdin parser boundary. Its paste
   // channel buffers split protocol markers and keeps pasted bytes out of
   // useInput, so the composer receives the complete payload exactly once.
   usePaste(handlePaste);
-  useInput(stableHandleInput, { isActive: !state.agentRunsPanelVisible && !teamViewVisible && !swarmViewVisible && !dreamReviewOpen && !dreamDialogOpen && !selectionMenuOpen });
+  useInput(stableHandleInput, { isActive: !modalPanelOpen && !selectionMenuOpen });
 
   // Memoize tool outputs to prevent unnecessary re-renders
   // Static items use the entry id as key and never re-render
@@ -3428,74 +3401,75 @@ export function AgentUI({
     && state.dreamScreensaverEnabled !== false
     && !state.isWorking
     && input.length === 0
-    && !state.agentRunsPanelVisible
-    && !teamViewVisible
-    && !swarmViewVisible
-    && !dreamReviewOpen
-    && !dreamDialogOpen
+    && !modalPanelOpen
     && !selectionMenuOpen
   );
-  const fullScreenDreamActive = dreamDialogOpen || showDreamScreensaver;
-  const bottom = state.agentRunsPanelVisible ? (
-        <AgentRunsPanel
-          snapshot={state.agentRuns ?? { runs: [], updatedAt: 0 }}
-          source={state.agentRunsSource}
-          terminalRows={windowSize.rows}
-          terminalColumns={panelColumns}
-          onClose={() => onCloseAgentRunsPanel?.()}
-          onCancel={onCancelAgentRun}
-          onMessage={onMessageAgentRun}
-          onCtrlC={onCtrlC}
-        />
-      ) : teamViewVisible && state.teamActivity?.team ? (
-        <TeamPanel key={`${state.teamActivity.team.name}:${state.teamActivity.team.createdAt}`}
-          team={state.teamActivity.team} tasks={state.teamActivity.tasks}
-          keybindings={keybindings} terminalRows={windowSize.rows} terminalColumns={panelColumns}
-          onHide={() => onToggleTeamPanelRef.current?.()}
-          onCommand={command => onInstructionRef.current(command)} onCtrlC={onCtrlC} />
-      ) : swarmViewVisible && state.swarmActivity ? (
-        <SwarmPanel
-          snapshot={state.swarmActivity}
-          interactive={true}
-          initialTab={state.swarmPanelTab}
-          onClose={onCloseSwarmPanel}
-          onCommand={onSwarmCommand}
-          onCtrlC={onCtrlC}
-          terminalRows={windowSize.rows}
-          terminalColumns={panelColumns}
-        />
-      ) : dreamReviewOpen ? (
-        <DreamReviewPanel
-          entries={state.dreamReviewEntries ?? []}
-          interactive={true}
-          onAct={onDreamReviewAct}
-          onKeep={onDreamReviewKeep}
-          onDismiss={onDreamReviewDismiss}
-          onClose={onCloseDreamReview}
-          onCtrlC={onCtrlC}
-          terminalRows={windowSize.rows}
-          terminalColumns={panelColumns}
-        />
-      ) : fullScreenDreamActive ? (
-        <DreamScreensaver
-          activeLenses={state.dreamLenses}
-          savedCount={state.dreamDigestCount ?? 0}
-          terminalColumns={panelColumns}
-          terminalRows={windowSize.rows}
-          fullScreen={true}
-          dialogMode={dreamDialogOpen}
-          dreamState={state.dreamState}
-          isDreaming={Boolean(state.dreamActive)}
-          activityLog={state.dreamActivityLog}
-          liveInsights={state.dreamLiveInsights}
-          onReview={onDreamDialogReview}
-          onDreamAgain={onDreamDialogRunAgain}
-          onClose={onCloseDreamDialog}
-          onCtrlC={onCtrlC}
-        />
-      ) : selectionMenuText !== null ? (
+  const panelFlags = {
+    agentRunsPanelVisible: state.agentRunsPanelVisible,
+    teamViewVisible,
+    swarmViewVisible,
+    dreamReviewOpen,
+    dreamDialogOpen,
+    showDreamScreensaver,
+    historySearchOpen,
+    replInspectorOpen,
+    extensionViewOpen,
+  };
+  const anyFullScreenPanelOpen = hasActiveFullScreenPanel(panelFlags);
+  const historySearchEntries = useMemo(
+    () => (historySearchOpen ? inputHistory.entries().map(entry => entry.text) : []),
+    [historySearchOpen, inputHistory],
+  );
+  const activePanel = anyFullScreenPanelOpen ? (
+    <FullScreenPanelRouter
+      flags={panelFlags}
+      terminalRows={windowSize.rows}
+      panelColumns={panelColumns}
+      keybindings={keybindings}
+      agentRuns={state.agentRuns}
+      agentRunsSource={state.agentRunsSource}
+      teamActivity={state.teamActivity}
+      swarmActivity={state.swarmActivity}
+      swarmPanelTab={state.swarmPanelTab}
+      dreamReviewEntries={state.dreamReviewEntries}
+      dreamLenses={state.dreamLenses}
+      dreamDigestCount={state.dreamDigestCount}
+      dreamState={state.dreamState}
+      dreamActive={state.dreamActive}
+      dreamActivityLog={state.dreamActivityLog}
+      dreamLiveInsights={state.dreamLiveInsights}
+      historyEntries={historySearchEntries}
+      replInspectorSnapshot={state.replInspectorSnapshot}
+      activeExtensionView={state.activeExtensionView}
+      onCloseAgentRunsPanel={onCloseAgentRunsPanel}
+      onCancelAgentRun={onCancelAgentRun}
+      onMessageAgentRun={onMessageAgentRun}
+      onToggleTeamPanel={() => onToggleTeamPanelRef.current?.()}
+      onTeamCommand={command => onInstructionRef.current(command)}
+      onCloseSwarmPanel={onCloseSwarmPanel}
+      onSwarmCommand={onSwarmCommand}
+      onDreamReviewAct={onDreamReviewAct}
+      onDreamReviewKeep={onDreamReviewKeep}
+      onDreamReviewDismiss={onDreamReviewDismiss}
+      onCloseDreamReview={onCloseDreamReview}
+      onDreamDialogReview={onDreamDialogReview}
+      onDreamDialogRunAgain={onDreamDialogRunAgain}
+      onCloseDreamDialog={onCloseDreamDialog}
+      onHistorySelect={(selectedText) => {
+        setHistorySearchOpen(false);
+        textBufferRef.current.setText(selectedText);
+        syncInputFromBuffer();
+      }}
+      onCloseHistorySearch={() => setHistorySearchOpen(false)}
+      onCloseReplInspector={onCloseReplInspector}
+      onCloseExtensionView={onCloseExtensionView}
+      onCtrlC={onCtrlC}
+    />
+  ) : null;
+  const bottom = activePanel ?? (selectionMenuText !== null ? (
         <SelectionContextMenu
           selectedText={selectionMenuText}
+          extensionActions={state.extensionSelectionActions}
           interactive={true}
           terminalColumns={panelColumns}
           onAction={handleSelectionContextAction}
@@ -3604,10 +3578,10 @@ export function AgentUI({
         interactionMode={interactionMode}
         showModeLabel={state.showModeLabel ?? true}
         taskListPosition={taskListPosition}
-      />;
+      />);
 
   if (fullScreenTranscript) return <FullScreenMouseContext.Provider value={fullScreenOwnsMouse}>
-    {state.agentRunsPanelVisible || teamViewVisible || swarmViewVisible || dreamReviewOpen || fullScreenDreamActive ? <FullScreenInset rows={windowSize.rows ?? 24}>{bottom}</FullScreenInset> : <FullScreenFrame
+    {anyFullScreenPanelOpen ? <FullScreenInset rows={windowSize.rows ?? 24}>{bottom}</FullScreenInset> : <FullScreenFrame
       model={fullScreenTranscript} messages={fullScreenMessages} detailsId={liveCommandItems.slice().reverse().find(entry => entry.isExpanded)?.id ?? expandedToolOutput?.id}
       rows={windowSize.rows ?? 24} columns={windowSize.columns ?? 80}
       footer={bottom}

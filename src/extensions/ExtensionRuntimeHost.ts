@@ -99,6 +99,33 @@ export interface ExtensionPermissionPolicy {
   settings: ExtensionPermissionSettings;
 }
 
+export type ExtensionNotificationTone = 'info' | 'success' | 'warning' | 'error';
+
+export interface ExtensionSelectionAction {
+  id: string;
+  label: string;
+  hint?: string;
+  shortcut?: string;
+  extensionId: string;
+  execute(context: { text: string; workspaceRoot: string }): Promise<string | void> | string | void;
+}
+
+export interface ExtensionMentionProvider {
+  prefix: string;
+  description: string;
+  extensionId: string;
+  complete(
+    query: string,
+    context: { workspaceRoot: string },
+  ): Promise<Array<{ value: string; description?: string }>> | Array<{ value: string; description?: string }>;
+}
+
+export interface ExtensionInputTransform {
+  id: string;
+  extensionId: string;
+  transform(input: string, context: { workspaceRoot: string }): Promise<string> | string;
+}
+
 interface RuntimeModule {
   activate?: (api: ExtensionRuntimeAPI) => void | (() => void | Promise<void>) | Promise<void | (() => void | Promise<void>)>;
   deactivate?: () => void | Promise<void>;
@@ -117,6 +144,9 @@ interface RuntimeCollector {
   hooks: ExtensionRuntimeHook[];
   providers: ExtensionRuntimeProvider[];
   permissionPolicies: ExtensionPermissionPolicy[];
+  selectionActions: ExtensionSelectionAction[];
+  mentionProviders: ExtensionMentionProvider[];
+  inputTransforms: ExtensionInputTransform[];
   deactivators: Array<() => void | Promise<void>>;
 }
 
@@ -141,6 +171,12 @@ export interface ExtensionRuntimeAPI {
         component: ComponentType<ExtensionViewProps & Props>;
       }
     ): void;
+    registerSelectionAction(action: Omit<ExtensionSelectionAction, 'extensionId'>): void;
+    notify(message: string, tone?: ExtensionNotificationTone): void;
+  };
+  readonly composer: {
+    registerMentionProvider(provider: Omit<ExtensionMentionProvider, 'extensionId'>): void;
+    registerInputTransform(transform: Omit<ExtensionInputTransform, 'extensionId'>): void;
   };
   readonly keybindings: {
     register(keybinding: Omit<ExtensionKeybinding, 'extensionId'>): void;
@@ -179,6 +215,9 @@ const RESERVED_KEYBINDINGS = new Set([
   'return',
   'shift+tab',
 ]);
+const RESERVED_SELECTION_SHORTCUTS = new Set(['l', 'q', 's', 'p', 'm', 'c']);
+const RESERVED_MENTION_PREFIXES = new Set(['/', '!', '@', '$', ':', '~']);
+const MENTION_PREFIX_PATTERN = /^[\p{P}\p{S}]$/u;
 const LINE_SEGMENT_COLORS = new Set<LineSegmentColor>([
   'text',
   'muted',
@@ -378,6 +417,9 @@ function emptyCollector(): RuntimeCollector {
     hooks: [],
     providers: [],
     permissionPolicies: [],
+    selectionActions: [],
+    mentionProviders: [],
+    inputTransforms: [],
     deactivators: [],
   };
 }
@@ -419,6 +461,10 @@ export class ExtensionRuntimeHost {
   private hooks: ExtensionRuntimeHook[] = [];
   private providers: ExtensionRuntimeProvider[] = [];
   private permissionPolicies: ExtensionPermissionPolicy[] = [];
+  private selectionActions: ExtensionSelectionAction[] = [];
+  private mentionProviders: ExtensionMentionProvider[] = [];
+  private inputTransforms: ExtensionInputTransform[] = [];
+  private notifier: ((message: string, tone?: ExtensionNotificationTone) => void) | null = null;
   private cliOptions: Record<string, unknown> = {};
   private defaultOptionNames = new Set<string>();
   private readonly loader = new ExtensionRuntimeLoader();
@@ -567,6 +613,7 @@ export class ExtensionRuntimeHost {
       this.active.clear();
       this.publish();
       for (const runtime of active) await disposeCollector(runtime.collector);
+      this.notifier = null;
       this.failed.clear();
       this.retained.clear();
       this.loader.clear();
@@ -589,6 +636,9 @@ export class ExtensionRuntimeHost {
     this.hooks = [];
     this.providers = [];
     this.permissionPolicies = [];
+    this.selectionActions = [];
+    this.mentionProviders = [];
+    this.inputTransforms = [];
     for (const runtime of this.active.values()) this.append(runtime.collector);
   }
 
@@ -602,6 +652,9 @@ export class ExtensionRuntimeHost {
     this.hooks.push(...collector.hooks);
     this.providers.push(...collector.providers);
     this.permissionPolicies.push(...collector.permissionPolicies);
+    this.selectionActions.push(...collector.selectionActions);
+    this.mentionProviders.push(...collector.mentionProviders);
+    this.inputTransforms.push(...collector.inputTransforms);
   }
 
   setCliOptions(options: Record<string, unknown>, defaultOptionNames: Iterable<string> = []): void {
@@ -663,6 +716,37 @@ export class ExtensionRuntimeHost {
     return [...this.permissionPolicies];
   }
 
+  getSelectionActions(): ExtensionSelectionAction[] {
+    return [...this.selectionActions];
+  }
+
+  getMentionProviders(): ExtensionMentionProvider[] {
+    return [...this.mentionProviders];
+  }
+
+  getInputTransforms(): ExtensionInputTransform[] {
+    return [...this.inputTransforms];
+  }
+
+  async applyInputTransforms(input: string, workspaceRoot: string): Promise<string> {
+    let current = input;
+    for (const entry of [...this.inputTransforms]) {
+      try {
+        const result = await entry.transform(current, { workspaceRoot });
+        if (typeof result === 'string') {
+          current = result;
+        }
+      } catch {
+        // Skip throwing transforms without breaking user submission.
+      }
+    }
+    return current;
+  }
+
+  setNotifier(notifier: ((message: string, tone?: ExtensionNotificationTone) => void) | null): void {
+    this.notifier = notifier;
+  }
+
   createViewRequest(viewId: string, props?: Record<string, unknown>): ExtensionViewRequest {
     if (!this.getView(viewId)) {
       throw new Error(`Unknown extension view "${viewId}"`);
@@ -696,6 +780,14 @@ export class ExtensionRuntimeHost {
           ...view,
           component: view.component as ComponentType<ExtensionViewProps & Record<string, unknown>>,
         })),
+        registerSelectionAction: (action) => collector.selectionActions.push(own(action)),
+        notify: (message, tone) => {
+          this.notifier?.(message, tone);
+        },
+      },
+      composer: {
+        registerMentionProvider: (provider) => collector.mentionProviders.push(own(provider)),
+        registerInputTransform: (transform) => collector.inputTransforms.push(own(transform)),
       },
       keybindings: {
         register: (keybinding) => collector.keybindings.push(own(keybinding)),
@@ -729,6 +821,15 @@ export class ExtensionRuntimeHost {
     assertUnique(collector.keybindings.map((value) => value.key), 'keybinding');
     assertUnique(collector.cliFlags.map((value) => longFlagName(value.flags)), 'CLI flag');
     assertUnique(collector.providers.map((value) => value.name), 'provider');
+    assertUnique(collector.selectionActions.map((value) => value.id), 'selection action');
+    assertUnique(
+      collector.selectionActions
+        .map((value) => (typeof value.shortcut === 'string' ? value.shortcut.toLowerCase() : undefined))
+        .filter((value): value is string => value !== undefined),
+      'selection action shortcut',
+    );
+    assertUnique(collector.mentionProviders.map((value) => value.prefix), 'mention provider prefix');
+    assertUnique(collector.inputTransforms.map((value) => value.id), 'input transform');
 
     for (const command of collector.commands) {
       if (!COMMAND_PATTERN.test(command.command)) {
@@ -806,6 +907,57 @@ export class ExtensionRuntimeHost {
     for (const policy of collector.permissionPolicies) {
       assertPermissionPolicy(policy.settings);
     }
+    for (const action of collector.selectionActions) {
+      assertNonEmptyString(action.id, 'Runtime selection action id');
+      assertNonEmptyString(action.label, `Runtime selection action "${action.id}" label`);
+      if (action.hint !== undefined && typeof action.hint !== 'string') {
+        throw new Error(`Runtime selection action "${action.id}" hint must be a string`);
+      }
+      if (typeof action.execute !== 'function') {
+        throw new Error(`Runtime selection action "${action.id}" execute must be a function`);
+      }
+      if (this.selectionActions.some((candidate) => candidate.id === action.id)) {
+        throw new Error(`Runtime selection action "${action.id}" conflicts with an existing selection action`);
+      }
+      if (action.shortcut !== undefined) {
+        assertNonEmptyString(action.shortcut, `Runtime selection action "${action.id}" shortcut`);
+        const normalized = action.shortcut.toLowerCase();
+        if (RESERVED_SELECTION_SHORTCUTS.has(normalized)) {
+          throw new Error(`Runtime selection action shortcut "${action.shortcut}" shadows a built-in shortcut`);
+        }
+        if (this.selectionActions.some((candidate) => candidate.shortcut === normalized)) {
+          throw new Error(`Runtime selection action shortcut "${action.shortcut}" conflicts with an existing shortcut`);
+        }
+        action.shortcut = normalized;
+      }
+    }
+    for (const provider of collector.mentionProviders) {
+      if (typeof provider.prefix !== 'string'
+        || provider.prefix.length !== 1
+        || /\s/.test(provider.prefix)
+        || !MENTION_PREFIX_PATTERN.test(provider.prefix)) {
+        throw new Error(`Runtime mention provider prefix "${provider.prefix}" must be a single non-whitespace punctuation character`);
+      }
+      if (RESERVED_MENTION_PREFIXES.has(provider.prefix)) {
+        throw new Error(`Runtime mention provider prefix "${provider.prefix}" shadows a built-in trigger`);
+      }
+      assertNonEmptyString(provider.description, `Runtime mention provider "${provider.prefix}" description`);
+      if (typeof provider.complete !== 'function') {
+        throw new Error(`Runtime mention provider "${provider.prefix}" complete must be a function`);
+      }
+      if (this.mentionProviders.some((candidate) => candidate.prefix === provider.prefix)) {
+        throw new Error(`Runtime mention provider prefix "${provider.prefix}" conflicts with an existing mention provider`);
+      }
+    }
+    for (const transform of collector.inputTransforms) {
+      assertNonEmptyString(transform.id, 'Runtime input transform id');
+      if (typeof transform.transform !== 'function') {
+        throw new Error(`Runtime input transform "${transform.id}" transform must be a function`);
+      }
+      if (this.inputTransforms.some((candidate) => candidate.id === transform.id)) {
+        throw new Error(`Runtime input transform "${transform.id}" conflicts with an existing input transform`);
+      }
+    }
 
     if (collector.commands.length === 0
       && collector.views.length === 0
@@ -815,7 +967,10 @@ export class ExtensionRuntimeHost {
       && collector.cliFlags.length === 0
       && collector.hooks.length === 0
       && collector.providers.length === 0
-      && collector.permissionPolicies.length === 0) {
+      && collector.permissionPolicies.length === 0
+      && collector.selectionActions.length === 0
+      && collector.mentionProviders.length === 0
+      && collector.inputTransforms.length === 0) {
       throw new Error(`Runtime extension "${extension.manifest.id}" registered no capabilities`);
     }
     this.append(collector);

@@ -835,6 +835,7 @@ export async function shutdownAgentRuntimeResources(host: AgentLifecycleHost): P
       const cleanupTasks: Promise<unknown>[] = [];
       cleanupTasks.push(callResourceCleanup(async () => {
         await host.extensionReloadController?.stop();
+        extensionRuntimeHost.setNotifier(null);
         await extensionRuntimeHost.deactivateAll();
       }));
       if (host.repositoryReadiness) cleanupTasks.push(callResourceCleanup(() => host.repositoryReadiness.stop()));
@@ -2278,6 +2279,10 @@ export async function runAgentInteractiveLoop(host: AgentLifecycleHost): Promise
         // Reset error tracking on successful prompt
         host.lastErrorMessage = null;
         host.consecutiveErrorCount = 0;
+
+        if (!host.runtime.options.bare && !mobileTurn) {
+          instruction = await extensionRuntimeHost.applyInputTransforms(instruction, host.runtime.workspaceRoot);
+        }
 
         // Check shouldExit before processing the instruction
         if (host.shouldExit) {
