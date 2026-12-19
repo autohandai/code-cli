@@ -154,7 +154,7 @@ export async function runCommand(
 
   return new Promise((resolve, reject) => {
     const hasTimeout = options.timeout !== undefined && options.timeout > 0;
-    const isolateProcessGroup = (hasTimeout || Boolean(coordinated)) && process.platform !== 'win32' && !options.background && !options.interactive;
+    const isolateProcessGroup = (hasTimeout || Boolean(options.signal) || Boolean(coordinated)) && process.platform !== 'win32' && !options.background && !options.interactive;
 
     // Build spawn options
     const spawnOptions: SpawnOptions = {
@@ -388,7 +388,13 @@ export async function runCommand(
         finishWithError(new CommandAbortedError(stdout.toString(), stderr.toString()));
         return;
       }
-      finishWithResult({ stdout: stdout.toString(), stderr: stderr.toString(), code, signal });
+      finishWithResult({
+        stdout: stdout.toString(),
+        stderr: stderr.toString(),
+        code,
+        signal,
+        ...(terminationReason === 'timeout' ? { timedOut: true } : {}),
+      });
     });
   });
 }

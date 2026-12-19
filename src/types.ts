@@ -1882,6 +1882,8 @@ export type AgentAction =
       background?: boolean;
       /** Run command with inherited stdio for interactive prompts (passwords, etc.) */
       interactive?: boolean;
+      /** Optional timeout in milliseconds */
+      timeout?: number;
     }
   | {
       type: 'shell';
@@ -1890,6 +1892,8 @@ export type AgentAction =
       directory?: string;
       description?: string;
       background?: boolean;
+      /** Optional timeout in milliseconds */
+      timeout?: number;
     }
   | { type: 'add_dependency'; name: string; version: string; dev?: boolean }
   | { type: 'remove_dependency'; name: string; dev?: boolean }

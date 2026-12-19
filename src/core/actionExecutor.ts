@@ -1969,6 +1969,9 @@ export class ActionExecutor {
           this.onLiveCommandOutput?.(liveCommandId, stream, data);
         };
 
+        const commandTimeout = typeof action.timeout === 'number' && Number.isFinite(action.timeout) && action.timeout > 0
+          ? Math.floor(action.timeout)
+          : undefined;
         try {
           result = await runCommand(
             cmdStr,
@@ -1978,6 +1981,7 @@ export class ActionExecutor {
               directory: action.directory,
               background: action.background,
               shell: true,
+              ...(commandTimeout !== undefined ? { timeout: commandTimeout } : {}),
               signal: context?.signal,
               onStdout: (chunk) => {
                 capture?.commandOutput?.append(chunk);
@@ -2077,6 +2081,9 @@ export class ActionExecutor {
           && (!action.background || Boolean(this.onLiveCommandFinish && this.onLiveCommandRemove))
           ? this.onLiveCommandStart?.(cmdStr)
           : undefined;
+        const shellTimeout = typeof action.timeout === 'number' && Number.isFinite(action.timeout) && action.timeout > 0
+          ? Math.floor(action.timeout)
+          : undefined;
         const hasLiveDisplay = Boolean(commandId);
 
         if (hasLiveDisplay) {
@@ -2096,6 +2103,7 @@ export class ActionExecutor {
                 columns: process.stdout.columns,
                 rows: process.stdout.rows,
                 background: action.background,
+                ...(shellTimeout !== undefined ? { timeout: shellTimeout } : {}),
                 signal: context?.signal,
                 ...(action.background ? {
                   onBackgroundExit: (completion: BackgroundProcessCompletion) => {
@@ -2161,6 +2169,7 @@ export class ActionExecutor {
               directory: action.directory,
               shell: true,
               background: action.background,
+              ...(shellTimeout !== undefined ? { timeout: shellTimeout } : {}),
               signal: context?.signal,
               onStdout: chunk => capture?.commandOutput?.append(chunk),
               onStderr: chunk => capture?.commandOutput?.append(chunk),

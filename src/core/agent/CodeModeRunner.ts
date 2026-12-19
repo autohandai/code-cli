@@ -191,6 +191,22 @@ export async function runCodeModeScript(
     return { success: false, kind: 'validation', error, output: error };
   }
 
+  const timeoutMs = resolveTimeout(input.timeoutMs);
+  const deadlineController = new AbortController();
+  let wallTimedOut = false;
+  const onParentAbort = () => deadlineController.abort();
+  if (input.signal) {
+    if (input.signal.aborted) {
+      deadlineController.abort();
+    } else {
+      input.signal.addEventListener('abort', onParentAbort, { once: true });
+    }
+  }
+  const wallTimer = setTimeout(() => {
+    wallTimedOut = true;
+    deadlineController.abort();
+  }, timeoutMs);
+
   // Nested calls keep the turn's coordination (peers, resources, image registry) but
   // not the script's own identity, and above all not its approval: each is authorized anew.
   const inherited: ToolExecutionContext = { ...input.context };
@@ -199,7 +215,7 @@ export async function runCodeModeScript(
   delete inherited.approvalHandled;
   const nestedContext: Omit<ToolExecutionContext, 'toolCallId'> = {
     ...inherited,
-    ...(input.signal ? { signal: input.signal } : {}),
+    signal: deadlineController.signal,
     parentToolCallId: input.toolCallId,
     modelVisible: false,
   };
@@ -261,12 +277,26 @@ export async function runCodeModeScript(
       script: input.script,
       toolNames: [...callable],
       executeToolCalls,
-      timeoutMs: resolveTimeout(input.timeoutMs),
-      ...(input.signal ? { signal: input.signal } : {}),
+      timeoutMs,
+      signal: deadlineController.signal,
     });
   } catch (error) {
     const message = `The script sandbox failed: ${error instanceof Error ? error.message : String(error)}`;
     return { success: false, kind: 'operational', error: message, output: message };
+  } finally {
+    clearTimeout(wallTimer);
+    input.signal?.removeEventListener('abort', onParentAbort);
+  }
+
+  if (wallTimedOut && !input.signal?.aborted) {
+    const error = `The script exceeded its ${timeoutMs}ms wall-clock timeout.`;
+    return {
+      success: false,
+      kind: FAILURE_KINDS.timeout,
+      error,
+      output: run.logs ? `${error}\n\nLogs:\n${run.logs}` : error,
+      ...imageEvidence(),
+    };
   }
 
   if (!run.ok) {

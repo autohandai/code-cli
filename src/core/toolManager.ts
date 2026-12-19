@@ -714,7 +714,7 @@ export const DEFAULT_TOOL_DEFINITIONS: ToolDefinition[] = [
   },
   {
     name: 'run_command',
-    description: 'Execute a shell command using the configured command shell and dialect, with full pipe, redirect, and environment variable support. Supports POSIX shells, Windows cmd/PowerShell, and native Git Bash. Prefer dedicated tools for file operations (read_file, write_file, find_grep, fff_find). For most commands, prefer the `shell` tool instead - it shows real-time output. Use this only for quick commands where you don\'t need progress monitoring.',
+    description: 'Execute a shell command using the configured command shell and dialect, with full pipe, redirect, and environment variable support. Supports POSIX shells, Windows cmd/PowerShell, and native Git Bash. Prefer dedicated tools for file operations (read_file, write_file, find_grep, fff_find). For most commands, prefer the `shell` tool instead - it shows real-time output. Avoid piping long-running commands through `tail` or `head`, which buffers all output until exit.',
     parameters: {
       type: 'object',
       properties: {
@@ -722,7 +722,8 @@ export const DEFAULT_TOOL_DEFINITIONS: ToolDefinition[] = [
         args: { type: 'array', description: 'Literal arguments passed to the command. Put shell syntax such as pipes and redirects in the command field.', items: { type: 'string', description: 'Single argument' } },
         directory: { type: 'string', description: 'Directory relative to workspace root to execute in' },
         description: { type: 'string', description: 'Brief description of what this command does (shown to user)' },
-        background: { type: 'boolean', description: 'Run process in background (returns PID, useful for dev servers)' }
+        background: { type: 'boolean', description: 'Run process in background (returns PID, useful for dev servers)' },
+        timeout: { type: 'number', description: 'Optional timeout in milliseconds. Terminates the command and its process group if exceeded.' }
       },
       required: ['command']
     },
@@ -731,7 +732,7 @@ export const DEFAULT_TOOL_DEFINITIONS: ToolDefinition[] = [
   },
   {
     name: 'shell',
-    description: 'Execute a shell command with real-time output displayed in a live, isolated box in the TUI. Use this as the DEFAULT for running shell commands - it shows stdout/stderr in real-time while keeping the CLI input responsive. Ideal for tests, builds, installs, dev servers, and any command where you want to see progress. For quick one-liners where output monitoring isn\'t needed, you can use run_command instead.',
+    description: 'Execute a shell command with real-time output displayed in a live, isolated box in the TUI. Use this as the DEFAULT for running shell commands - it shows stdout/stderr in real-time while keeping the CLI input responsive. Ideal for tests, builds, installs, dev servers, and any command where you want to see progress. Avoid piping long-running commands through `tail` or `head`, which hides progress until exit.',
     parameters: {
       type: 'object',
       properties: {
@@ -739,7 +740,8 @@ export const DEFAULT_TOOL_DEFINITIONS: ToolDefinition[] = [
         args: { type: 'array', description: 'Literal arguments passed to the command. Put shell syntax such as pipes and redirects in the command field.', items: { type: 'string', description: 'Single argument' } },
         directory: { type: 'string', description: 'Directory relative to workspace root to execute in' },
         description: { type: 'string', description: 'Brief description of what this command does (shown to user)' },
-        background: { type: 'boolean', description: 'Run process in background (detached). Returns immediately with PID. Use for dev servers, long-running processes, or when you don\'t need to wait for completion.' }
+        background: { type: 'boolean', description: 'Run process in background (detached). Returns immediately with PID. Use for dev servers, long-running processes, or when you don\'t need to wait for completion.' },
+        timeout: { type: 'number', description: 'Optional timeout in milliseconds. Terminates the command and its process group if exceeded.' }
       },
       required: ['command']
     },
