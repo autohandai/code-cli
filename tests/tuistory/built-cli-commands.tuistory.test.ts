@@ -622,10 +622,8 @@ describe('interactive built CLI Tuistory tests: steering, caret, slash commands,
 
     expect(instructionsIndex, screen).toBeGreaterThanOrEqual(0);
     expect(linkIndex, screen).toBeGreaterThan(instructionsIndex);
-    expect(qrLines.length, screen).toBeGreaterThanOrEqual(25);
-    expect(qrLines.length, screen).toBeLessThanOrEqual(32);
-    expect(Math.max(...qrLines.map((line) => line.length)), screen).toBeGreaterThanOrEqual(52);
-    expect(Math.max(...qrLines.map((line) => line.length)), screen).toBeLessThanOrEqual(60);
+    expect(qrLines.length, screen).toBe(21);
+    expect(Math.max(...qrLines.map((line) => line.trim().length)), screen).toBe(41);
     // Tuistory trims trailing screen whitespace, so the renderer option test
     // covers the right margin while this proves the visible left quiet zone.
     expect(qrLines.every((line) => line.startsWith('    ')), screen).toBe(true);
