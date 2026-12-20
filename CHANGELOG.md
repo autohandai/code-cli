@@ -1,6 +1,40 @@
 # Changelog
 
-## Unreleased
+## 0.9.16 - 2026-12-21
+
+### Added
+
+- **`/swarm` multi-agent orchestration**: Message-board multi-agent swarms with persistent sessions & crash revival, isolated worktree/`--zit` landing (`/swarm diff`, `/swarm merge`), zero-LLM stall watchdog & automatic 429 model fallback, token/USD budgets, smart auto-stop, Lanes strip integration with `:worker` direct messaging, ACP/JSON-RPC support, and a full-screen interactive **`/swarm board`** TUI (`Overview`, `Roster`, `Posts`, and `Message` inspector).
+- **`/dream` idle reflection & memory consolidation**: Async idle repository reflection (`--dream on/off`, configurable idle timeout and daily cap) with NDJSON streaming for zero-loss interruption, 4 parallel signal-gated specialist lenses (`Change`, `Perf & Quality`, `User Learning`, `Instructions & Memory`), full `MemoryManager` + `AGENTS.md` integration, evidence anchors with auto-expiry, a full-screen animated **Turing Bombe** live Dream dialog (`/dream now`), and a polished interactive **`/dream review`** panel with cross-terminal shortcuts.
+- **Full-screen transcript selection & actions**: Smooth edge auto-scrolling and wheel-while-dragging across transcript history, plus a right-click **`SelectionContextMenu`** to open a dedicated Lane with an inline question, quote into composer, spawn a Swarm worker, open a parallel Autohand terminal session, save to Memory, or run extension-registered selection actions.
+- **Clickable OSC 8 terminal links**: Rendered URLs in assistant replies and UI outputs are wrapped in OSC 8 hyperlinks for `Cmd+Click` / `Ctrl+Click` across supported terminals.
+- **REPL upgrades & Extension API v2**:
+  - **`Ctrl+R`** interactive fuzzy history search (`HistorySearchPanel`).
+  - **`Alt+E`** / **`/edit`** external `$EDITOR` prompt editing.
+  - **`/repl`** interactive 4-tab inspector (`Overview`, `Keybindings`, `Extensions`, `Triggers`).
+  - Additive Extension Runtime API surfaces (`ui.registerSelectionAction`, `ui.notify`, `composer.registerMentionProvider`, `composer.registerInputTransform`) and native flicker-free `FullScreenInset` extension views.
+- **Custom Tools system prompt catalog**: User/project meta-tools created via `create_meta_tool` are automatically summarized in `## Custom Tools` so the agent remembers and prefers them across future sessions.
+- **ACP plan updates & live reasoning preview**: `todo_write` updates emit ACP `session/update` `plan` events for Desktop's task checklist (#787), and `StreamingResponsePreview` streams `<think>`/`<thinking>` blocks and reasoning deltas live (#777).
+- **Local & custom provider improvements**: Streaming with split first-token/idle timeouts (#776), cache-stable fixed tool sets (#775), `reasoning_content` round-tripping across tool calls (#781), `reasoningEffort` forwarding (#779), and compact on-demand skills/MCP trimming for local providers (#778).
+
+### Performance
+
+- 20 composer responsiveness & startup optimizations: separated stable full-screen transcript history from streaming tail, deferred workspace scans out of startup wait, cached `TextBuffer` cursor offsets per revision, four-bucket file mention ranking, deduplicated concurrent git/workspace scans, and memoized Swarm/Dream panels.
+
+### Fixed
+
+- Wired `timeout` through `run_command` and `shell` schemas/executors, enabled process-group isolation on signal/timeout, and added a wall-clock deadline abort controller in `CodeModeRunner` so nested commands inside `run_tool_script` cannot hang indefinitely (#804).
+- Honored `AUTOHAND_CONTEXT_WINDOW` consistently across `/model` switches (#801) and read custom models' per-model `models[].contextWindow` at startup (#785).
+- Fixed `search_replace` (`applySearchReplaceBlocks`) to parse exact standalone marker lines and handle nested git merge conflict markers without mangling files (#791).
+- Stripped ANSI escape codes and terminal-width padding from tool observations sent to the model (#784).
+- Rejected direct code-mode calls to unoffered tools with actionable schema + `run_tool_script`/`tool_search` guidance (#783).
+- Moved `[Session Bootstrap]` runtime context before conversation history instead of after tool results (#782).
+- Recorded the agent's own successful edits (including newly created files) in `ReadSessionLedger` (#780).
+- Framed commit checkpoint review as a pre-execution gate, skipped bare `git add`, and excluded checkpoint refusals from the Tool Failure Guard counter (#773).
+- Updated `docs/config-reference.md` to document `auto` and all current Autohand AI Cloud models (#786).
+- Fixed embedded WebAssembly image codec fallback when `sharp` cannot load (#772), loop-guard retry handling (#771), Windows skill package permission verification (#770), and OpenRouter response body timeouts (#691).
+
+## Unreleased (prior)
 
 ### Added
 
