@@ -10,6 +10,7 @@ import chalk from 'chalk';
 import fs from 'fs-extra';
 import path from 'node:path';
 import { getContextWindow } from '../context/tokenizer.js';
+import { resolveProviderContextWindow } from '../context/contextWindowResolver.js';
 import type { AgentAction, ToolActionOutcome } from '../../types.js';
 import type { McpServerConfig } from '../../mcp/types.js';
 import { GitIgnoreParser } from '../../utils/gitIgnore.js';
@@ -205,7 +206,10 @@ export function applyAgentAcpModel(host: AgentCommandRuntimeHost, modelId: strin
     writeAutohandDebugLine(`[DEBUG] Model changed via ACP: provider=${provider}, model=${modelId}`, host.writeDebugLine?.bind(host));
 
     host.llm.setModel(modelId);
-    host.contextWindow = getContextWindow(modelId, providerConfig?.contextWindow);
+    host.contextWindow = getContextWindow(
+      modelId,
+      resolveProviderContextWindow(host.runtime.config, provider, modelId),
+    );
     host.contextOrchestrator.setModel(modelId);
     host.contextOrchestrator.setContextWindow?.(host.contextWindow);
     host.contextPercentLeft = 100;

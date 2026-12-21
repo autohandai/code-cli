@@ -7,6 +7,7 @@
 import chalk from 'chalk';
 import { UnattendedApprovalError } from '../../permissions/unattended.js';
 import { getProviderConfig } from '../../config.js';
+import { resolveProviderContextWindow } from '../context/contextWindowResolver.js';
 import { formatToolObservation } from '../agent/AgentToolOutputRuntime.js';
 import { randomUUID } from 'node:crypto';
 import { SubAgentSkills, type SubAgentSkillsRegistry } from './subAgentSkills.js';
@@ -490,7 +491,10 @@ export class SubAgent {
             ? getProviderConfig(this.options.featureConfig, this.llm.getName?.() as ProviderName | undefined)
             : null;
         const model = this.options.model ?? providerSettings?.model ?? 'unconfigured';
-        const contextWindow = getContextWindow(model, providerSettings?.contextWindow);
+        const contextWindow = getContextWindow(
+            model,
+            resolveProviderContextWindow(this.options.featureConfig, this.llm.getName?.() as ProviderName | undefined, model),
+        );
         const maxTokens = Math.min(16000, Math.max(1, Math.floor(contextWindow * 0.25)));
         const loopGuard = new ToolLoopGuard();
         let latestPublicReply: string | undefined;

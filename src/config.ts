@@ -50,7 +50,10 @@ import {
   type WorkspaceTrustToolEntry,
 } from "./permissions/workspaceTrust.js";
 import { isAwsBedrockProviderEnabled } from "./features/featureRegistry.js";
-import { getCustomProviderConfig, isCustomProviderName } from "./providers/customProviders.js";
+import {
+  getCustomProviderConfig,
+  isCustomProviderName,
+} from "./providers/customProviders.js";
 import { getProviderDefaultModel, getProviderModelOptions, getProviderRuntimeDefaultModel, normalizeOpenRouterModelId } from "./providers/modelCatalog.js";
 import { MAX_CONCURRENT_THREADS_PER_SESSION, isValidSessionThreadLimit } from "./core/agents/SessionThreadBudget.js";
 import { isValidSubagentIterationLimit, MAX_SUBAGENT_ITERATIONS } from './core/agents/subagentIterations.js';

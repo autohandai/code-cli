@@ -51,10 +51,10 @@ import { EXTERNAL_SOURCE_TAG } from "../../providers/LLMGatewayClient.js";
 import { getOpenRouterModelContextWindow } from "../../providers/modelCapabilities.js";
 import { OPENROUTER_ATTRIBUTION_HEADERS } from "../../providers/OpenRouterClient.js";
 import { saveConfig, getProviderConfig } from "../../config.js";
+import { resolveProviderContextWindow } from "../context/contextWindowResolver.js";
 import {
   getContextWindow,
   getContextWindowEnvOverride,
-  resolveConfiguredContextWindow,
 } from "../context/tokenizer.js";
 import {
   getProviderDefaultModel,
@@ -102,6 +102,7 @@ import {
   getCustomProviderConfig,
   isCustomProviderName,
   normalizeCustomProviderId,
+  resolveCustomModelContextWindow,
   toCustomProviderName,
   updateCustomProviderModel,
 } from "../../providers/customProviders.js";
@@ -169,7 +170,7 @@ export class ProviderConfigManager {
 
     const customSettings = getCustomProviderConfig(this.runtime.config, provider);
     if (customSettings) {
-      return getContextWindow(model, resolveConfiguredContextWindow(customSettings, model));
+      return resolveProviderContextWindow(this.runtime.config, provider, model) ?? getContextWindow(model);
     }
 
     if (provider === "llamacpp") {
@@ -4094,10 +4095,15 @@ export class ProviderConfigManager {
       const reported = await resolveRuntimeContextWindow(async signal => provider.getContextWindow?.(signal));
       if (this.getLlm() !== provider || this.getActiveProvider() !== providerName || this.runtime.options.model !== model) return;
       if (typeof reported !== 'number' || !Number.isSafeInteger(reported) || reported <= 0) return;
-      const settings = getCustomProviderConfig(this.runtime.config, providerName)
-        ?? getProviderConfig(this.runtime.config, providerName);
-      const configuredContextWindow = resolveConfiguredContextWindow(settings, model);
-      this.updateContextWindow(Math.min(reported, getContextWindow(model, configuredContextWindow ?? reported)));
+      this.updateContextWindow(
+        Math.min(
+          reported,
+          getContextWindow(
+            model,
+            resolveProviderContextWindow(this.runtime.config, providerName, model) ?? reported,
+          ),
+        ),
+      );
       this.resetContextPercent();
       this.emitStatus();
     })().catch(() => {});
@@ -4301,12 +4307,11 @@ export class ProviderConfigManager {
     });
     this.setDelegator(newDelegator);
     this.setActiveProvider(provider);
-    const configuredContextWindow = resolveConfiguredContextWindow(
-      getCustomProviderConfig(this.runtime.config, provider) ?? providerConfig,
-      model,
-    );
     this.updateContextWindow(
-      getContextWindow(model, configuredContextWindow),
+      getContextWindow(
+        model,
+        resolveProviderContextWindow(this.runtime.config, provider, model),
+      ),
     );
   }
 }

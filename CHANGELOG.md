@@ -57,6 +57,12 @@
 - Imported Claude permissions recognise commands such as a Git commit whose message has spaces.
 - Moving a session from YOLO or Auto back to Edit or Plan over ACP asks for approval again. It used to stay unrestricted.
 
+## 0.9.16 - 2026-12-18
+
+### Fixed
+
+- `/mobile` uses a smaller terminal QR code for the same single-use pairing link. The four-module border remains intact so phones and tablets can scan it.
+
 ## 0.9.13 - 2026-12-02
 
 ### Added

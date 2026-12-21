@@ -9,6 +9,7 @@ import type { GoalMutationResult } from '../../goals/types.js';
 import { formatToolObservation } from './AgentToolOutputRuntime.js';
 import type { PermissionManager } from '../../permissions/PermissionManager.js';
 import { getProviderConfig } from '../../config.js';
+import { resolveProviderContextWindow } from '../context/contextWindowResolver.js';
 import { ensureSearchConfiguration, isSearchConfigured } from '../../actions/web.js';
 import type { SkillsRegistry } from '../../skills/SkillsRegistry.js';
 import { prepareSkillRequest } from './SkillRequestAttachment.js';
@@ -491,7 +492,15 @@ async function resolveTurnModel(host: AgentReactLoopHost, signal: AbortSignal): 
         model = currentModel;
         continue;
       }
-      if (reported) host.contextWindow = Math.min(reported, getContextWindow(model, settings?.contextWindow ?? reported));
+      if (reported) {
+        host.contextWindow = Math.min(
+          reported,
+          getContextWindow(
+            model,
+            resolveProviderContextWindow(host.runtime.config, host.activeProvider, model) ?? reported,
+          ),
+        );
+      }
       break;
     }
   }

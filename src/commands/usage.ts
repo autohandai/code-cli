@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { getProviderConfig } from '../config.js';
+import { resolveProviderContextWindow } from '../core/context/contextWindowResolver.js';
 import { getFeatureState } from '../features/featureRegistry.js';
 import { getContextWindow as inferContextWindow } from '../core/context/tokenizer.js';
 import type { SlashCommandContext } from '../core/slashCommandTypes.js';
@@ -220,10 +221,8 @@ function resolveReasoningEffort(config: LoadedConfig | undefined, provider: Prov
 }
 
 function resolveContextWindow(ctx: SlashCommandContext, provider: ProviderName, model: string): number {
-  const settings = resolveProviderSettings(ctx.config, provider);
   return ctx.getContextWindow?.()
-    ?? settings?.contextWindow
-    ?? inferContextWindow(model, settings?.contextWindow);
+    ?? inferContextWindow(model, resolveProviderContextWindow(ctx.config, provider, model));
 }
 
 function resolveContextTokensUsed(ctx: SlashCommandContext, contextWindow: number, percentLeft: number): number {
