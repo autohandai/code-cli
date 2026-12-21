@@ -165,6 +165,27 @@ Add an MCP server to `~/.autohand/config.json`:
 
 Restart Autohand and the server connects automatically in the background.
 
+#### Streamable HTTP Example
+
+For remote MCP servers over `http` (for example a keyless, Zero-PHI public endpoint like [Health Vietnam](https://github.com/healthvietnam/healthvietnam.com)), configure `url` and optional `headers`:
+
+```json
+{
+  "mcp": {
+    "servers": [
+      {
+        "name": "healthvietnam",
+        "transport": "http",
+        "url": "https://healthvietnam.com/mcp",
+        "headers": {
+          "User-Agent": "autohand-mcp/1.0"
+        }
+      }
+    ]
+  }
+}
+```
+
 ---
 
 ## Configuration
@@ -199,6 +220,7 @@ Restart Autohand and the server connects automatically in the background.
 | `args` | string[] | No | Arguments for the command |
 | `stdioFraming` | `"content-length"` \| `"newline"` | No | JSON-RPC framing for stdio servers; defaults to Content-Length with automatic compatibility fallback |
 | `url` | string | Yes (http) | Streamable HTTP endpoint URL |
+| `headers` | object | No | Custom HTTP headers for `http` / `sse` transports (e.g. `Authorization`, `User-Agent`) |
 | `env` | object | No | Environment variables passed to the server |
 | `autoConnect` | boolean | No | Auto-connect on startup (default: `true`) |
 
