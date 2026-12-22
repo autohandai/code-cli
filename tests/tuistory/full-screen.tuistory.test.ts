@@ -79,7 +79,7 @@ describe('full-screen terminal', () => {
     state = await createTempAutohandHome({ config: {
       provider: 'autohandai',
       autohandai: { plan: 'cloud', authMode: 'api-key', apiKey: 'fixture', model: 'moa', baseUrl: server.baseUrl },
-      features: { fullScreenMode: true, autohand_inference: true },
+      features: { codeMode: false, fullScreenMode: true, autohand_inference: true },
       permissions: { mode: 'interactive' },
       agent: { autoMemory: false, maxIterations: 3, sessionRetryLimit: 0 },
       network: { maxRetries: 0 },
@@ -377,7 +377,7 @@ describe('full-screen terminal', () => {
     state = await createTempAutohandHome({ config: {
       provider: 'autohandai',
       autohandai: { plan: 'cloud', authMode: 'api-key', apiKey: 'tuistory-test-key', model: 'moa', baseUrl: server.baseUrl },
-      features: { fullScreenMode: true, autohand_inference: true },
+      features: { codeMode: false, fullScreenMode: true, autohand_inference: true },
       agent: { autoMemory: false, maxIterations: 6, sessionRetryLimit: 0 },
       network: { maxRetries: 0, retryDelay: 0 },
       ui: { promptSuggestions: false, showCompletionNotification: false, terminalBell: false },
@@ -470,7 +470,7 @@ describe('full-screen terminal', () => {
     state = await createTempAutohandHome({ config: {
       provider: 'autohandai',
       autohandai: { plan: 'cloud', authMode: 'api-key', apiKey: 'tuistory-test-key', model: 'moa', baseUrl: server.baseUrl },
-      features: { fullScreenMode: true, autohand_inference: true },
+      features: { codeMode: false, fullScreenMode: true, autohand_inference: true },
       agent: { autoMemory: false, maxIterations: 6, sessionRetryLimit: 0 },
       network: { maxRetries: 0, retryDelay: 0 },
       ui: { promptSuggestions: false, showCompletionNotification: false, terminalBell: false },
@@ -588,7 +588,7 @@ describe('full-screen terminal', () => {
     state = await createTempAutohandHome({ config: {
       provider: 'autohandai',
       autohandai: { plan: 'cloud', authMode: 'api-key', apiKey: 'tuistory-test-key', model: 'moa', baseUrl: server.baseUrl },
-      features: { fullScreenMode: true, autohand_inference: true },
+      features: { codeMode: false, fullScreenMode: true, autohand_inference: true },
       agent: { autoMemory: false, maxIterations: 3, sessionRetryLimit: 0 },
       network: { maxRetries: 0, retryDelay: 0 },
       ui: { promptSuggestions: false, showCompletionNotification: false, terminalBell: false },
@@ -696,7 +696,7 @@ describe('full-screen terminal', () => {
     state = await createTempAutohandHome({ config: {
       provider: 'autohandai',
       autohandai: { plan: 'cloud', authMode: 'api-key', apiKey: 'tuistory-test-key', model: 'moa', baseUrl: server.baseUrl },
-      features: { fullScreenMode: true, autohand_inference: true },
+      features: { codeMode: false, fullScreenMode: true, autohand_inference: true },
       agent: { autoMemory: false, maxIterations: 4, sessionRetryLimit: 0 },
       network: { maxRetries: 0, retryDelay: 0 },
       ui: { promptSuggestions: false, showCompletionNotification: false, terminalBell: false },

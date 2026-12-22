@@ -29,7 +29,11 @@ afterEach(async () => {
 });
 
 describe('markdown rendering in the built CLI', () => {
-  it.each([60, 120])('renders rich markdown at %i columns and preserves the raw setting', async (columns) => {
+  it.each([
+    { columns: 60, hyperlinks: false },
+    { columns: 120, hyperlinks: false },
+    { columns: 60, hyperlinks: true },
+  ])('renders rich markdown at $columns columns with hyperlinks=$hyperlinks and preserves the raw setting', async ({ columns, hyperlinks }) => {
     const server = await createMockAutohandAINativeSequenceServer([
       { content: markdownRenderingSample('RENDERED_HEADING') },
       { content: markdownRenderingSample('RAW_HEADING') },
@@ -48,7 +52,7 @@ describe('markdown rendering in the built CLI', () => {
 
     const session = await launchBuiltAutohand(['--path', state.workspaceRoot, '--config', state.configPath, '--yes'], {
       autohandHome: state.autohandHome, cwd: state.workspaceRoot, cols: columns, rows: 50,
-      env: { AUTOHAND_AUTH_API_URL: `${authServer.baseUrl}/api/auth` },
+      env: { AUTOHAND_AUTH_API_URL: `${authServer.baseUrl}/api/auth`, FORCE_HYPERLINK: hyperlinks ? '1' : '0' },
     });
     sessions.push(session);
     await session.waitForText('❯');
@@ -60,10 +64,20 @@ describe('markdown rendering in the built CLI', () => {
     expect(screen).toMatch(/Area\s+│\s+Status/);
     expect(screen).not.toContain('| --- | --- |');
     expect(screen).toContain('Image: Architecture');
-    expect(screen).toContain('https://example.test/docs');
     expect(screen).not.toContain('[docs]:');
     const snapshot = await fs.readFile(new URL('../../src/testing/snapshots/markdown-rich.txt', import.meta.url), 'utf8');
-    for (const block of snapshot.trimEnd().split('\n\n')) {
+    const destinations = ['https://example.test/docs', 'https://example.test/architecture.png'];
+    let visible = snapshot;
+    for (const url of destinations) {
+      if (hyperlinks) {
+        expect(session.getRawOutput()).toContain(`\x1b]8;;${url}\x1b\\`);
+        expect(screen).not.toContain(url);
+        visible = visible.replace(` (${url})`, '');
+      } else {
+        expect(screen).toContain(url);
+      }
+    }
+    for (const block of visible.trimEnd().split('\n\n')) {
       expect(screen).toContain(block);
     }
 

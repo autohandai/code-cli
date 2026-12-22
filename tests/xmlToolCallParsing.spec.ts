@@ -114,7 +114,7 @@ describe('XML <tool_call> parsing', () => {
       expect(extractXmlToolCalls('{"name": "write_file"}')).toEqual([]);
     });
 
-    it('should skip malformed JSON inside <tool_call> tags', () => {
+    it('rejects the whole batch when one call contains malformed JSON', () => {
       const content = [
         '<tool_call>not json at all</tool_call>',
         '<tool_call>{"name": "write_file", "arguments": {"path": "ok.ts", "contents": "valid"}}</tool_call>',
@@ -122,16 +122,17 @@ describe('XML <tool_call> parsing', () => {
 
       const calls = extractXmlToolCalls(content);
 
-      expect(calls).toHaveLength(1);
-      expect(calls[0].tool).toBe('write_file');
+      expect(calls).toBeNull();
+      expect(parseAssistantResponse({ content })).toEqual({ malformedToolCall: true });
     });
 
-    it('should skip entries with no name or tool field', () => {
+    it('rejects entries with no name or tool field', () => {
       const content = `<tool_call>{"arguments": {"path": "test.ts"}}</tool_call>`;
 
       const calls = extractXmlToolCalls(content);
 
-      expect(calls).toEqual([]);
+      expect(calls).toBeNull();
+      expect(parseAssistantResponse({ content })).toEqual({ malformedToolCall: true });
     });
 
     it('should preserve explicit id from the tool call', () => {

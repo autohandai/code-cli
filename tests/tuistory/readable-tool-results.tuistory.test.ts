@@ -78,7 +78,7 @@ describe('readable tool results in full-screen mode', () => {
     state = await createTempAutohandHome({ config: {
       provider: 'autohandai',
       autohandai: { plan: 'cloud', authMode: 'api-key', apiKey: 'tuistory-test-key', model: 'moa', baseUrl: server.baseUrl },
-      features: { fullScreenMode: true, autohand_inference: true },
+      features: { codeMode: false, fullScreenMode: true, autohand_inference: true },
       permissions: { denyList: ['run_command:rm*'] },
       agent: { autoMemory: false, maxIterations: 10, sessionRetryLimit: 0 },
       network: { maxRetries: 0, retryDelay: 0 },

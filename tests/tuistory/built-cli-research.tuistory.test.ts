@@ -78,6 +78,7 @@ describe('interactive built CLI Tuistory tests: processes, research, usage, sett
 
     const state = await createTempAutohandHome({
       config: {
+        features: { codeMode: false },
         openrouter: { baseUrl: openRouterServer.baseUrl },
         ui: { promptSuggestions: false },
         agent: { maxIterations: 3 },

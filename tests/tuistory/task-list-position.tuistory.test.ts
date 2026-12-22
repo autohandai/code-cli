@@ -49,6 +49,7 @@ async function launchTaskListPositionSession(
 
   const state = await createTempAutohandHome({
     config: {
+      features: { codeMode: false },
       openrouter: { baseUrl: server.baseUrl },
       agent: { maxIterations: 3, sessionRetryLimit: 0 },
       ui: {

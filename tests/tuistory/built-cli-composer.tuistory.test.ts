@@ -593,7 +593,7 @@ describe('interactive built CLI Tuistory tests: composer, tips, announcements, a
     const session = await launchInteractive({
       config: {
         openrouter: { baseUrl: openRouterServer.baseUrl },
-        features: { slashGoal: true },
+        features: { codeMode: false, slashGoal: true },
         agent: { autoMemory: false, maxIterations: 4, sessionRetryLimit: 0 },
         network: { maxRetries: 0, retryDelay: 0 },
         ui: {
@@ -1022,7 +1022,7 @@ describe('interactive built CLI Tuistory tests: composer, tips, announcements, a
     await session.press('enter');
     const screen = await session.text({
       timeout: 15_000,
-      waitFor: (text) => text.includes('MOA_FINAL_ANSWER'),
+      waitFor: (text) => text.includes('MOA_FINAL_ANSWER') && text.includes('Completed in'),
     });
 
     // The draft belongs to the reasoning channel, never to the reply text;

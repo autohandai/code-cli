@@ -16,7 +16,7 @@ describe('checkpoint completion footer', () => {
     const state = await createTempAutohandHome({ config: {
       provider: 'autohandai',
       autohandai: { plan: 'cloud', authMode: 'api-key', apiKey: 'fixture', model: 'moa', orchestration: true, baseUrl: server.baseUrl },
-      features: { autohand_inference: true, automaticSpecialists: false },
+      features: { codeMode: false, autohand_inference: true, automaticSpecialists: false },
       agent: { autoMemory: false, maxIterations: 5, sessionRetryLimit: 0 },
       network: { maxRetries: 0, retryDelay: 0 },
       ui: { silentToolOutput: true, promptSuggestions: false, showCompletionNotification: false, terminalBell: false },
@@ -59,7 +59,7 @@ describe('checkpoint completion footer', () => {
     const state = await createTempAutohandHome({ config: {
       provider: 'autohandai',
       autohandai: { plan: 'cloud', authMode: 'api-key', apiKey: 'fixture', model: 'moa', orchestration: true, baseUrl: server.baseUrl },
-      features: { slashGoal: true, autohand_inference: true, automaticSpecialists: false },
+      features: { codeMode: false, slashGoal: true, autohand_inference: true, automaticSpecialists: false },
       agent: { goalAutoMode: false, autoMemory: false, maxIterations: 6, sessionRetryLimit: 0 },
       network: { maxRetries: 0, retryDelay: 0 },
       ui: { promptSuggestions: false, showCompletionNotification: false, terminalBell: false },
@@ -106,7 +106,7 @@ describe('checkpoint completion footer', () => {
     const state = await createTempAutohandHome({ config: {
       provider: 'autohandai',
       autohandai: { plan: 'cloud', authMode: 'api-key', apiKey: 'fixture', model: 'moa', orchestration: true, baseUrl: server.baseUrl },
-      features: { autohand_inference: true, automaticSpecialists: false },
+      features: { codeMode: false, autohand_inference: true, automaticSpecialists: false },
       agent: { autoMemory: false, maxIterations: 5, sessionRetryLimit: 0 },
       network: { maxRetries: 0, retryDelay: 0 },
       ui: { promptSuggestions: false, showCompletionNotification: false, terminalBell: false },

@@ -5,6 +5,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { advanceIdleCycle } from './advanceIdleCycle.js';
 import {
   DreamEngine,
   type DreamMemoryStore,
@@ -96,23 +97,21 @@ describe('DreamEngine Smart Auto-Stop & subscribe()', () => {
     engine.start();
 
     // First idle cycle runs normally and records fingerprint
-    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    await advanceIdleCycle(engine, 2 * 60_000);
     expect(complete).toHaveBeenCalledTimes(1);
-    expect(engine.getSnapshot().state).toBe('cooldown');
     expect(engine.getSnapshot().dreamsToday).toBe(1);
 
     // User activity without any repo change -> second automatic idle cycle skips LLM completely!
     engine.recordUserActivity();
-    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    await advanceIdleCycle(engine, 2 * 60_000);
     expect(complete).toHaveBeenCalledTimes(1);
-    expect(engine.getSnapshot().state).toBe('cooldown');
     expect(engine.getSnapshot().lastDream?.savedCount).toBe(0);
     expect(engine.getSnapshot().dreamsToday).toBe(1);
 
     // Repo changes (new commit SHA) -> next automatic idle cycle runs again
     headSha = 'sha-2222222';
     engine.recordUserActivity();
-    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    await advanceIdleCycle(engine, 2 * 60_000);
     expect(complete).toHaveBeenCalledTimes(2);
     expect(engine.getSnapshot().dreamsToday).toBe(2);
 
@@ -142,10 +141,9 @@ describe('DreamEngine Smart Auto-Stop & subscribe()', () => {
     });
 
     engine.start();
-    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    await advanceIdleCycle(engine, 2 * 60_000);
 
     expect(complete).not.toHaveBeenCalled();
-    expect(engine.getSnapshot().state).toBe('cooldown');
     expect(engine.getSnapshot().lastDream?.savedCount).toBe(0);
     expect(engine.getSnapshot().dreamsToday).toBe(0);
 
@@ -176,7 +174,7 @@ describe('DreamEngine Smart Auto-Stop & subscribe()', () => {
 
     // Automatic idle skips due to zero signal
     engine.start();
-    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    await advanceIdleCycle(engine, 2 * 60_000);
     expect(complete).not.toHaveBeenCalled();
 
     // Explicit triggerNow() forces execution

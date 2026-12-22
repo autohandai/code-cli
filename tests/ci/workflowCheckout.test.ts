@@ -101,18 +101,22 @@ describe('CI workflow checkout', () => {
     }
   });
 
-  it('shards the unit and built terminal test jobs across runners', () => {
-    // A single runner took 8 minutes for the unit suite and 20 for the
-    // terminal suite; the shard matrix is what keeps a push under ten minutes.
+  it('runs regressions on the first shard and the built terminal suite on all four', () => {
     for (const workflow of ['ci.yml', 'release.yml']) {
       const jobs = readWorkflowJobs().filter((job) => job.workflow === workflow);
-      const unit = jobs.find((job) => job.name === 'test');
       const tuistory = jobs.find((job) => job.name === 'tuistory');
-      expect(unit?.body, `${workflow}:test`).toMatch(/matrix:\s*\n\s*shard: \[1, 2, 3\]/u);
-      expect(unit?.body, `${workflow}:test`).toContain('test:ci -- --shard=${{ matrix.shard }}/3');
+      expect(tuistory?.body, workflow).toContain('run: bun run typecheck');
+      expect(tuistory?.body, workflow).toMatch(/if: matrix\.shard == 1\s+run: bun run test:regressions/u);
       expect(tuistory?.body, `${workflow}:tuistory`).toMatch(/matrix:\s*\n\s*shard: \[1, 2, 3, 4\]/u);
       expect(tuistory?.body, `${workflow}:tuistory`).toContain('test:tuistory -- --shard=${{ matrix.shard }}/4');
     }
+  });
+
+  it('reports terminal results even when regressions fail and keeps both checks mandatory in CI', () => {
+    const job = readWorkflowJobs().find(job => job.workflow === 'ci.yml' && job.name === 'tuistory');
+    const steps = job?.body ?? '';
+    expect(steps).not.toContain('continue-on-error');
+    expect(steps).toMatch(/id: zit[\s\S]*run: bun run test:regressions[\s\S]*!cancelled\(\) && steps\.zit\.outcome == 'success'[\s\S]*run: bun run test:tuistory/u);
   });
 
   it('keeps every checkout pinned to a major version', () => {

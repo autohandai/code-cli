@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Session } from 'tuistory';
+import { scriptToolCall } from '../../src/testing/scenarios/codeModeScenario.js';
 import { runNativeContextCropScenario } from '../../src/testing/scenarios/nativeContextCropScenario.js';
 import {
   createMockAutohandAINativeSequenceServer,
@@ -28,11 +29,7 @@ describe('Native context crop history', () => {
     server = await createMockAutohandAINativeSequenceServer([
       {
         content: '',
-        toolCall: {
-          id: 'call_active_crop',
-          name: 'smart_context_cropper',
-          args: { crop_direction: 'bottom', crop_amount: 1 },
-        },
+        toolCall: scriptToolCall('call_active_crop', 'smart_context_cropper', { crop_direction: 'bottom', crop_amount: 1 }),
       },
       { content: 'NATIVE_CONTEXT_CROP_CONTINUED' },
     ]);

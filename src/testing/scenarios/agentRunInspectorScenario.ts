@@ -115,6 +115,7 @@ export async function messageAndCancelFixtureAgents(
   await session.press('y');
   await session.text({ timeout: 10_000, waitFor: (text) => text.includes('interaction-reader · cancelled') });
   await session.press('escape');
+  await session.text({ timeout: 5_000, waitFor: (text) => text.includes('Enter details') });
   await session.press('escape');
   await session.text({ timeout: 15_000, waitFor: (text) => text.includes('INTERACTION_TURN_COMPLETE') && text.includes('❯') });
   return { receipt, reply };

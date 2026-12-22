@@ -8,6 +8,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from 'tuistory';
+import { scriptToolCall } from '../../src/testing/scenarios/codeModeScenario.js';
 import {
   inspectNativeTeamAndNestedRun, inspectNativeTeamFailureAndCancel, inspectNativeTeamCommandStatus,
 } from '../../src/testing/scenarios/nativeTeamInspectorScenario.js';
@@ -41,6 +42,7 @@ afterEach(async () => {
 });
 
 function nativeResponse(response: ServerResponse, id: string, content: string, tool?: ToolCall): void {
+  const call = tool && scriptToolCall(`call-${id}`, tool.name, tool.args);
   response.writeHead(200, { 'content-type': 'application/json' });
   response.end(JSON.stringify({
     id, created: 1,
@@ -49,7 +51,7 @@ function nativeResponse(response: ServerResponse, id: string, content: string, t
         thought: content,
         reflection: 'The previous team tool result is available and supports the next requested fixture step.',
       }) : content,
-      ...(tool ? { tool_calls: [{ id: `call-${id}`, type: 'function', function: { name: tool.name, arguments: JSON.stringify(tool.args) } }] } : {}),
+      ...(call ? { tool_calls: [{ id: call.id, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.args) } }] } : {}),
     } }], usage: { prompt_tokens: 42, completion_tokens: 12, total_tokens: 54 },
   }));
 }

@@ -1,5 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 
+vi.mock('node:sqlite', () => ({ DatabaseSync: vi.fn() }));
+
 describe('sqlite mock', () => {
   it('should work with dynamic import', async () => {
     const mockPrepare = vi.fn();

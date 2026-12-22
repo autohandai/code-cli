@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
+import { scriptToolCall } from '../../src/testing/scenarios/codeModeScenario.js';
 import { submitPromptAndWait } from '../../src/testing/scenarios/markdownRenderingScenario.js';
 import { startReviewedReply, configureExaSearch, changeSearchInSettings, configureRouterPolicy } from '../../src/testing/scenarios/finalReplyScenario.js';
 import { createMockAutohandAINativeSequenceServer, createTempAutohandHome, exitInteractive, launchBuiltAutohand } from './helpers/autohandTuistory.js';
@@ -57,7 +58,7 @@ describe('final reply visibility and search setup', () => {
     const changesReview = Promise.withResolvers<void>();
     const approvalReview = Promise.withResolvers<void>();
     const server = await createMockAutohandAINativeSequenceServer([
-      { content: 'Reading facts.', toolCall: { id: 'read', name: 'read_file', args: { path: 'package.json' } } },
+      { content: 'Reading facts.', toolCall: scriptToolCall('read', 'read_file', { path: 'package.json' }) },
       { content: 'REVIEW_PENDING_ANSWER: package facts checked.' },
       { content: '{"verdict":"changes_requested","feedback":"Verify the version too."}', responseGate: changesReview.promise },
       { content: 'REVIEW_REVISED_ANSWER: package and version checked.' },

@@ -43,7 +43,7 @@ describe('built cloud token streaming', () => {
     const address = server.address();
     if (!address || typeof address === 'string') throw new Error('Fixture did not bind');
     const state = await createTempAutohandHome({ config: {
-      provider: 'autohandai', features: { autohand_inference: true, automaticSpecialists: false },
+      provider: 'autohandai', features: { codeMode: false, autohand_inference: true, automaticSpecialists: false },
       autohandai: { plan: 'cloud', authMode: 'api-key', apiKey: 'fixture-only', baseUrl: `http://127.0.0.1:${address.port}`, model: 'auto', orchestration: false },
       network: { maxRetries: 1, retryDelay: 10 },
     } });
@@ -67,7 +67,7 @@ describe('built cloud token streaming', () => {
     expect(JSON.stringify(requests[2].messages)).toContain('Created directory birds_stickers');
     expect(await readFile(path.join(state.workspaceRoot, 'birds_stickers/index.html'), 'utf8')).toContain('@keyframes fly');
   }, 60_000);
-  it('recovers an empty Moa checkpoint verdict before staging the requested file through a script', async () => {
+  it('stages without commit review and retries an empty Moa completion verdict', async () => {
     const auth = await createMockAuthServer();
     cleanupTasks.push(auth.close);
     const reviews: Array<{ max_tokens: number; messages: Array<{ content: string }> }> = [];
@@ -118,12 +118,12 @@ describe('built cloud token streaming', () => {
     expect(completed).not.toContain('Session failed');
     expect(completed).not.toContain('Work paused for Moa review');
     expect(turns).toBe(2);
-    // The provisional answer appears before the completion checkpoint request.
-    await vi.waitFor(() => expect(reviews).toHaveLength(3), { timeout: 10_000 });
+    await session.waitForText('Completed in', { timeout: 10_000 });
+    expect(reviews).toHaveLength(2);
     expect(reviews[0].max_tokens).toBe(8000);
     expect(reviews[1].max_tokens).toBe(16000);
-    for (const review of reviews.slice(0, 2)) {
-      expect(JSON.parse(review.messages.at(-1)!.content).checkpoint).toBe('commit');
+    for (const review of reviews) {
+      expect(JSON.parse(review.messages.at(-1)!.content).checkpoint).toBe('completion');
     }
     expect(execFileSync('git', ['diff', '--cached', '--name-only'], { cwd: state.workspaceRoot, encoding: 'utf8' }).trim()).toBe('fixture.txt');
   }, 60_000);

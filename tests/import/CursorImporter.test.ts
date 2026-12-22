@@ -15,6 +15,7 @@ const atomicFileMocks = vi.hoisted(() => ({
 }));
 
 vi.mock('../../src/utils/atomicFile.js', () => atomicFileMocks);
+vi.mock('node:sqlite', () => ({ DatabaseSync: vi.fn() }));
 
 vi.mock('fs-extra', () => ({
   default: {
@@ -44,7 +45,6 @@ describe('CursorImporter', () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     
-    // Get the globally mocked DatabaseSync from vitest.setup.ts
     const mod = await import('node:sqlite');
     MockDatabaseSync = mod.DatabaseSync;
     
@@ -62,10 +62,9 @@ describe('CursorImporter', () => {
     fse.copy.mockResolvedValue(undefined);
     
     // Configure the mock implementation for our tests
-    MockDatabaseSync.mockImplementation(() => ({
-      prepare: mockPrepare,
-      close: mockClose,
-    }));
+    MockDatabaseSync.mockImplementation(function () {
+      return { prepare: mockPrepare, close: mockClose };
+    });
     
     importer = new CursorImporter();
   });

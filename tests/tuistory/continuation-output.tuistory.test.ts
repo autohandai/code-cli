@@ -25,7 +25,7 @@ describe('continuation and command output release regressions', () => {
       JSON.stringify({ finalResponse: 'VISIBLE_FINAL: 400000' }),
     ]);
     const state = await createTempAutohandHome({ config: { openrouter: { baseUrl: server.baseUrl },
-      features: { automaticSpecialists: false }, agent: { autoMemory: false, maxIterations: 3, sessionRetryLimit: 0 }, ui: { promptSuggestions: false } } });
+      features: { codeMode: false, automaticSpecialists: false }, agent: { autoMemory: false, maxIterations: 3, sessionRetryLimit: 0 }, ui: { promptSuggestions: false } } });
     try {
       const session = await launchBuiltAutohand(['--config', state.configPath, '--yes', '-p', 'Run seq 1 400000 once and reply with the last number.'],
         { autohandHome: state.autohandHome, cwd: state.workspaceRoot, env: { AUTOHAND_STREAM_TOOL_OUTPUT: '1' } });

@@ -27,7 +27,7 @@ async function start(turns: MockNativeAssistantTurn[], prompt = 'Inspect the pac
   state = await createTempAutohandHome({ config: {
     provider: 'autohandai',
     autohandai: { plan: 'cloud', authMode: 'api-key', apiKey: 'fixture', model: 'moa', baseUrl: server.baseUrl, orchestration: false },
-    features: { autohand_inference: true, slashGoal: true }, agent: { autoMemory: false, maxIterations: 8, sessionRetryLimit: 0 },
+    features: { codeMode: false, autohand_inference: true, slashGoal: true }, agent: { autoMemory: false, maxIterations: 8, sessionRetryLimit: 0 },
     network: { maxRetries: 0 }, ui: { promptSuggestions: false, showCompletionNotification: false, terminalBell: false },
   } });
   session = await launchBuiltAutohand(['--path', state.workspaceRoot, '--config', state.configPath, '--y'], {

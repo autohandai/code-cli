@@ -55,13 +55,12 @@ describe('local install scripts', () => {
       scripts?: Record<string, string>;
     };
     const proofScript = packageJson.scripts?.proof ?? '';
-    const unitProofScript = packageJson.scripts?.['proof:unit'] ?? '';
     const typecheckScript = packageJson.scripts?.typecheck ?? '';
 
-    expect(proofScript).toBe('bun run proof:unit && bun run proof:build-tuistory');
+    expect(proofScript).toBe('bun run lint && bun run typecheck && bun run test:regressions && bun run proof:build-tuistory');
+    expect(packageJson.scripts?.lint).toBe('eslint .');
+    expect(packageJson.scripts?.['proof:build-tuistory']).toBe('bun run build && bun run test:tuistory');
     expect(typecheckScript).toBe('node ./node_modules/@typescript/native/bin/tsc --noEmit');
-    expect(unitProofScript).toBe('eslint . && bun run typecheck && node --max-old-space-size=8192 ./node_modules/vitest/vitest.mjs run');
-    expect(unitProofScript).not.toContain('tsc --noEmit');
   });
 
   it('runs dev through a portable minimal bun environment', () => {
@@ -275,14 +274,15 @@ describe('dependency install guardrails', () => {
     }
   });
 
-  it('uses the dedicated single-thread Vitest mode in release CI', () => {
+  it('runs the retained Vitest regression suite in release CI', () => {
     const packageJson = JSON.parse(readFileSync('package.json', 'utf8')) as {
       scripts?: Record<string, string>;
     };
     const releaseWorkflow = readFileSync('.github/workflows/release.yml', 'utf8');
 
-    expect(packageJson.scripts?.['test:ci']).toBe("node --max-old-space-size=8192 ./node_modules/vitest/vitest.mjs run --pool=threads --exclude 'tests/tuistory/**/*.tuistory.test.ts'");
-    expect(releaseWorkflow).toContain('run: bun run test:ci');
+    expect(packageJson.scripts?.['test:ci']).toBe('bun run test:regressions');
+    expect(packageJson.scripts?.['test:regressions']).toBe('node ./node_modules/vitest/vitest.mjs run --config vitest.config.ts');
+    expect(releaseWorkflow).toContain('run: bun run test:regressions');
   });
 
   it('runs built terminal tests in dedicated Linux jobs', () => {

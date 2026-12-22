@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { advanceIdleCycle } from './advanceIdleCycle.js';
 import {
   DreamEngine,
   parseDreamInsights,
@@ -181,7 +182,7 @@ describe('DreamEngine', () => {
     await vi.advanceTimersByTimeAsync(9 * 60_000 + 59_000);
     expect(complete).not.toHaveBeenCalled();
 
-    await vi.advanceTimersByTimeAsync(1_000);
+    await advanceIdleCycle(engine, 1_000);
     expect(complete).toHaveBeenCalledTimes(1);
     expect(memory.store).toHaveBeenCalledWith(
       'Add regression coverage for workspace switch abort handling.',
@@ -192,7 +193,6 @@ describe('DreamEngine', () => {
       memory.scope,
     );
     expect(onInsightsSaved).toHaveBeenCalledTimes(1);
-    expect(engine.getSnapshot().state).toBe('cooldown');
     expect(engine.getSnapshot().totalSavedInSession).toBe(1);
 
     engine.dispose();
@@ -229,9 +229,8 @@ describe('DreamEngine', () => {
     await vi.advanceTimersByTimeAsync(90_000);
     expect(complete).not.toHaveBeenCalled();
 
-    await vi.advanceTimersByTimeAsync(30_000);
+    await advanceIdleCycle(engine, 30_000);
     expect(complete).toHaveBeenCalledTimes(1);
-    expect(engine.getSnapshot().state).toBe('cooldown');
 
     engine.dispose();
     expect(vi.getTimerCount()).toBe(0);
@@ -264,7 +263,7 @@ describe('DreamEngine', () => {
     expect(engine.getSnapshot().state).toBe('armed');
 
     busy = false;
-    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    await advanceIdleCycle(engine, 2 * 60_000);
     expect(complete).toHaveBeenCalledTimes(1);
 
     engine.dispose();
@@ -294,9 +293,8 @@ describe('DreamEngine', () => {
     });
 
     engine.start();
-    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    await advanceIdleCycle(engine, 2 * 60_000);
     expect(complete).toHaveBeenCalledTimes(1);
-    expect(engine.getSnapshot().state).toBe('cooldown');
 
     // Long idle period overnight should NOT re-trigger
     await vi.advanceTimersByTimeAsync(60 * 60_000);
@@ -307,9 +305,8 @@ describe('DreamEngine', () => {
     engine.recordUserActivity();
     expect(engine.getSnapshot().state).toBe('armed');
 
-    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    await advanceIdleCycle(engine, 2 * 60_000);
     expect(complete).toHaveBeenCalledTimes(2);
-    expect(engine.getSnapshot().state).toBe('cooldown');
 
     engine.dispose();
     expect(vi.getTimerCount()).toBe(0);

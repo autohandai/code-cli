@@ -81,7 +81,7 @@ describe('built CLI goal reliability', () => {
     const state = await createTempAutohandHome({ config: {
       provider: 'autohandai',
       autohandai: { plan: 'cloud', authMode: 'api-key', apiKey: 'tuistory-autohand-api-key', model: 'moa', baseUrl: server.baseUrl },
-      features: { autohand_inference: true, slashGoal: true },
+      features: { codeMode: false, autohand_inference: true, slashGoal: true },
       agent: { autoMemory: false, maxIterations: 4, sessionRetryLimit: 0 },
       network: { maxRetries: 0, retryDelay: 0 },
       ui: { promptSuggestions: false, showCompletionNotification: false, terminalBell: false },
@@ -169,7 +169,7 @@ describe('built CLI goal reliability', () => {
       JSON.stringify({ toolCalls: [], finalResponse: 'GOAL_RESUMED_AND_FINISHED' }),
     ]);
     const state = await createTempAutohandHome({ config: {
-      features: { slashGoal: true }, openrouter: { baseUrl: server.baseUrl },
+      features: { codeMode: false, slashGoal: true }, openrouter: { baseUrl: server.baseUrl },
       agent: { autoMemory: false, maxIterations: 4, sessionRetryLimit: 0 },
       network: { maxRetries: 0, retryDelay: 0 },
       ui: { promptSuggestions: false, showCompletionNotification: false, terminalBell: false },
@@ -352,7 +352,7 @@ describe('built CLI goal reliability', () => {
       JSON.stringify({ toolCalls: [], finalResponse: 'TOOL_GOAL_CONTINUED' }),
     ]);
     const state = await createTempAutohandHome({ config: {
-      features: { slashGoal: true },
+      features: { codeMode: false, slashGoal: true },
       openrouter: { baseUrl: server.baseUrl },
       agent: { autoMemory: false, maxIterations: 4, sessionRetryLimit: 0 },
       network: { maxRetries: 0, retryDelay: 0 },
@@ -382,7 +382,7 @@ describe('built CLI goal reliability', () => {
       JSON.stringify({ toolCalls: [], finalResponse: 'ACCOUNTING_COMPLETION_TURN' }),
     ]);
     const state = await createTempAutohandHome({ config: {
-      features: { slashGoal: true },
+      features: { codeMode: false, slashGoal: true },
       openrouter: { baseUrl: server.baseUrl },
       agent: { goalAutoMode: false, autoMemory: false, maxIterations: 4, sessionRetryLimit: 0 },
       network: { maxRetries: 0, retryDelay: 0 },

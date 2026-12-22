@@ -98,7 +98,7 @@ describe('continue and resume startup flags', () => {
     const state = await createTempAutohandHome({ config: {
       provider: 'autohandai',
       autohandai: { plan: 'cloud', authMode: 'api-key', apiKey: 'tuistory-key', model: 'moa', baseUrl: server.baseUrl },
-      features: { autohand_inference: true, automaticSpecialists: false },
+      features: { codeMode: false, autohand_inference: true, automaticSpecialists: false },
       agent: { autoMemory: false, maxIterations: 8, sessionRetryLimit: 0 },
       network: { maxRetries: 0, retryDelay: 0 },
       ui: { promptSuggestions: false, showCompletionNotification: false, terminalBell: false },

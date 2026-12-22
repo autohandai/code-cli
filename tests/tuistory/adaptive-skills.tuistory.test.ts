@@ -82,6 +82,7 @@ describe('adaptive skills in the built CLI', () => {
     ] });
     try {
       await runAdaptiveSkillsTurn(fixture.session, 'Find the installed adaptive fixture workflow 13 and use it for this task.', 'ADAPTIVE_SKILL_SEARCH_DONE');
+      await fixture.session.waitForText('Completed in', { timeout: 10_000 });
       expectStableNativeBridge(fixture);
       expect(capturedToolResult(fixture.server, 'skill-tools')).toContain('find_agent_skills');
       expect(capturedToolResult(fixture.server, 'skill-tools')).toContain('install_agent_skill');
@@ -113,6 +114,7 @@ describe('adaptive skills in the built CLI', () => {
     try {
       const prompt = invocation === 'explicit' ? 'Use $deep-research to inspect this fixture topic.' : '/deep-research fixture topic';
       await runAdaptiveSkillsTurn(fixture.session, prompt, 'ADAPTIVE_BUILTIN_DONE');
+      await fixture.session.waitForText('Completed in', { timeout: 10_000 });
       expectStableNativeBridge(fixture);
       const request = fixture.server.requests[0];
       const fullInstructions = await readFile(path.join(repoRoot(), 'src/skills/builtin/deep-research/SKILL.md'), 'utf8');

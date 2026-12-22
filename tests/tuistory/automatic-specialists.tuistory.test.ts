@@ -86,6 +86,7 @@ describe('automatic specialist orchestration', () => {
     mockServers.push(server);
     const state = await createTempAutohandHome({
       config: {
+        features: { codeMode: false },
         openrouter: { baseUrl: server.baseUrl },
         agent: { maxIterations: 4, sessionRetryLimit: 0 },
       },
@@ -163,7 +164,7 @@ describe('automatic specialist orchestration', () => {
       config: {
         openrouter: { baseUrl: server.baseUrl },
         agent: { maxIterations: 6, sessionRetryLimit: 0 },
-        features: { automaticSpecialists: false },
+        features: { codeMode: false, automaticSpecialists: false },
       },
     });
     tempStates.push(state);

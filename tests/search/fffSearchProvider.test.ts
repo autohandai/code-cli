@@ -12,7 +12,7 @@ const grep = vi.fn();
 const fileSearch = vi.fn();
 const destroy = vi.fn();
 
-vi.mock('@ff-labs/fff-bun', () => ({
+vi.mock('@ff-labs/fff-node', () => ({
   FileFinder: {
     create: createFileFinder,
   },
@@ -119,7 +119,7 @@ describe('FFFSearchProvider', () => {
     const workspace = await mkdtemp(join(tmpdir(), 'autohand-fff-fallback-'));
     await writeFile(join(workspace, 'needle.ts'), 'export const needle = true;\n', 'utf8');
 
-    vi.doMock('@ff-labs/fff-bun', () => ({
+    vi.doMock('@ff-labs/fff-node', () => ({
       FileFinder: class FileFinder {},
     }));
     vi.doMock('../../src/utils/ripgrep.js', () => ({

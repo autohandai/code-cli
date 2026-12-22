@@ -243,9 +243,9 @@ describe('AutomodeState', () => {
       });
     });
 
-    it('detects completion promise in output', () => {
-      const output = 'Task completed! <promise>DONE</promise>';
-      expect(state.checkCompletionPromise(output)).toBe(true);
+    it('only accepts a completion promise as the entire response', () => {
+      expect(state.checkCompletionPromise('<promise>DONE</promise>')).toBe(true);
+      expect(state.checkCompletionPromise('Task completed! <promise>DONE</promise>')).toBe(false);
     });
 
     it('returns false when no promise found', () => {

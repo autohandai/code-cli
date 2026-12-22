@@ -70,10 +70,10 @@ function statusStream(response: ServerResponse, incomplete: boolean) {
 }
 
 const ui = { promptSuggestions: false, showCompletionNotification: false, terminalBell: false };
-async function fixtureState(baseUrl: string, fullScreen = false) {
+async function fixtureState(baseUrl: string, { fullScreen = false, codeMode }: { fullScreen?: boolean; codeMode?: boolean } = {}) {
   return createTempAutohandHome({ config: {
     provider: 'autohandai',
-    features: { autohand_inference: true, automaticSpecialists: false, fullScreenMode: fullScreen },
+    features: { autohand_inference: true, automaticSpecialists: false, fullScreenMode: fullScreen, codeMode },
     autohandai: { plan: 'cloud', authMode: 'api-key', apiKey: 'fixture-only', baseUrl, model: 'fantail', orchestration: false },
     search: { provider: 'browser-profile' },
     agent: { autoMemory: false, maxIterations: 6, sessionRetryLimit: 0, enableRequestQueue: true },
@@ -147,7 +147,7 @@ describe('queued steering and streamed tool-call recovery in the built CLI', () 
       } else jsonReply(response, index === 2 ? 'ACTIVE_TURN_FINISHED' : 'QUEUED_TURN_FINISHED');
     });
     const auth = await createMockAuthServer();
-    const state = await fixtureState(server.baseUrl, options.fullScreen);
+    const state = await fixtureState(server.baseUrl, { fullScreen: options.fullScreen });
     let session: Session | undefined;
     try {
       session = await launchBuiltAutohand(['--path', state.workspaceRoot, '--config', state.configPath, '--yes'], {
@@ -202,7 +202,7 @@ describe('queued steering and streamed tool-call recovery in the built CLI', () 
       else jsonReply(response, 'REPOSITORY_RESULT: package.json is untracked; the working tree is not clean.');
     });
     const auth = await createMockAuthServer();
-    const state = await fixtureState(server.baseUrl);
+    const state = await fixtureState(server.baseUrl, { codeMode: false });
     let session: Session | undefined;
     try {
       session = await launchBuiltAutohand(['--path', state.workspaceRoot, '--config', state.configPath, '--yes'], {

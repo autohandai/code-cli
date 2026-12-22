@@ -102,6 +102,7 @@ describe('composer caret stability', () => {
       JSON.stringify({ toolCalls: [], finalResponse: 'CARET_TURN_COMPLETE' }),
     ]);
     state = await createTempAutohandHome({ config: {
+      features: { codeMode: false },
       openrouter: { baseUrl: server.baseUrl },
       agent: { autoMemory: false, maxIterations: 2, sessionRetryLimit: 0 },
       // Click-to-position is what keeps the hardware caret on beside a live command; iTerm2 defaults it off.

@@ -105,7 +105,7 @@ describe('built extensions CLI Tuistory E2E', () => {
       ...createExtensionBuilderDemoResponses(),
     ]);
     const state = await createTempAutohandHome({ config: {
-      features: { fullScreenMode: true },
+      features: { codeMode: false, fullScreenMode: true },
       openrouter: { baseUrl: server.baseUrl },
       ui: { promptSuggestions: false },
       agent: { maxIterations: 4 },
@@ -147,7 +147,7 @@ describe('built extensions CLI Tuistory E2E', () => {
   it.each([false, true])('uses $extension-builder to author, validate, install, and inspect a real extension (full screen: %s)', async (fullScreenMode) => {
     const state = await createTempAutohandHome({
       config: {
-        features: { fullScreenMode },
+        features: { codeMode: false, fullScreenMode },
         openrouter: { baseUrl: '' },
         ui: { promptSuggestions: false },
         agent: { maxIterations: 3 },

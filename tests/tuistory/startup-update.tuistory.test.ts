@@ -82,7 +82,8 @@ describe('update offer at start-up', () => {
     // The answered question leaves the screen; the session starts on the current version.
     const composer = await session.text({ timeout: 30_000, waitFor: (text) => text.includes('Plan, search, build anything') && !text.includes('Skip this version') });
     expect(composer).not.toContain('Updating Autohand');
-    expect(composer).toContain('v0.9.13');
+    const manifest = JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8')) as { version: string };
+    expect(composer).toContain(`v${manifest.version}`);
 
     const saved = JSON.parse(await readFile(path.join(state.autohandHome, 'update-prompt.json'), 'utf8')) as { lastPrompt?: { version: string } };
     expect(saved.lastPrompt?.version).toMatch(/^99\.0\.0/);

@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import fs from 'fs-extra';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { advanceIdleCycle } from './advanceIdleCycle.js';
 import {
   DreamEngine,
   computeTokenJaccard,
@@ -313,12 +314,12 @@ describe('Dream v3 Parallel Lenses, Taste Learning & Consolidation', () => {
     engine.start();
 
     // First idle dream runs change lens
-    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    await advanceIdleCycle(engine, 2 * 60_000);
     expect(requests).toHaveLength(1);
 
     // User activity without repo change or new user signal -> skipped (0 tokens)
     engine.recordUserActivity();
-    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    await advanceIdleCycle(engine, 2 * 60_000);
     expect(requests).toHaveLength(1);
 
     // Record 14 user signals (bounded to latest 12) -> bumps userSignalVersion
@@ -326,7 +327,7 @@ describe('Dream v3 Parallel Lenses, Taste Learning & Consolidation', () => {
       engine.recordUserSignal(`  Preference #${i}:   use strict TypeScript without any  `);
     }
     engine.recordUserActivity();
-    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    await advanceIdleCycle(engine, 2 * 60_000);
 
     // Second dream woke up with both change + user-learning lenses!
     expect(requests.length).toBe(3);

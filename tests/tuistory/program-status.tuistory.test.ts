@@ -5,6 +5,7 @@ import { stripVTControlCharacters } from 'node:util';
 import { readFile, writeFile } from 'node:fs/promises';
 import type { HookDefinition } from '../../src/types.js';
 import { StdioDriver } from '../../src/testing/drivers/stdio-driver.js';
+import { scriptToolCall } from '../../src/testing/scenarios/codeModeScenario.js';
 import { programStatusReports } from '../../src/testing/assertions/programStatus.js';
 import { submitProgramStatusPrompt } from '../../src/testing/scenarios/programStatusScenario.js';
 import { createTempAutohandHome, createMockAutohandAINativeSequenceServer, launchBuiltAutohand,
@@ -47,7 +48,7 @@ async function launch(turns: MockNativeAssistantTurn[], extraArgs: string[] = []
 describe('OSC7501 built terminal lifecycle', () => {
   it('reports permission and generic menu waits while preserving keyboard navigation', async () => {
     const { session } = await launch([
-      { content: 'I will write the fixture.', toolCall: { id: 'write-proof', name: 'write_file', args: { path: 'proof.txt', contents: 'Proof' } } },
+      { content: 'I will write the fixture.', toolCall: scriptToolCall('write-proof', 'write_file', { path: 'proof.txt', contents: 'Proof' }) },
       { content: 'PERMISSION_STATUS_COMPLETE' },
     ]);
     await submitProgramStatusPrompt(session, 'Write the proof file');
@@ -162,7 +163,7 @@ describe('OSC7501 built terminal lifecycle', () => {
 
   it.each(['rpc', 'acp'] as const)('publishes a complete structured lifecycle from the real %s process without polluting stdout', async mode => {
     const server = await createMockAutohandAINativeSequenceServer([
-      { content: 'I will write the fixture.', toolCall: { id: 'write-proof', name: 'write_file', args: { path: 'proof.txt', contents: 'Proof' } } },
+      { content: 'I will write the fixture.', toolCall: scriptToolCall('write-proof', 'write_file', { path: 'proof.txt', contents: 'Proof' }) },
       { content: 'PROTOCOL_STATUS_COMPLETE' },
     ], { models: ['moa'] });
     servers.push(server);

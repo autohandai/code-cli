@@ -76,6 +76,7 @@ describe('interactive task activity', () => {
 
     const state = await createTempAutohandHome({
       config: {
+        features: { codeMode: false },
         openrouter: { baseUrl: server.baseUrl },
         agent: { maxIterations: 3, sessionRetryLimit: 0 },
         ui: { promptSuggestions: false },
@@ -162,6 +163,7 @@ describe('interactive task activity', () => {
 
     const state = await createTempAutohandHome({
       config: {
+        features: { codeMode: false },
         openrouter: { baseUrl: server.baseUrl },
         agent: { maxIterations: 4, sessionRetryLimit: 0 },
         ui: { promptSuggestions: false },

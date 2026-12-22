@@ -10,7 +10,7 @@ const request = JSON.stringify({ toolCalls: [{ tool: 'write_file', args: { path:
 describe('unattended approval boundary', () => {
   it.each(['pipe', 'terminal'] as const)('stops the %s prompt after one request with approval guidance and status 77', async mode => {
     const server = await createMockOpenRouterSequenceServer([request, JSON.stringify({ finalResponse: 'Should not retry' })]);
-    const state = await createTempAutohandHome({ config: { openrouter: { baseUrl: server.baseUrl }, agent: { maxIterations: 4, sessionRetryLimit: 0 }, permissions: { mode: 'interactive' } } });
+    const state = await createTempAutohandHome({ config: { features: { codeMode: false }, openrouter: { baseUrl: server.baseUrl }, agent: { maxIterations: 4, sessionRetryLimit: 0 }, permissions: { mode: 'interactive' } } });
     const args = ['--path', state.workspaceRoot, '--config', state.configPath, '-p', 'Create hello.txt with hi, then run ls'];
     try {
       if (mode === 'pipe') {
@@ -69,7 +69,7 @@ describe('unattended approval boundary', () => {
     const state = await createTempAutohandHome({ config: {
       openrouter: { baseUrl: server.baseUrl }, agent: { maxIterations: 4, sessionRetryLimit: 0 },
       permissions: { mode: 'interactive', allowList: ['delegate_task', 'delegate_parallel'] },
-      features: { automaticSpecialists: mode === 'pre-run' },
+      features: { codeMode: false, automaticSpecialists: mode === 'pre-run' },
       // Peer inbox checks before each specialist request change sibling
       // scheduling; pinning peers off keeps the request count exact.
       sessions: { communication: { enabled: false } },
@@ -93,7 +93,7 @@ describe('unattended approval boundary', () => {
 
   it.each([['--yes'], ['--allowed-tools', 'write_file,run_command']])('runs the approved task with %j', async (...flags) => {
     const server = await createMockOpenRouterSequenceServer([request, JSON.stringify({ finalResponse: 'Completed approved task' })]);
-    const state = await createTempAutohandHome({ config: { openrouter: { baseUrl: server.baseUrl }, agent: { maxIterations: 4, sessionRetryLimit: 0 } } });
+    const state = await createTempAutohandHome({ config: { features: { codeMode: false }, openrouter: { baseUrl: server.baseUrl }, agent: { maxIterations: 4, sessionRetryLimit: 0 } } });
     try {
       const result = await runUnattendedApprovalProbe(path.join(repoRoot(), 'dist/index.js'), ['--path', state.workspaceRoot, '--config', state.configPath, '-p', 'Create hello.txt with hi, then run ls', ...flags], state.workspaceRoot, state.autohandHome);
       expect(result.exitCode, result.stdout + result.stderr).toBe(0);

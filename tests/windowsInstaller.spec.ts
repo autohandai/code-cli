@@ -188,7 +188,7 @@ catch {
   );
 
   it('runs the architecture probe in the Windows CI matrix', () => {
-    expect(ciWorkflow).toContain('bun run test -- tests/windowsInstaller.spec.ts');
+    expect(ciWorkflow).toContain('bun run test:regressions tests/windowsInstaller.spec.ts');
   });
 });
 

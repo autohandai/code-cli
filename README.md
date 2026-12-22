@@ -405,6 +405,7 @@ Node installs use `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` for requests, inclu
 | `/devices` | View the phone paired with this session, or unpair it |
 | `/discovery` | Preview useful workflows from the current workspace |
 | `/dream` | Manage idle repository reflection and dream memory suggestions |
+| `/edit` | Compose or edit the current prompt in your external $EDITOR |
 | `/exit` | Exit Autohand |
 | `/experiments` | List and toggle Autohand experiments |
 | `/export` | Export session data |
@@ -452,6 +453,7 @@ Node installs use `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` for requests, inclu
 | `/readiness` | Review repository findings and choose whether to act |
 | `/rename` | Name the current session so /sessions and /resume show what it is for |
 | `/repeat` | Schedule a recurring prompt at a fixed interval |
+| `/repl` | Inspect interactive REPL state, keybindings, extensions, and input triggers |
 | `/resets` | Show resets remaining on your Autohand account |
 | `/resume` | Resume a previous session |
 | `/review` | Run the Autohand review workflow against changes, code, architecture, security, performance, or forensics |
@@ -598,6 +600,7 @@ Commands with subcommands:
 | `/repeat` | `list` | Show all active recurring jobs |
 | `/repeat` | `cancel` | Cancel a recurring job by ID |
 | `/repeat` | `help` | Show usage and examples |
+| `/repl` | `text` | Print a plain-text REPL inspection summary |
 | `/review` | `changes` | Changes review |
 | `/review` | `code` | Code review |
 | `/review` | `architecture` | Architecture review |

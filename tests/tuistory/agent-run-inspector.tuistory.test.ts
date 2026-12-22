@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from 'tuistory';
 import { inspectAndCancelFixtureAgent, inspectFixtureAgentProgress, inspectReadOnlyExternalAgent, messageAndCancelFixtureAgents, openAgentRunInspector } from '../../src/testing/scenarios/agentRunInspectorScenario.js';
 import { MemoryManager } from '../../src/memory/MemoryManager.js';
+import { scriptToolCall } from '../../src/testing/scenarios/codeModeScenario.js';
 import { createTempAutohandHome, exitInteractive, launchBuiltAutohand, type TuistoryTempState } from './helpers/autohandTuistory.js';
 
 const sessions: Session[] = [];
@@ -80,6 +81,11 @@ describe('Autohand AI native session agent inspector', () => {
       const read = fast && !messages.some(message => message.role === 'tool');
       if (!fast) leadTurns += 1;
       const delegate = !fast && leadTurns === 1;
+      const delegation = scriptToolCall('delegate-inspection', 'delegate_parallel', {
+        tasks: ['fast', 'slow', 'error'].map(name => ({
+          agent_name: `inspector-${name}`, task: `Run ${name} inspection fixture`,
+        })),
+      });
       response.writeHead(200, { 'content-type': 'application/json' });
       response.end(JSON.stringify({
         id: `inspection-${requests.length}`, created: 1,
@@ -88,10 +94,8 @@ describe('Autohand AI native session agent inspector', () => {
           ...(read ? { tool_calls: [{ id: 'read-selected-workspace', type: 'function', function: {
             name: 'read_file', arguments: JSON.stringify({ path: 'repository-proof.txt' }),
           } }] } : {}),
-          ...(delegate ? { tool_calls: [{ id: 'delegate-inspection', type: 'function', function: {
-            name: 'delegate_parallel', arguments: JSON.stringify({ tasks: ['fast', 'slow', 'error'].map((name) => ({
-              agent_name: `inspector-${name}`, task: `Run ${name} inspection fixture`,
-            })) }),
+          ...(delegate ? { tool_calls: [{ id: delegation.id, type: 'function', function: {
+            name: delegation.name, arguments: JSON.stringify(delegation.args),
           } }] } : {}),
         } }], usage: { prompt_tokens: 42, completion_tokens: 12, total_tokens: 54 },
       }));
@@ -257,12 +261,12 @@ describe('Autohand AI native session agent inspector', () => {
         return;
       }
       leadTurns += 1;
-      respond(leadTurns === 1 ? 'Starting the interaction fixtures.' : 'INTERACTION_TURN_COMPLETE', leadTurns === 1 ? {
-        name: 'delegate_parallel', args: { tasks: [
+      respond(leadTurns === 1 ? 'Starting the interaction fixtures.' : 'INTERACTION_TURN_COMPLETE', leadTurns === 1 ? scriptToolCall(
+        'delegate-interaction', 'delegate_parallel', { tasks: [
           { agent_name: 'interaction-reader', task: 'Read the fixture without writing or saving memory.' },
           { agent_name: 'interaction-writer', task: `Save this authorized project lesson: ${savedLesson}` },
         ] },
-      } : undefined);
+      ) : undefined);
     });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     servers.push(server);

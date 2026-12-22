@@ -41,6 +41,7 @@ describe('interactive auto-mode startup safety', () => {
       JSON.stringify({ toolCalls: [], finalResponse: 'SAFETY_TURN_FINISHED' }),
     ]);
     const state = await createTempAutohandHome({ config: {
+      features: { codeMode: false },
       openrouter: { baseUrl: server.baseUrl },
       agent: { autoMemory: false, maxIterations: 3, sessionRetryLimit: 0 },
       ui: { promptSuggestions: false, showCompletionNotification: false, terminalBell: false },

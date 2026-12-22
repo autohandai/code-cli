@@ -12,6 +12,7 @@ on:
       - .github/workflows/publish-model-catalog.yml
       - .github/workflows/model-catalog-admin-pr.yml
       - .github/workflows/release.yml
+      - tests/github/modelCatalogDistributionWorkflow.test.ts
       - docs/model-catalog.md
   workflow_dispatch:
     inputs:

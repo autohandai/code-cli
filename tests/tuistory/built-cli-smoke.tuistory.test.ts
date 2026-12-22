@@ -100,7 +100,7 @@ describe('built CLI Tuistory smoke tests', () => {
           model: 'moa',
           baseUrl: nativeToolServer.baseUrl,
         },
-        features: { autohand_inference: true, slashGoal: true },
+        features: { codeMode: false, autohand_inference: true, slashGoal: true },
         agent: { autoMemory: false, maxIterations: 4, sessionRetryLimit: 0 },
         network: { maxRetries: 0, retryDelay: 0 },
         ui: {
@@ -697,7 +697,7 @@ describe('built CLI Tuistory smoke tests', () => {
       config: {
         openrouter: { baseUrl: openRouterServer.baseUrl },
         agent: { maxIterations: 8, sessionRetryLimit: 0 },
-        features: { automaticSpecialists: false },
+        features: { codeMode: false, automaticSpecialists: false },
       },
     });
     tempStates.push(state);

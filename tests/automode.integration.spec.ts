@@ -349,7 +349,7 @@ describe('Auto-Mode Integration', () => {
       const mockIterationCallback: IterationCallback = vi.fn().mockResolvedValue({
         success: true,
         actions: ['completed task'],
-        output: 'All done! <promise>DONE</promise>',
+        output: '<promise>DONE</promise>',
       } as IterationResult);
 
       await manager.start(
@@ -369,7 +369,7 @@ describe('Auto-Mode Integration', () => {
       const mockIterationCallback: IterationCallback = vi.fn().mockResolvedValue({
         success: true,
         actions: ['completed task'],
-        output: 'All done! <promise>TASK_FINISHED</promise>',
+        output: '<promise>TASK_FINISHED</promise>',
       } as IterationResult);
 
       await manager.start(

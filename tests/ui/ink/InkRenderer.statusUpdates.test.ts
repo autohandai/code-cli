@@ -76,6 +76,33 @@ describe('InkRenderer status update deduplication', () => {
     writeSpy.mockRestore();
   });
 
+  it('keeps slash menu selection stable across identical extension reloads and publishes changed subcommands', async () => {
+    const renderer = new InkRenderer({
+      onInstruction: () => {},
+      onEscape: () => {},
+      onCtrlC: () => {},
+      loadAxoEnabled: () => false,
+    });
+    const command = { command: '/example', description: 'Example', implemented: true };
+    const submenu = { name: 'list', description: 'List items' };
+    try {
+      renderer.start();
+      const wrapper = attachWrapperSpy(renderer);
+      renderer.setRuntimeSlashCommands([{ ...command, subcommands: [submenu] }]);
+      const first = renderer.getState().runtimeSlashCommands;
+      renderer.setRuntimeSlashCommands([{ ...command, subcommands: [{ ...submenu }] }]);
+      expect(renderer.getState().runtimeSlashCommands).toBe(first);
+      expect(wrapper.updateState).toHaveBeenCalledTimes(1);
+
+      const changed = [{ ...command, subcommands: [{ ...submenu, name: 'show' }] }];
+      renderer.setRuntimeSlashCommands(changed);
+      expect(renderer.getState().runtimeSlashCommands).toEqual(changed);
+      expect(wrapper.updateState).toHaveBeenCalledTimes(2);
+    } finally {
+      await renderer.stop();
+    }
+  });
+
   it('skips identical setStatus calls without copying state or notifying the wrapper', async () => {
     const renderer = new InkRenderer({
       onInstruction: () => {},

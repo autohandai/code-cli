@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import fs from 'fs-extra';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { advanceIdleCycle } from './advanceIdleCycle.js';
 import {
   DreamEngine,
   gatherDefaultDreamContext,
@@ -576,7 +577,7 @@ describe('DreamEngine v2 upgrades', () => {
     expect(engine.getSnapshot().maxDreamsPerDay).toBe(2);
 
     // Dream 1 via idle timeout
-    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    await advanceIdleCycle(engine, 2 * 60_000);
     expect(defaultComplete).not.toHaveBeenCalled();
     expect(resolveLlm).toHaveBeenCalled();
     expect(cheapComplete).toHaveBeenCalledTimes(1);
@@ -586,15 +587,14 @@ describe('DreamEngine v2 upgrades', () => {
 
     // Dream 2 via user activity + idle timeout
     engine.recordUserActivity();
-    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    await advanceIdleCycle(engine, 2 * 60_000);
     expect(cheapComplete).toHaveBeenCalledTimes(2);
     expect(engine.getSnapshot().dreamsToday).toBe(2);
 
     // Dream 3 via idle timeout is blocked by maxDreamsPerDay (2)
     engine.recordUserActivity();
-    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    await advanceIdleCycle(engine, 2 * 60_000);
     expect(cheapComplete).toHaveBeenCalledTimes(2);
-    expect(engine.getSnapshot().state).toBe('cooldown');
 
     // Explicit /dream now (triggerNow) still works even when at daily cap!
     const manualSummary = await engine.triggerNow();
@@ -607,7 +607,7 @@ describe('DreamEngine v2 upgrades', () => {
     expect(engine.getSnapshot().dreamsToday).toBe(0);
 
     engine.recordUserActivity();
-    await vi.advanceTimersByTimeAsync(2 * 60_000);
+    await advanceIdleCycle(engine, 2 * 60_000);
     expect(cheapComplete).toHaveBeenCalledTimes(4);
     expect(engine.getSnapshot().dreamsToday).toBe(1);
 

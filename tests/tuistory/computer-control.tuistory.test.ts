@@ -441,7 +441,7 @@ describe('built native computer control', () => {
           model: 'moa',
           baseUrl: provider.baseUrl,
         },
-        features: { autohand_inference: true },
+        features: { codeMode: false, autohand_inference: true },
         agent: { autoMemory: false, sessionRetryLimit: 0, maxIterations: 6 },
         network: { maxRetries: 0 },
         ui: { promptSuggestions: false, showCompletionNotification: false, terminalBell: false },
@@ -538,7 +538,7 @@ process.stdin.on('end', () => require('node:fs').appendFileSync('computer-use-ho
       config: {
         provider: 'autohandai',
         autohandai: { plan: 'cloud', authMode: 'api-key', apiKey: 'tuistory-key', model: 'moa', baseUrl: provider.baseUrl },
-        features: { autohand_inference: true },
+        features: { codeMode: false, autohand_inference: true },
         agent: { autoMemory: false, sessionRetryLimit: 0, maxIterations: 8 },
         network: { maxRetries: 0 },
         ui: { promptSuggestions: false, showCompletionNotification: false, terminalBell: false },

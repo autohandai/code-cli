@@ -147,7 +147,7 @@ describe('interactive team activity', () => {
         openrouter: { baseUrl, model: 'openai/gpt-4o-mini' },
         agent: { maxIterations: 6, sessionRetryLimit: 0 },
         ui: { promptSuggestions: false },
-        features: { automaticSpecialists: false },
+        features: { codeMode: false, automaticSpecialists: false },
       },
     });
     tempStates.push(state);
@@ -213,7 +213,7 @@ describe('interactive team activity', () => {
         openrouter: { baseUrl, model: 'openai/gpt-4o-mini' },
         agent: { maxIterations: 8, sessionRetryLimit: 0 },
         ui: { promptSuggestions: false },
-        features: { automaticSpecialists: false },
+        features: { codeMode: false, automaticSpecialists: false },
       },
     });
     tempStates.push(state);
@@ -246,7 +246,7 @@ describe('interactive team activity', () => {
     const state = await createTempAutohandHome({ config: {
       openrouter: { baseUrl, model: 'openai/gpt-4o-mini' },
       agent: { maxIterations: 8, sessionRetryLimit: 0 }, network: { maxRetries: 0 },
-      ui: { promptSuggestions: false }, features: { automaticSpecialists: false },
+      ui: { promptSuggestions: false }, features: { codeMode: false, automaticSpecialists: false },
     } });
     tempStates.push(state);
     const session = await launchBuiltAutohand(['--path', state.workspaceRoot, '--config', state.configPath], {

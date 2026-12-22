@@ -370,12 +370,12 @@ describe('actionExecutor input validation', () => {
       onActivityTodosUpdated.mockClear();
       mockFileActionManager.writeFile.mockClear();
 
-      expect(executor.hasIncompleteTodoActivity()).toBe(true);
+      expect(executor.getPendingTodoTitles()).toEqual(['Report the task result']);
       expect(mockFileActionManager.writeFile).not.toHaveBeenCalled();
       expect(onActivityTodosUpdated).not.toHaveBeenCalled();
 
       executor.beginTodoActivityTurn();
-      expect(executor.hasIncompleteTodoActivity()).toBe(false);
+      expect(executor.getPendingTodoTitles()).toEqual([]);
     });
 
     it('publishes the complete normalized task list to the sticky activity surface', async () => {

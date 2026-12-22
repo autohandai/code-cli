@@ -966,6 +966,7 @@ describe('interactive built CLI Tuistory tests: steering, caret, slash commands,
           maxIterations: 4,
         },
         features: {
+          codeMode: false,
           automaticSpecialists: false,
         },
       },
@@ -1043,6 +1044,7 @@ describe('interactive built CLI Tuistory tests: steering, caret, slash commands,
 
     const state = await createTempAutohandHome({
       config: {
+        features: { codeMode: false },
         openrouter: { baseUrl: openRouterServer.baseUrl },
         ui: { promptSuggestions: false },
         agent: { maxIterations: 3 },
@@ -1101,6 +1103,7 @@ describe('interactive built CLI Tuistory tests: steering, caret, slash commands,
 
     const state = await createTempAutohandHome({
       config: {
+        features: { codeMode: false },
         openrouter: { baseUrl: openRouterServer.baseUrl },
         ui: { promptSuggestions: false },
         agent: { maxIterations: 3 },
@@ -1168,6 +1171,7 @@ describe('interactive built CLI Tuistory tests: steering, caret, slash commands,
 
     const state = await createTempAutohandHome({
       config: {
+        features: { codeMode: false },
         openrouter: { baseUrl: openRouterServer.baseUrl },
         ui: { mouseComposerCursor: true, promptSuggestions: false },
         agent: { maxIterations: 3 },
@@ -1251,6 +1255,7 @@ describe('interactive built CLI Tuistory tests: steering, caret, slash commands,
 
     const state = await createTempAutohandHome({
       config: {
+        features: { codeMode: false },
         openrouter: { baseUrl: openRouterServer.baseUrl },
         ui: { promptSuggestions: false },
         agent: { maxIterations: 3 },

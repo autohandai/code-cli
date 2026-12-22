@@ -102,7 +102,6 @@ import {
   getCustomProviderConfig,
   isCustomProviderName,
   normalizeCustomProviderId,
-  resolveCustomModelContextWindow,
   toCustomProviderName,
   updateCustomProviderModel,
 } from "../../providers/customProviders.js";

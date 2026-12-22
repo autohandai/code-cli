@@ -24,8 +24,7 @@ import { getOpenRouterModelContextWindow } from '../../providers/modelCapabiliti
 import { getHelpOrderedSlashCommands, promptInterrupt, promptNotify } from '../../ui/inputPrompt.js';
 import { isShellCommand, parseShellCommand } from '../../ui/shellCommand.js';
 import { shouldUseInkRenderer } from '../../ui/inkMode.js';
-import { getCustomProviderConfig } from '../../providers/customProviders.js';
-import { getContextWindow, resolveConfiguredContextWindow } from '../context/tokenizer.js';
+import { getContextWindow } from '../context/tokenizer.js';
 import { GitIgnoreParser } from '../../utils/gitIgnore.js';
 import { createToolFilter } from '../toolFilter.js';
 import { PEER_TOOL_NAMES } from '../peerTools.js';

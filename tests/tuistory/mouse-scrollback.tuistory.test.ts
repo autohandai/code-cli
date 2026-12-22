@@ -49,6 +49,7 @@ describe('goal command mouse scrollback', () => {
       }],
     }), JSON.stringify({ toolCalls: [], finalResponse: 'HISTORY_BACKGROUND_FINAL' })]);
     state = await createTempAutohandHome({ config: {
+      features: { codeMode: false },
       openrouter: { baseUrl: server.baseUrl },
       agent: { autoMemory: false, goalAutoMode: false, maxIterations: 2, sessionRetryLimit: 0 },
       ui: { promptSuggestions: false, showCompletionNotification: false, terminalBell: false, mouseComposerCursor: true },

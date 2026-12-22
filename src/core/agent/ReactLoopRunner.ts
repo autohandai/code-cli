@@ -313,7 +313,8 @@ export function prepareRequestMessages(messages: readonly MultimodalMessage[]): 
       || toTextOnlyContent(message.content).startsWith(SESSION_BOOTSTRAP_KEY)
     );
     if (isRuntimeContext) {
-      const { runtimeContextKey: _key, ...withoutKey } = message;
+      const withoutKey = { ...message };
+      delete withoutKey.runtimeContextKey;
       runtimeContext.push(withoutKey);
       continue;
     }

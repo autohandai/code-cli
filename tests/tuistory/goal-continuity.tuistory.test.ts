@@ -61,7 +61,7 @@ describe('built CLI pinned checkpoint startup', () => {
       JSON.stringify({ toolCalls: [{ tool: 'update_goal', args: { status: 'complete' } }] }),
       JSON.stringify({ toolCalls: [], finalResponse: 'GOAL_RESUMED_WITH_PIN' }),
     ]);
-    const state = await createTempAutohandHome({ config: { features: { slashGoal: true, adaptiveSkills: true }, openrouter: { baseUrl: server.baseUrl },
+    const state = await createTempAutohandHome({ config: { features: { codeMode: false, slashGoal: true, adaptiveSkills: true }, openrouter: { baseUrl: server.baseUrl },
       agent: { autoMemory: false, maxIterations: 4, sessionRetryLimit: 0 }, network: { maxRetries: 0, retryDelay: 0 },
       ui: { defaultInteractionMode: 'default', promptSuggestions: false, showCompletionNotification: false, terminalBell: false } } });
     let first: Session | undefined; let second: Session | undefined;

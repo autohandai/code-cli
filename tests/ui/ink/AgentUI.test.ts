@@ -2675,13 +2675,14 @@ describe('AgentUI keybinding profiles', () => {
     expect(onCtrlC).not.toHaveBeenCalled();
   });
 
-  it('opens the typed history on Ctrl+R under the Codex profile', async () => {
+  it('opens history search without submitting a command on Ctrl+R under the Codex profile', async () => {
     const onInstruction = vi.fn();
     const instance = renderComposer({ profile: 'codex', onInstruction });
     await tick();
     instance.stdin.write('\x12');
     await tick();
-    expect(onInstruction).toHaveBeenCalledWith('/whatityped');
+    expect(stripAnsi(instance.lastFrame() ?? '')).toContain('History Search');
+    expect(onInstruction).not.toHaveBeenCalled();
   });
 
   it('lists the profile chords in the ? shortcuts panel', async () => {

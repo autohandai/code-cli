@@ -56,7 +56,7 @@ describe('/undo Tuistory', () => {
           model: 'moa',
           baseUrl: server.baseUrl,
         },
-        features: { autohand_inference: true, automaticSpecialists: false },
+        features: { codeMode: false, autohand_inference: true, automaticSpecialists: false },
         agent: { autoMemory: false, maxIterations: 4, sessionRetryLimit: 0 },
         network: { maxRetries: 0, retryDelay: 0 },
         ui: {

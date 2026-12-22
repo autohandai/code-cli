@@ -42,7 +42,7 @@ async function launch(executeEdits = false, unrestricted = false) {
   const state = await createTempAutohandHome({ config: {
     provider: 'autohandai',
     autohandai: { plan: 'cloud', authMode: 'api-key', apiKey: 'tuistory-test-key', model: 'moa', baseUrl: server.baseUrl },
-    features: { autohand_inference: true },
+    features: { codeMode: false, autohand_inference: true },
     permissions: { mode: unrestricted ? 'unrestricted' : 'interactive' },
     agent: { autoMemory: false, maxIterations: 6, sessionRetryLimit: 0 },
     network: { maxRetries: 0, retryDelay: 0 },

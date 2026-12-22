@@ -107,17 +107,19 @@ jobs:
       - name: Type check
         run: bun run typecheck
 
-      - name: Run retained regression tests
-        if: matrix.shard == 1
-        run: bun run test:regressions
-
       - name: Build CLI for terminal tests
         run: bun run build
 
       - name: Prepare pinned Zit for tmux isolation tests
+        id: zit
         run: node --input-type=module -e "import { installZit } from './scripts/install-zit.mjs'; await installZit({ force:true });"
 
+      - name: Run retained regression tests
+        if: matrix.shard == 1
+        run: bun run test:regressions
+
       - name: Run built terminal tests
+        if: ${{ !cancelled() && steps.zit.outcome == 'success' }}
         run: bun run test:tuistory -- --shard=${{ matrix.shard }}/4
 
   build-test:
@@ -146,6 +148,11 @@ jobs:
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
+
+      - name: Test Windows installer architecture detection
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: bun run test:regressions tests/windowsInstaller.spec.ts
 
       - name: Build
         run: bun run build

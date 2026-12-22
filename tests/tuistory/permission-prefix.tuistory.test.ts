@@ -47,6 +47,7 @@ describe('permission prompt command prefix approval', () => {
       JSON.stringify({ reflection: 'Second echo done.', toolCalls: [], finalResponse: 'PREFIX_TURN_COMPLETE' }),
     ]);
     state = await createTempAutohandHome({ config: {
+      features: { codeMode: false },
       openrouter: { baseUrl: server.baseUrl },
       agent: { autoMemory: false, maxIterations: 4, sessionRetryLimit: 0 },
       ui: { promptSuggestions: false, showCompletionNotification: false, terminalBell: false },

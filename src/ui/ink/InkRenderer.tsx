@@ -10,6 +10,7 @@
  * instead of calling instance.rerender() on every state change. This eliminates
  * flickering by letting React handle efficient DOM updates.
  */
+import { isDeepStrictEqual } from 'node:util';
 import { disableKittyProtocol, enableKittyProtocol, KITTY_DISAMBIGUATE_FLAG } from '../kittyProtocol.js';
 import { acquireAlternateScreen, shouldUseFullScreen } from '../terminal/alternateScreen.js';
 import { holdConsoleOutput } from '../terminal/fullScreenConsole.js';
@@ -1951,6 +1952,8 @@ export class InkRenderer {
   }
 
   setRuntimeSlashCommands(commands: SlashCommand[]): void {
+    // A new command list resets the open dropdown, even when a reload changed no commands.
+    if (isDeepStrictEqual(this.state.runtimeSlashCommands ?? this.options.slashCommands, commands)) return;
     this.updateState({ runtimeSlashCommands: [...commands] });
   }
 

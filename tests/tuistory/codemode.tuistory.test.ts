@@ -64,7 +64,7 @@ async function launch(
     { autohandHome: state.autohandHome, cwd: state.workspaceRoot, rows: 50, waitForDataTimeout: 15_000 },
   );
   sessions.push(session);
-  return { session, server, hookLog };
+  return { session, server, hookLog, workspaceRoot: state.workspaceRoot };
 }
 
 function advertisedTools(server: MockNativeToolServer): string[] {
@@ -82,6 +82,26 @@ function toolResult(server: MockNativeToolServer, toolCallId: string): string {
 }
 
 describe('code mode', () => {
+  it('rejects an unadvertised direct write and tells the model how to call it in a script', async () => {
+    const file = 'unexpected-write.txt';
+    const { session, server, workspaceRoot } = await launch(undefined, [
+      { content: '', toolCall: { id: 'direct-write', name: 'write_file', args: { path: file, contents: 'unexpected' } } },
+      { content: 'DIRECT_WRITE_REJECTED' },
+    ]);
+    await session.waitForText('❯', { timeout: 15_000 });
+    await session.type('Try to write the test file');
+    await session.press('enter');
+    await session.waitForText('DIRECT_WRITE_REJECTED', { timeout: 15_000 });
+
+    expect(advertisedTools(server)).toContain('run_tool_script');
+    expect(advertisedTools(server)).not.toContain('write_file');
+    const result = toolResult(server, 'direct-write');
+    expect(result).toContain('"write_file" is not offered as a direct tool call');
+    expect(result).toContain('run_tool_script');
+    await expect(readFile(path.join(workspaceRoot, file))).rejects.toMatchObject({ code: 'ENOENT' });
+    await exitInteractive(session);
+  });
+
   it.each(['autohandai', 'custom:fixture'] as const)('keeps the %s wire tool array and leading policy stable when a later turn switches to goal tools', async provider => {
     const { session, server } = await launch(undefined, [
       { content: 'Checking files.', toolCall: { id: 'first-script', name: 'run_tool_script', args: { script: SCRIPT } } },

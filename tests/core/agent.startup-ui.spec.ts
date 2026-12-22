@@ -1182,6 +1182,7 @@ describe('agent startup and active input UI', () => {
     (mockInput as any).setEncoding = vi.fn();
 
     agent.runtime = {
+      options: {},
       config: {
         agent: {
           enableRequestQueue: true,
@@ -1234,6 +1235,7 @@ describe('agent startup and active input UI', () => {
     agent.queueInput = '';
     agent.steerActiveInstruction = vi.fn(async () => true);
     agent.parseSlashCommand = vi.fn(() => ({ command: 'ps', args: [] }));
+    agent.isSlashCommandSupported = vi.fn((command: string) => command === 'ps');
     agent.handleSlashCommand = vi.fn(async () => null);
 
     Object.defineProperty(process, 'stdin', { configurable: true, value: mockInput });
@@ -1265,6 +1267,7 @@ describe('agent startup and active input UI', () => {
     (mockInput as any).setEncoding = vi.fn();
 
     agent.runtime = {
+      options: {},
       config: {
         agent: {
           enableRequestQueue: true,
@@ -1368,6 +1371,7 @@ describe('agent startup and active input UI', () => {
     (mockInput as any).setEncoding = vi.fn();
 
     agent.runtime = {
+      options: {},
       config: {
         agent: {
           enableRequestQueue: true,
