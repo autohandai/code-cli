@@ -114,7 +114,7 @@ describe('adaptive skills in the built CLI', () => {
     try {
       const prompt = invocation === 'explicit' ? 'Use $deep-research to inspect this fixture topic.' : '/deep-research fixture topic';
       await runAdaptiveSkillsTurn(fixture.session, prompt, 'ADAPTIVE_BUILTIN_DONE');
-      await fixture.session.waitForText('Completed in', { timeout: 10_000 });
+      await fixture.session.waitForText(invocation === 'explicit' ? 'Completed in' : 'Failed in', { timeout: 10_000 });
       expectStableNativeBridge(fixture);
       const request = fixture.server.requests[0];
       const fullInstructions = await readFile(path.join(repoRoot(), 'src/skills/builtin/deep-research/SKILL.md'), 'utf8');

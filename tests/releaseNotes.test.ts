@@ -35,8 +35,32 @@ describe('generate release notes', () => {
     writeFileSync(join(cwd, 'docs/changelog/whats-new-0.9.9.md'), '# Autohand 0.9.9\n\n- Search failure #672 and visible final replies #674.\n');
     const notes = generateReleaseNotes({ version: '0.9.9', channel: 'release', cwd }).markdown;
     expect(notes).toContain('Search failure #672 and visible final replies #674.');
+    expect(notes).not.toContain('Initial release');
+    expect(notes).not.toContain('# Autohand 0.9.9');
+    expect(notes).toContain('### Get it');
     expect(generateReleaseNotes({ version: '0.9.10', channel: 'release', cwd }).markdown).not.toContain('Search failure #672');
     expect(generateReleaseNotes({ version: '0.9.9-alpha.test', channel: 'alpha', cwd }).markdown).not.toContain('Search failure #672');
+  });
+
+  it('keeps breaking changes and the comparison link when curated notes replace commit subjects', () => {
+    const cwd = createRepo();
+    commitFile(cwd, 'README.md', 'baseline', 'Initial release');
+    git(cwd, ['tag', 'v0.9.15']);
+    commitFile(cwd, 'feature.txt', 'new', 'feat: internal implementation detail');
+    commitFile(cwd, 'old.txt', 'changed', 'fix!: change the legacy option');
+    mkdirSync(join(cwd, 'docs/changelog'), { recursive: true });
+    const path = join(cwd, 'docs/changelog/whats-new-1.0.0.md');
+    writeFileSync(path, '# Autohand Code 1.0.0\n\n### Terminal\n\n- Search your history.\n');
+
+    const generate = () => generateReleaseNotes({ version: '1.0.0', channel: 'release', cwd }).markdown;
+    const notes = generate();
+    expect(notes).toContain('Change the legacy option');
+    expect(notes).toContain('Search your history.');
+    expect(notes).not.toContain('Internal implementation detail');
+    expect(notes).toContain('/compare/v0.9.15...v1.0.0');
+
+    writeFileSync(path, '# Autohand Code 1.0.0\n\n');
+    expect(generate()).toContain('Internal implementation detail');
   });
 
   it('compares stable releases against the previous stable tag, not a same-commit alpha tag', () => {

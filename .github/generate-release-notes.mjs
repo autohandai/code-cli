@@ -219,29 +219,30 @@ export function generateReleaseNotes({
     lines.push('> **Alpha Release** - This is a pre-release build from the latest `main` branch. It may contain bugs or incomplete features.', '');
   }
 
-  if (previousTag) {
-    lines.push(`Hey there! We've been busy making Autohand better. Here's what's new since ${previousTag}:`, '');
-  } else {
-    lines.push("Hey there! Here's what's new in this release:", '');
-  }
-
+  let curated = '';
   if (channel === 'release' && parseStableTag(targetTag)) {
     const curatedPath = join(cwd, 'docs', 'changelog', `whats-new-${targetTag.slice(1)}.md`);
     if (existsSync(curatedPath)) {
-      const curated = readFileSync(curatedPath, 'utf8').replace(/^# [^\n]+\n+/, '').trim();
-      if (curated) lines.push(curated, '');
+      curated = readFileSync(curatedPath, 'utf8').replace(/^# [^\n]+(?:\n|$)/, '').trim();
     }
   }
 
-  appendSection(lines, 'Heads up! Breaking Changes', sections.breaking, 'These changes might require updates to your setup:');
-  appendSection(lines, 'New Stuff', sections.features);
-  appendSection(lines, 'Bug Fixes', sections.fixes, sections.fixes.length === 1 ? 'We squashed a bug:' : `We squashed ${sections.fixes.length} bugs:`);
-  appendSection(lines, 'Updates', sections.updates);
-  appendSection(lines, 'Under the Hood', sections.improvements, 'Some housekeeping and improvements:');
+  if (!curated) {
+    lines.push(previousTag
+      ? `Hey there! We've been busy making Autohand better. Here's what's new since ${previousTag}:`
+      : "Hey there! Here's what's new in this release:", '');
+  }
 
-  const totalItems = Object.values(sections).reduce((sum, items) => sum + items.length, 0);
-  if (totalItems === 0) {
+  appendSection(lines, 'Heads up! Breaking Changes', sections.breaking, 'These changes might require updates to your setup:');
+  if (curated) {
+    lines.push(curated, '');
+  } else if (commits.length === 0) {
     lines.push('No code changes were found in this comparison range.', '');
+  } else {
+    appendSection(lines, 'New Stuff', sections.features);
+    appendSection(lines, 'Bug Fixes', sections.fixes, sections.fixes.length === 1 ? 'We squashed a bug:' : `We squashed ${sections.fixes.length} bugs:`);
+    appendSection(lines, 'Updates', sections.updates);
+    appendSection(lines, 'Under the Hood', sections.improvements, 'Some housekeeping and improvements:');
   }
 
   if (repo && previousTag) {

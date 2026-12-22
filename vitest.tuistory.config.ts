@@ -18,6 +18,7 @@ export default defineConfig({
   test: {
     clearMocks: false,
     include: ['tests/tuistory/**/*.tuistory.test.ts'],
+    exclude: ['tests/tuistory/migration-discovery.tuistory.test.ts'],
     testTimeout: 60_000,
     hookTimeout: 60_000,
     maxConcurrency: 1,

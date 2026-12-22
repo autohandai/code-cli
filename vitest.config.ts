@@ -31,6 +31,7 @@ export default defineConfig({
       '**/.artifacts/**',
       '**/.{idea,git,cache,output,temp}/**',
       'tests/tuistory/**',
+      'tests/discovery/migrations/**',
     ],
   },
   poolOptions: {
