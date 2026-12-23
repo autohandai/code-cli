@@ -15,7 +15,7 @@ import type {
 } from "../types.js";
 import { callingSurface } from "../clientSurface.js";
 import { joinReasoning, splitInlineThinking } from "./inlineThinking.js";
-import { ApiError, classifyApiError, readContentBlockedError, waitForProviderRetry } from "./errors.js";
+import { ApiError, classifyApiError, readContentBlockedError, stripHtmlFromBody, waitForProviderRetry } from "./errors.js";
 import { normalizeOutboundMessages, toTextOnlyContent } from "./messagePayload.js";
 import { normalizeLLMUsage } from "./usage.js";
 import { readOpenAIEventStream } from "./openAIEventStream.js";
@@ -238,6 +238,19 @@ function isTransientUpstreamProviderFailure(detail: string): boolean {
   } catch {
     return false;
   }
+}
+
+const MAX_PLAIN_ERROR_DETAIL_CHARS = 500;
+const MAX_ERROR_MARKUP_CHARS = 16_384;
+
+/** Proxy error pages can be whole HTML documents, so keep only their leading text. */
+function plainErrorDetail(body: string): string {
+  const markup = body
+    .replace(/<(style|script)\b[\s\S]*?(?:<\/\1>|$)/gi, " ")
+    .slice(0, MAX_ERROR_MARKUP_CHARS);
+  return stripHtmlFromBody(markup)
+    .trim()
+    .slice(0, MAX_PLAIN_ERROR_DETAIL_CHARS);
 }
 
 interface StructuredGatewayError {
@@ -750,8 +763,9 @@ export class LLMGatewayClient {
     // Try to get the actual error message from the response
     let errorDetail = "";
     let structuredError: StructuredGatewayError | undefined;
+    const rawBody = await response.text().catch(() => "");
     try {
-      const body = await response.json() as unknown;
+      const body = JSON.parse(rawBody) as unknown;
       structuredError = structuredGatewayError(body);
       const bodyRecord = body && typeof body === "object" && !Array.isArray(body)
         ? body as Record<string, unknown>
@@ -762,12 +776,7 @@ export class LLMGatewayClient {
       errorDetail = structuredError?.message
         ?? (coerceErrorDetail(bodyRecord?.error) || coerceErrorDetail(bodyRecord?.message) || arrayDetail);
     } catch {
-      // Fallback to raw text if JSON parsing fails
-      try {
-        errorDetail = await response.text();
-      } catch {
-        // Ignore
-      }
+      errorDetail = plainErrorDetail(rawBody);
     }
 
     if (isTransientUpstreamProviderFailure(errorDetail)) {
