@@ -456,7 +456,7 @@ function matchesAny(lower: string, patterns: readonly string[]): boolean {
  * Strip HTML tags from error bodies (e.g. nginx 502 Bad Gateway pages).
  * Returns the original string if it doesn't look like HTML.
  */
-function stripHtmlFromBody(body: string): string {
+export function stripHtmlFromBody(body: string): string {
   if (!/<[a-z/][\s\S]*>/i.test(body)) {
     return body;
   }

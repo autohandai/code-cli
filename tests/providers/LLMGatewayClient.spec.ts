@@ -209,3 +209,59 @@ describe('CustomOpenAICompatibleProvider streaming and split timeouts (#776)', (
     })).rejects.toThrow(/timed out waiting for first streamed token/i);
   });
 });
+
+describe('CustomOpenAICompatibleProvider non-JSON error bodies', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const completeAgainst = (status: number, body: string) => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(body, { status }));
+    const provider = new CustomOpenAICompatibleProvider(
+      {
+        id: 'local', displayName: 'Local', apiFormat: 'openai-compatible',
+        baseUrl: 'http://localhost:8000/v1', apiKeyRequired: false, model: 'model',
+      },
+      { maxRetries: 0 },
+    );
+    return provider.complete({ messages: [{ role: 'user', content: 'hello' }] });
+  };
+
+  it('keeps a plain-text explanation and classifies the error from it', async () => {
+    await expect(completeAgainst(400, "This model's maximum context length is 8192 tokens."))
+      .rejects.toMatchObject({
+        code: 'context_overflow',
+        message: expect.stringContaining('maximum context length is 8192 tokens'),
+      });
+  });
+
+  it('shows the text of an HTML error page without its markup', async () => {
+    const page = '<html><head><style>body { color: red }</style></head>'
+      + '<body><h1>413 Request Entity Too Large</h1></body></html>';
+    await expect(completeAgainst(413, page)).rejects.toHaveProperty(
+      'message',
+      'An unexpected error occurred. Please try again.\n413 Request Entity Too Large',
+    );
+  });
+
+  it('bounds a very long error body', async () => {
+    await expect(completeAgainst(502, 'x'.repeat(10_000))).rejects.toHaveProperty(
+      'rawDetail',
+      'x'.repeat(500),
+    );
+  });
+
+  it('handles a large body of unclosed tags without stalling', async () => {
+    const startedAt = performance.now();
+    await expect(completeAgainst(502, `<p>Bad gateway</p>${'<style '.repeat(150_000)}`))
+      .rejects.toHaveProperty('rawDetail', 'Bad gateway');
+    expect(performance.now() - startedAt).toBeLessThan(5_000);
+  });
+
+  it('keeps the friendly message when the error body is empty', async () => {
+    await expect(completeAgainst(413, '')).rejects.toHaveProperty(
+      'message',
+      'An unexpected error occurred. Please try again.',
+    );
+  });
+});
