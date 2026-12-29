@@ -45,7 +45,8 @@
         {"id": "gemini-4-argon", "displayName": "Gemini 4 Argon", "description": "Max, Team and Enterprise", "contextWindow": 1048576, "maxTokens": 16000, "toolCalls": true, "reasoningEffort": "high", "reasoningEfforts": ["low", "medium", "high"], "input": ["text"]},
         {"id": "gemini-4-hydrogen", "displayName": "Gemini 4 Hydrogen", "description": "Pro+, Max, Team and Enterprise", "contextWindow": 1048576, "maxTokens": 16000, "toolCalls": true, "reasoningEffort": "high", "reasoningEfforts": ["low", "medium", "high"], "input": ["text"]},
         {"id": "gemini-4-carbon", "displayName": "Gemini 4 Carbon", "description": "Pro+, Max, Team and Enterprise", "contextWindow": 1048576, "maxTokens": 16000, "toolCalls": true, "reasoningEffort": "high", "reasoningEfforts": ["low", "medium", "high"], "input": ["text"]},
-        {"id": "gemini-4-neon", "displayName": "Gemini 4 Neon", "description": "Pro+, Max, Team and Enterprise", "contextWindow": 1048576, "maxTokens": 16000, "toolCalls": true, "reasoningEffort": "high", "reasoningEfforts": ["low", "medium", "high"], "input": ["text"]}
+        {"id": "gemini-4-neon", "displayName": "Gemini 4 Neon", "description": "Pro+, Max, Team and Enterprise", "contextWindow": 1048576, "maxTokens": 16000, "toolCalls": true, "reasoningEffort": "high", "reasoningEfforts": ["low", "medium", "high"], "input": ["text"]},
+        { "id": "i41872-probe-model-2", "displayName": "i41872 probe", "contextWindow": 2048, "reasoningEffort": "low" }
       ]
     },
     "openrouter": {
